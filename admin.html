@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=1">
+<link rel="stylesheet" href="css/admin.css?v=2">
 </head>
 <body>
 <header>
@@ -27,6 +27,7 @@
 		<button data-tab="families">Families</button>
 		<button data-tab="activity">Δραστηριότητα</button>
 		<button data-tab="jobs">Jobs / Status</button>
+		<button data-tab="storage">Χώρος</button>
 	</nav>
 	<section data-pane="users">
 		<h2>Χρήστες</h2>
@@ -56,7 +57,26 @@
 		<h2>Jobs / Status</h2>
 		<div id="jobs"></div>
 	</section>
+	<section data-pane="storage" hidden>
+		<h2>Χώρος</h2>
+		<button id="storReload">Ανανέωση</button>
+		<div id="storDisk"></div>
+		<h3>Κατανομή</h3>
+		<table id="storBreak"></table>
+		<h3>Ανά project</h3>
+		<table id="storProj"></table>
+		<p>
+			<label><input type="checkbox" id="storRej" checked> απορριφθέντα μοντέλα</label>
+			<label><input type="checkbox" id="storOrphan" checked> ορφανά blobs</label>
+		</p>
+		<p>
+			<button id="storPreview">Προεπισκόπηση καθαρισμού</button>
+			<button id="storClean" class="danger">Καθαρισμός</button>
+			<span id="storMsg"></span>
+		</p>
+		<p class="hint">Σβήνει μόνο εικόνες που δεν έχουν ελεγχθεί (και δεν χρησιμοποιούνται από reviewed καρέ ή το seed pool), ορφανά αρχεία, και απορριφθέντα .pt. Τα best.pt / prev.pt / seed.pt και οι reviewed εικόνες μένουν.</p>
+	</section>
 </main>
-<script src="js/admin.js?v=3"></script>
+<script src="js/admin.js?v=4"></script>
 </body>
 </html>

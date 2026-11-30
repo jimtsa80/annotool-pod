@@ -25,6 +25,12 @@
 		el.innerHTML = html;
 	}
 	function fmt(t) { return t ? new Date(t).toLocaleString("el-GR") : ""; }
+	function fmtBytes(n) {
+		n = Number(n) || 0;
+		var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
+		while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+		return (i === 0 ? String(Math.round(n)) : (n < 10 ? n.toFixed(1) : n.toFixed(0))) + " " + u[i];
+	}
 	function showLogin(msg) {
 		$("#app").hidden = true; $("#loginBox").hidden = false; $("#url").value = base();
 		if (msg) $("#who").textContent = msg;
@@ -141,7 +147,86 @@
 		api("POST", "/families/" + encodeURIComponent(b.getAttribute("data-stop")) + "/stop").then(loadJobs, fail);
 	});
 
-	var loaders = { users: loadUsers, families: function () { return loadUsers().then(loadFamilies); }, activity: loadActivity, jobs: loadJobs };
+	function selectedProjectIds() {
+		var all = $("#storProj") ? $("#storProj").querySelectorAll("input[data-pid]") : [];
+		var ids = [];
+		Array.prototype.forEach.call(all, function (i) { if (i.checked) ids.push(Number(i.getAttribute("data-pid"))); });
+		if (!all.length) return "all";
+		if (ids.length === all.length) return "all";
+		return ids;
+	}
+	function cleanupBody(dry) {
+		var projects = selectedProjectIds();
+		return {
+			projects: projects.length === 0 ? null : projects,
+			rejected_weights: $("#storRej").checked,
+			orphan_blobs: $("#storOrphan").checked,
+			dry_run: !!dry
+		};
+	}
+	function cleanupSummary(r) {
+		return fmtBytes(r.freed_bytes) + " (" + (r.blobs_deleted || 0) + " εικόνες, " +
+			(r.rejected_weights_deleted || 0) + " απορριφθέντα μοντέλα, " +
+			(r.orphans_deleted || 0) + " ορφανά)";
+	}
+	function loadStorage() {
+		return api("GET", "/admin/storage").then(function (d) {
+			var disk = d.disk || {}, used = disk.used || 0, total = disk.total || 1;
+			var pct = Math.min(100, Math.max(0, used / total * 100));
+			$("#storDisk").innerHTML = "<p>Χρησιμοποιούνται <b>" + esc(fmtBytes(used)) + "</b> από " +
+				esc(fmtBytes(total)) + " · ελεύθερα " + esc(fmtBytes(disk.free)) +
+				" (" + esc(pct.toFixed(1)) + "%)</p>" +
+				'<div class="bar"><span' + (pct >= 80 ? ' class="warn"' : "") + ' style="width:' + pct.toFixed(1) + '%"></span></div>';
+			var br = d.breakdown || {}, rows = [
+				{ k: "Εικόνες (blobs)", v: br.blobs },
+				{ k: "Ενεργά μοντέλα (best/prev/seed)", v: br.weights },
+				{ k: "Απορριφθέντα μοντέλα", v: br.rejected_weights },
+				{ k: "Βάση", v: br.db },
+				{ k: "Άλλα (runs, predictions, …)", v: br.other }
+			];
+			table($("#storBreak"), [
+				["είδος", "k"],
+				["αρχεία", function (r) { return esc((r.v && r.v.count) || 0); }],
+				["μέγεθος", function (r) { return esc(fmtBytes(r.v && r.v.bytes)); }]
+			], rows);
+			var prev = {};
+			Array.prototype.forEach.call(document.querySelectorAll("#storProj input[data-pid]"), function (i) {
+				prev[i.getAttribute("data-pid")] = i.checked;
+			});
+			var hadPrev = Object.keys(prev).length > 0;
+			table($("#storProj"), [
+				["", function (p) {
+					var on = !hadPrev || prev[String(p.id)] !== false;
+					return '<input type="checkbox" data-pid="' + esc(p.id) + '"' + (on ? " checked" : "") + ">";
+				}],
+				["family", "family"],
+				["project", "name"],
+				["καρέ", "frames"],
+				["reviewed", "reviewed"],
+				["εικόνες", function (p) { return esc(fmtBytes(p.blob_bytes)); }],
+				["ανακτήσιμα", function (p) { return esc(fmtBytes(p.reclaimable_bytes)) + (p.reclaimable_count ? " (" + esc(p.reclaimable_count) + ")" : ""); }]
+			], d.projects || []);
+			$("#storMsg").textContent = "";
+		});
+	}
+	function runCleanup(dry) {
+		var body = cleanupBody(dry);
+		return api("POST", "/admin/storage/cleanup", body).then(function (r) {
+			$("#storMsg").textContent = (dry ? "Προεπισκόπηση: θα ελευθερωθούν " : "Καθαρίστηκαν ") + cleanupSummary(r);
+			return r;
+		});
+	}
+	$("#storReload").addEventListener("click", function () { loadStorage().catch(fail); });
+	$("#storPreview").addEventListener("click", function () { runCleanup(true).catch(fail); });
+	$("#storClean").addEventListener("click", function () {
+		runCleanup(true).then(function (r) {
+			if (!r.freed_bytes) { alert("Δεν υπάρχει τίποτα για καθαρισμό."); return; }
+			if (!confirm("Θα ελευθερωθούν " + cleanupSummary(r) + ". Συνέχεια;")) return;
+			return runCleanup(false).then(function () { return loadStorage(); });
+		}).catch(fail);
+	});
+
+	var loaders = { users: loadUsers, families: function () { return loadUsers().then(loadFamilies); }, activity: loadActivity, jobs: loadJobs, storage: loadStorage };
 	var tab = "users", jobsTimer = null;
 	var IDLE_MS = 10 * 60 * 1000, lastActivity = Date.now(), quietOn = false;
 	function tabHidden() { return typeof document.hidden === "boolean" ? document.hidden : document.visibilityState === "hidden"; }
