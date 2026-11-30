@@ -23,8 +23,9 @@
 	var VNAME = "server";
 	/* on github.io the default server is the RunPod pod; served locally it stays the local anno_server */
 	var DEFAULT_URL = /\.github\.io$/.test(location.hostname) ? "https://09u3eun0nejfkv-8000.proxy.runpod.net" : "http://127.0.0.1:8765";
-	/* pod "waker": a tiny Cloudflare Worker that can ONLY start the pod when it is stopped (needs the wake key) */
-	var WAKER_URL = /\.github\.io$/.test(location.hostname) ? "https://anno-waker.jimtsa80.workers.dev" : "";
+	/* pod "waker": a Cloudflare Worker that starts or creates the pod (needs the wake key) */
+	var DEFAULT_WAKER = "https://anno-waker.jimtsa80.workers.dev";
+	var WAKER_URL_KEY = "annotool.wake.url";
 	var WAKE_KEY = "annotool.wake.key";
 	var WINDOW = 400;
 	var RED_AFTER_MS = 10 * 60 * 1000;
@@ -43,6 +44,15 @@
 		return null;
 	}
 	function isServer() { return ls(MODE_KEY) === "server"; }
+	function defaultWaker() { return /\.github\.io$/.test(location.hostname) ? DEFAULT_WAKER : ""; }
+	function wakerUrl() {
+		var raw = String(ls(WAKER_URL_KEY) || defaultWaker() || "").trim();
+		try {
+			var x = new URL(raw);
+			if (x.protocol !== "https:" || x.username || x.password) return "";
+			return x.origin;
+		} catch (e) { return ""; }
+	}
 	/* invite link  .../annotool-pod/#wake=KEY  stores the wake key once, then removes it from the address bar */
 	(function () {
 		var m = /[#&]wake=([A-Za-z0-9_-]{16,128})/.exec(location.hash || "");
@@ -218,7 +228,8 @@
 	function wakeApi(method, path) {
 		var ctrl = window.AbortController ? new AbortController() : null;
 		var t = ctrl ? setTimeout(function () { ctrl.abort(); }, 15000) : null;
-		return fetch(WAKER_URL + path, { method: method, headers: { "X-Wake-Key": wakeKey() }, cache: "no-store", signal: ctrl ? ctrl.signal : undefined }).then(function (res) {
+		if (!wakerUrl()) return Promise.resolve({ _status: 0, error: "no waker url" });
+		return fetch(wakerUrl() + path, { method: method, headers: { "X-Wake-Key": wakeKey() }, cache: "no-store", signal: ctrl ? ctrl.signal : undefined }).then(function (res) {
 			if (t) clearTimeout(t);
 			return res.json().then(function (j) { j = j || {}; j._status = res.status; return j; }, function () { return { _status: res.status }; });
 		}, function (e) { if (t) clearTimeout(t); throw e; });
@@ -238,10 +249,12 @@
 		return true;
 	}
 	/* server not answering: ask the waker; if the pod is stopped, start it and keep polling /health every ~10 s */
-	function maybeWake() {
-		if (!WAKER_URL || !isServer() || wake.busy || !wakeKey()) return;
-		if (document.visibilityState === "hidden" || Date.now() < wake.nextCheck) return;
-		if (!wake.active && Date.now() - lastActivity >= IDLE_MS) return;
+	function maybeWake(force) {
+		if (!wakerUrl() || !isServer() || wake.busy || !wakeKey()) return;
+		if (!force) {
+			if (document.visibilityState === "hidden" || Date.now() < wake.nextCheck) return;
+			if (!wake.active && Date.now() - lastActivity >= IDLE_MS) return;
+		}
 		wake.busy = true;
 		wake.nextCheck = Date.now() + 10000;
 		wakeApi("GET", "/status").then(function (st) {
@@ -250,7 +263,7 @@
 				return;
 			}
 			adoptPodUrl(st.url); /* pod id changed since we last looked: follow it */
-			if (st.state === "stopped" || st.state === "gone") {
+			if (st.state === "stopped" || st.state === "gone" || st.state === "none") {
 				wake.active = true;
 				paintPanel();
 				return wakeApi("POST", "/wake").then(function (w) {
@@ -786,9 +799,10 @@
 		ui.panel.innerHTML =
 			'<div class="srv-row"><b>Λειτουργία</b> <label><input type="radio" name="srvModeSel" value="local"> Local</label> ' +
 			'<label><input type="radio" name="srvModeSel" value="server"> Server</label></div>' +
-			'<div class="srv-row srv-s"><input id="srvUrl" type="text" placeholder="' + DEFAULT_URL + '" autocomplete="off"></div>' +
-			(WAKER_URL ? '<div class="srv-row srv-s" id="srvWakeRow"><input id="srvWake" type="password" placeholder="Βάλε το κλειδί και πάτα Ξύπνα server" autocomplete="off" title="Βάλε το κλειδί και πάτα Ξύπνα server"> <button type="button" id="srvWakeBtn" title="Ξύπνα server">Ξύπνα server</button></div>' : '') +
+			'<div class="srv-row srv-s" id="srvWakerRow"><input id="srvWaker" type="text" placeholder="' + DEFAULT_WAKER + '" autocomplete="off" title="Διεύθυνση του waker"></div>' +
+			'<div class="srv-row srv-s" id="srvWakeRow"><input id="srvWake" type="password" placeholder="Κλειδί αφύπνισης" autocomplete="off" title="Κλειδί αφύπνισης"> <button type="button" id="srvConnectBtn" title="Σύνδεση στον server">Σύνδεση</button></div>' +
 			'<div class="srv-row srv-s" id="srvHealth"><i class="srv-light"></i> <span id="srvHealthText"></span></div>' +
+			'<div class="srv-row srv-s"><input id="srvUrl" type="text" placeholder="' + DEFAULT_URL + '" autocomplete="off" title="Διεύθυνση server (συμπληρώνεται αυτόματα)"></div>' +
 			'<form class="srv-row srv-s" id="srvLogin"><input id="srvUser" placeholder="username" autocomplete="username"> ' +
 			'<input id="srvPass" type="password" placeholder="password" autocomplete="current-password"> <button type="submit">Login</button></form>' +
 			'<div class="srv-row srv-s" id="srvWho"></div>' +
@@ -821,21 +835,30 @@
 		var url = document.getElementById("srvUrl");
 		url.value = ls(URL_KEY) || DEFAULT_URL;
 		url.addEventListener("change", function () { ls(URL_KEY, this.value.trim() || null); health.state = "off"; markDown(); });
+		var wakerInp = document.getElementById("srvWaker");
+		if (wakerInp) {
+			wakerInp.value = ls(WAKER_URL_KEY) || defaultWaker();
+			wakerInp.addEventListener("change", function () { ls(WAKER_URL_KEY, this.value.trim() || null); });
+		}
 		var wk = document.getElementById("srvWake");
-		function applyWakeKey() {
+		function applyConnect() {
+			if (wakerInp) ls(WAKER_URL_KEY, wakerInp.value.trim() || null);
 			ls(WAKE_KEY, wk && wk.value.trim() || null);
 			wake.warned = false;
 			wake.nextCheck = 0;
 			paintPanel();
-			if (health.state !== "green") maybeWake();
+			if (!wakerUrl()) { scheduleHealth(0); return; }
+			if (!wakeKey()) { toast("Βάλε το κλειδί αφύπνισης και πάτα Σύνδεση", "warning"); return; }
+			maybeWake(true);
+			scheduleHealth(0);
 		}
 		if (wk) {
 			wk.value = wakeKey();
-			wk.addEventListener("change", applyWakeKey);
-			wk.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); applyWakeKey(); } });
+			wk.addEventListener("change", function () { ls(WAKE_KEY, wk.value.trim() || null); });
+			wk.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); applyConnect(); } });
 		}
-		var wkBtn = document.getElementById("srvWakeBtn");
-		if (wkBtn) wkBtn.addEventListener("click", function (e) { e.preventDefault(); applyWakeKey(); });
+		var wkBtn = document.getElementById("srvConnectBtn");
+		if (wkBtn) wkBtn.addEventListener("click", function (e) { e.preventDefault(); applyConnect(); });
 		document.getElementById("srvLogin").addEventListener("submit", function (e) {
 			e.preventDefault();
 			var u = document.getElementById("srvUser").value.trim(), p = document.getElementById("srvPass").value;
@@ -851,8 +874,8 @@
 		if (!isServer()) return { cls: "", title: "τοπική λειτουργία (Ζωντανά = τοπικός trainer)" };
 		var hs = health.state, st = lastStatus && lastStatus.state;
 		if (!session.token && hs === "green") return { cls: "srv-hint-down", title: "⚠️ Η σύνδεση έληξε, κάνε ξανά login" };
-		if (WAKER_URL && !wakeKey() && hs !== "green") return { cls: "srv-hint-down", title: "Ο server κοιμάται, βάλε το wake key και πάτα Ξύπνα" };
-		if (wake.active && hs !== "green") return { cls: "srv-hint-wait", title: wake.newPod ? "⏳ Ξυπνάει (νέο pod)…" : "⏳ Ξυπνάω τον server, 1–2 λεπτά…" };
+		if (wakerUrl() && !wakeKey() && hs !== "green") return { cls: "srv-hint-down", title: "Κοιμάται — βάλε το κλειδί και πάτα Σύνδεση" };
+		if (wake.active && hs !== "green") return { cls: "srv-hint-wait", title: wake.newPod ? "Ξυπνάει, περίπου 3 λεπτά" : "Ξυπνάει, περίπου 2 λεπτά" };
 		if (quiet()) return { cls: "srv-hint-wait", title: "σε αναμονή" };
 		if (hs === "red") return { cls: "srv-hint-down", title: "⚠️ Ο server δεν απαντά" };
 		if (hs === "waking" || hs === "off") return { cls: "srv-hint-wait", title: "ξυπνάει… περίμενε" };
@@ -877,9 +900,10 @@
 		if (!server) return;
 		var ht = document.getElementById("srvHealthText"), light = ui.panel.querySelector(".srv-light");
 		light.className = "srv-light srv-" + (hs === "off" ? "waking" : hs);
-		ht.textContent = (WAKER_URL && !wakeKey() && hs !== "green") ? "Ο server κοιμάται, βάλε το wake key και πάτα Ξύπνα" :
-			hs === "green" ? (hint.title || "server ζωντανός") : (hs === "red" && !wake.active) ? "μη διαθέσιμος (δουλεύεις κανονικά, οι αλλαγές κρατιούνται)" :
-			(wake.active ? (wake.newPod ? "⏳ Ξυπνάει (νέο pod), 2–4 λεπτά… · " : "⏳ Ξυπνάω τον server, 1–2 λεπτά… · ") : "ξυπνάει… περίμενε · ") + secs(Date.now() - (health.since || Date.now()));
+		if (wakerUrl() && !wakeKey() && hs !== "green") ht.textContent = "Κοιμάται — βάλε το κλειδί και πάτα Σύνδεση";
+		else if (hs === "green") ht.textContent = session.token ? "Έτοιμο" : "Έτοιμο — κάνε login";
+		else if (hs === "red" && !wake.active) ht.textContent = "Κοιμάται";
+		else ht.textContent = (wake.newPod ? "Ξυπνάει, περίπου 3 λεπτά · " : "Ξυπνάει, περίπου 2 λεπτά · ") + secs(Date.now() - (health.since || Date.now()));
 		var logged = !!session.token;
 		document.getElementById("srvLogin").style.display = logged ? "none" : "";
 		document.getElementById("srvWho").innerHTML = "";

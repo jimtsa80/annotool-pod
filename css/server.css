@@ -24,11 +24,11 @@
 #srvPanel[hidden] { display: none !important; }
 #srvPanel .srv-row { margin: 3px 0; }
 #srvPanel input[type=text], #srvPanel input[type=password], #srvPanel input:not([type]) { width: 100px; height: 20px; font-size: 11px; padding: 0 5px; border: 0; border-radius: 3px; color: #111; }
-#srvPanel #srvUrl { width: 232px; }
-/* wake key + button share the URL field's 232px slot; sizes are fixed so the panel never jumps */
+#srvPanel #srvUrl, #srvPanel #srvWaker { width: 232px; }
+/* waker url, wake key + Σύνδεση share the same 232px slot; sizes are fixed so the panel never jumps */
 #srvPanel #srvWakeRow { display: inline-flex; align-items: center; gap: 4px; width: 232px; height: 20px; box-sizing: border-box; vertical-align: top; }
 #srvPanel #srvWake { width: 126px; height: 20px; flex: 0 0 126px; box-sizing: border-box; }
-#srvPanel #srvWakeBtn { width: 102px; height: 20px; flex: 0 0 102px; padding: 0; box-sizing: border-box; overflow: hidden; white-space: nowrap; }
+#srvPanel #srvConnectBtn { width: 102px; height: 20px; flex: 0 0 102px; padding: 0; box-sizing: border-box; overflow: hidden; white-space: nowrap; }
 #srvPanel #srvHealth { width: 232px; overflow: hidden; }
 #srvPanel #srvHealthText { display: inline-block; max-width: 216px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 #srvPanel select { height: 20px; font-size: 11px; color: #111; max-width: 220px; }
