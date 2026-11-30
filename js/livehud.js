@@ -367,6 +367,24 @@
 		} else if (!live) {
 			images = {};
 		}
+		if (openSet && typeof imIndices !== "undefined" && imIndices && imIndices.length && typeof frameImageEntry === "function") {
+			var seen = [], i, name, entry, anns, ai, si, already;
+			for (i = 0; i < imIndices.length; i++) {
+				name = imIndices[i];
+				if (!name) continue;
+				if (live && name === imName) continue;
+				entry = frameImageEntry(images, name);
+				if (!entry) continue;
+				already = false;
+				for (si = 0; si < seen.length; si++) if (seen[si] === entry) { already = true; break; }
+				if (already) continue;
+				seen.push(entry);
+				anns = entry.annotations || [];
+				for (ai = 0; ai < anns.length; ai++) {
+					addCount(map, anns[ai].brand, anns[ai].tpoint, anns[ai].hits, false);
+				}
+			}
+		} else {
 		for (var name in images) {
 			if (!images.hasOwnProperty(name)) continue;
 			if (openSet && !openSet[name]) continue;
@@ -375,6 +393,7 @@
 			for (var i = 0; i < anns.length; i++) {
 				addCount(map, anns[i].brand, anns[i].tpoint, anns[i].hits, false);
 			}
+		}
 		}
 		if (live) {
 			eachBoardPolygon(function (o) {
@@ -705,7 +724,9 @@
 			storedBare = 0;
 			for (i = 0; i < total; i++) {
 				name = imIndices[i];
-				if (!(images[name] && images[name].annotations && images[name].annotations.length)) storedBare++;
+				if (typeof frameHasAnnotations === "function") {
+					if (!frameHasAnnotations(images, name)) storedBare++;
+				} else if (!(images[name] && images[name].annotations && images[name].annotations.length)) storedBare++;
 			}
 			remainState.list = imIndices;
 			remainState.sig = sig;
@@ -715,7 +736,7 @@
 		}
 		bare = storedBare;
 		if (live && typeof imName !== "undefined" && imName) {
-			stored = images[imName] && images[imName].annotations && images[imName].annotations.length;
+			stored = (typeof frameHasAnnotations === "function") ? frameHasAnnotations(images, imName) : (images[imName] && images[imName].annotations && images[imName].annotations.length);
 			if (stored && !liveDone) bare++;
 			if (!stored && liveDone) bare--;
 		}

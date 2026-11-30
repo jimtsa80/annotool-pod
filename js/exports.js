@@ -83,13 +83,14 @@ function stripLiveMeta(doc) {
 }
 
 function imagesForOpenFolder(images) {
-    var set = {}, out = {}, i, key;
+    var out = {}, i, name, entry;
     images = images || {};
     if (typeof imIndices === "undefined" || !imIndices || !imIndices.length) return {};
-    for (i = 0; i < imIndices.length; i++) if (imIndices[i]) set[imIndices[i]] = 1;
-    for (key in images) {
-        if (!Object.prototype.hasOwnProperty.call(images, key) || !set[key]) continue;
-        out[key] = images[key];
+    for (i = 0; i < imIndices.length; i++) {
+        name = imIndices[i];
+        if (!name) continue;
+        entry = (typeof frameImageEntry === "function") ? frameImageEntry(images, name) : images[name];
+        if (entry) out[name] = entry;
     }
     return out;
 }
@@ -166,14 +167,22 @@ function downloadAnnotations() {
 }
 
 function imagesForCluster(name, fromImages) {
-    var prefix = name + "/", images = fromImages || (allAnnotations.images || {}), out = {}, key, copy, bare, allowed = null, i;
+    var prefix = name + "/", images = fromImages || (allAnnotations.images || {}), out = {}, key, copy, bare, allowed = null, i, entry, names;
     if (typeof clusterGroups !== "undefined" && clusterGroups && clusterGroups[name] && clusterGroups[name].keys) {
-        allowed = {};
-        for (i = 0; i < clusterGroups[name].keys.length; i++) allowed[clusterGroups[name].keys[i]] = 1;
+        names = clusterGroups[name].keys;
+        for (i = 0; i < names.length; i++) {
+            entry = (typeof frameImageEntry === "function") ? frameImageEntry(images, names[i]) : images[names[i]];
+            if (!entry || !entry.annotations || !entry.annotations.length) continue;
+            bare = (typeof imageStem === "function") ? imageStem(names[i]) : String(names[i]).split("/").pop();
+            if (out[bare]) continue;
+            copy = JSON.parse(JSON.stringify(entry));
+            copy.imageName = bare;
+            out[bare] = copy;
+        }
+        return out;
     }
     for (key in images) {
         if (!images.hasOwnProperty(key) || key.indexOf(prefix) !== 0) continue;
-        if (allowed && !allowed[key]) continue;
         if (!images[key] || !images[key].annotations || !images[key].annotations.length) continue;
         bare = key.slice(prefix.length);
         copy = JSON.parse(JSON.stringify(images[key]));

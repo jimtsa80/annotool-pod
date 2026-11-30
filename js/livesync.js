@@ -1991,7 +1991,7 @@
 	function hasUserAnnotations() {
 		var stored, i, obj;
 		if (typeof imName === "undefined" || !imName) return false;
-		stored = allAnnotations && allAnnotations.images && allAnnotations.images[imName];
+		stored = allAnnotations && allAnnotations.images && ((typeof frameImageEntry === "function") ? frameImageEntry(allAnnotations.images, imName) : allAnnotations.images[imName]);
 		if (stored && stored.annotations && stored.annotations.length) return true;
 		if (typeof brd === "undefined" || !brd || !brd.objectsList) return false;
 		for (i = 0; i < brd.objectsList.length; i++) {

@@ -408,6 +408,8 @@
 
 	var quick = null;
 	var typed = "";
+	var locEdit = null;
+	var lastLocClick = { loc: "", at: 0 };
 
 	function quickEl() {
 		var el = document.getElementById("quickPick");
@@ -416,7 +418,12 @@
 		if (!box) return null;
 		el = document.createElement("div");
 		el.id = "quickPick";
-		el.addEventListener("mousedown", function (e) { e.stopPropagation(); e.preventDefault(); });
+		el.addEventListener("mousedown", function (e) {
+			e.stopPropagation();
+			if (e.target && e.target.tagName === "INPUT") return;
+			e.preventDefault();
+		});
+		el.addEventListener("dblclick", function (e) { e.stopPropagation(); });
 		el.addEventListener("click", onQuickClick);
 		box.appendChild(el);
 		return el;
@@ -425,6 +432,7 @@
 	function closeQuick() {
 		quick = null;
 		typed = "";
+		locEdit = null;
 		var el = document.getElementById("quickPick");
 		if (el) {
 			el.className = "";
@@ -497,6 +505,264 @@
 		return b;
 	}
 
+	function note(type, text) {
+		if (typeof Noty === "function") new Noty({ type: type, theme: "mint", layout: "topRight", text: text, timeout: 1600 }).show();
+	}
+
+	function locInput(value, cls) {
+		var row = document.createElement("div");
+		row.className = cls || "qp-row";
+		var input = document.createElement("input");
+		input.type = "text";
+		input.className = "qp-input";
+		input.value = value || "";
+		input.setAttribute("autocomplete", "off");
+		input.setAttribute("spellcheck", "false");
+		input.placeholder = locEdit && locEdit.mode === "add" ? "νέο location, Enter" : "";
+		input.addEventListener("keydown", function (e) {
+			var k = e.key || "";
+			var c = e.keyCode || e.which;
+			if (k === "Enter" || c === 13) {
+				e.preventDefault();
+				e.stopPropagation();
+				commitLocEdit(input.value);
+			} else if (k === "Escape" || k === "Esc" || c === 27) {
+				e.preventDefault();
+				e.stopPropagation();
+				cancelLocEdit();
+			} else {
+				e.stopPropagation();
+			}
+		});
+		input.addEventListener("blur", function () {
+			if (locEdit && locEdit.input === input) cancelLocEdit();
+		});
+		row.appendChild(input);
+		if (locEdit) locEdit.input = input;
+		return row;
+	}
+
+	function startLocEdit(mode, from) {
+		if (!quick || quick.step !== "loc") return;
+		locEdit = { mode: mode, from: from || "", input: null };
+		renderQuick();
+	}
+
+	function cancelLocEdit() {
+		if (!locEdit) return;
+		locEdit = null;
+		if (quick) renderQuick();
+	}
+
+	function currentConn() {
+		if (!quick || typeof prefs === "undefined" || !prefs || !prefs.conns) return null;
+		return prefs.conns[quick.group + "__" + quick.brand] || null;
+	}
+
+	function commitLocEdit(raw) {
+		var edit = locEdit;
+		var name = $.trim(raw || "");
+		if (!edit || !quick) return;
+		locEdit = null;
+		if (!name || (edit.mode === "rename" && name === edit.from)) {
+			renderQuick();
+			return;
+		}
+		if (edit.mode === "add") {
+			if (addLocation(name)) {
+				quick.tpoint = name;
+				quick.hits = usualHits(quick.brand, name);
+			}
+		} else if (renameLocationEverywhere(edit.from, name)) {
+			if (quick.tpoint === edit.from) quick.tpoint = name;
+		}
+		typed = "";
+		renderQuick();
+	}
+
+	function refreshSideList(select) {
+		var id = quick ? quick.group + "__" + quick.brand : "";
+		var cur = $("#brands ul li.selected").first().attr("id");
+		if (!id || cur !== id || typeof fillTouchpoints !== "function") return;
+		fillTouchpoints(id);
+		if (typeof tpointsInit === "function") tpointsInit();
+		if (select) {
+			$("#tpoints ul li").removeClass("selected");
+			$("#tpoints ul li").filter(function () { return $.trim($(this).text()) === select; }).first().addClass("selected");
+		}
+		if (typeof paintStickyMarks === "function") paintStickyMarks();
+	}
+
+	function saveAllAnnotations() {
+		try {
+			if (typeof allAnnotations !== "undefined" && allAnnotations && typeof prefs !== "undefined" && prefs) allAnnotations.prefs = prefs;
+			localStorage.allAnnotations = JSON.stringify(allAnnotations);
+		} catch (e) {}
+		if (window.AnnoSync && AnnoSync.rememberProject) {
+			try { AnnoSync.rememberProject(); } catch (e2) {}
+		}
+	}
+
+	function addLocation(name) {
+		var conn = currentConn(), tps, i;
+		if (!conn) {
+			note("warning", "δεν βρέθηκε το brand στη λίστα");
+			return false;
+		}
+		if (!conn.tpoints) conn.tpoints = [];
+		tps = conn.tpoints;
+		for (i = 0; i < tps.length; i++) {
+			if ($.trim(tps[i] || "") === name) return true;
+		}
+		tps.push(name);
+		if (!prefs.tpoints) prefs.tpoints = [];
+		if (prefs.tpoints.indexOf(name) === -1) prefs.tpoints.push(name);
+		var key = quick.group + "__" + quick.brand;
+		if (!prefs.userAdds) prefs.userAdds = {};
+		if (!prefs.userAdds[key]) prefs.userAdds[key] = { group: conn.group, brand: conn.brand, tpoints: [] };
+		if (!prefs.userAdds[key].tpoints) prefs.userAdds[key].tpoints = [];
+		prefs.userAdds[key].tpoints.push(name);
+		refreshSideList(name);
+		saveAllAnnotations();
+		return true;
+	}
+
+	function swapInList(list, from, to) {
+		var out = [], seen = {}, i, v, changed = false;
+		for (i = 0; i < list.length; i++) {
+			v = typeof list[i] === "string" && $.trim(list[i]) === from ? to : list[i];
+			if (v !== list[i]) changed = true;
+			if (typeof v === "string") {
+				if (seen[v]) { changed = true; continue; }
+				seen[v] = 1;
+			}
+			out.push(v);
+		}
+		if (changed) { list.length = 0; Array.prototype.push.apply(list, out); }
+		return changed;
+	}
+
+	function renameInImages(images, from, to) {
+		var n = 0, name, list, i;
+		for (name in images) {
+			if (!Object.prototype.hasOwnProperty.call(images, name) || !images[name]) continue;
+			list = images[name].annotations || [];
+			for (i = 0; i < list.length; i++) {
+				if (list[i] && $.trim(list[i].tpoint || "") === from) { list[i].tpoint = to; n++; }
+			}
+		}
+		return n;
+	}
+
+	function renameInPresets(presets, from, to) {
+		var slot, i, p;
+		for (slot in presets) {
+			if (!Object.prototype.hasOwnProperty.call(presets, slot) || !presets[slot]) continue;
+			for (i = 0; i < presets[slot].length; i++) {
+				p = presets[slot][i];
+				if (p && p.annotation && $.trim(p.annotation.tpoint || "") === from) p.annotation.tpoint = to;
+			}
+		}
+	}
+
+	function renameInStoredSnapshots(from, to) {
+		var i, key, snap, raw;
+		try {
+			for (i = 0; i < localStorage.length; i++) {
+				key = localStorage.key(i);
+				if (!key || key.indexOf("annotool.annotations:") !== 0) continue;
+				raw = localStorage.getItem(key);
+				if (!raw) continue;
+				snap = JSON.parse(raw);
+				if (!snap || typeof snap !== "object") continue;
+				if (snap.images) renameInImages(snap.images, from, to);
+				if (snap.presets) renameInPresets(snap.presets, from, to);
+				localStorage.setItem(key, JSON.stringify(snap));
+			}
+		} catch (e) {}
+	}
+
+	function renameInComboStores(from, to) {
+		var SEP = "\u0001", keys = ["annotool.comboTargets", "annotool.comboLocks", "annotool.comboView"];
+		var k, raw, all, pk, list, i, parts, obj, key, changed, out;
+		for (k = 0; k < keys.length; k++) {
+			try {
+				raw = localStorage.getItem(keys[k]);
+				if (!raw) continue;
+				all = JSON.parse(raw);
+				changed = false;
+				for (pk in all) {
+					if (!Object.prototype.hasOwnProperty.call(all, pk)) continue;
+					if (Array.isArray(all[pk])) {
+						list = all[pk];
+						for (i = 0; i < list.length; i++) {
+							parts = String(list[i]).split(SEP);
+							if ($.trim(parts.slice(1).join(SEP)) === from) { list[i] = parts[0] + SEP + to; changed = true; }
+						}
+					} else if (all[pk] && typeof all[pk] === "object") {
+						obj = all[pk];
+						out = {};
+						for (key in obj) {
+							if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+							parts = key.split(SEP);
+							if ($.trim(parts.slice(1).join(SEP)) === from) { out[parts[0] + SEP + to] = obj[key]; changed = true; }
+							else out[key] = obj[key];
+						}
+						all[pk] = out;
+					}
+				}
+				if (changed) localStorage.setItem(keys[k], JSON.stringify(all));
+			} catch (e) {}
+		}
+	}
+
+	function renameLocationEverywhere(from, to) {
+		var conn, i, poly, taken = false, n = 0;
+		if (typeof prefs === "undefined" || !prefs) return false;
+		for (conn in (prefs.conns || {})) {
+			if (!Object.prototype.hasOwnProperty.call(prefs.conns, conn) || !prefs.conns[conn].tpoints) continue;
+			for (i = 0; i < prefs.conns[conn].tpoints.length; i++) {
+				if ($.trim(prefs.conns[conn].tpoints[i] || "") === to) taken = true;
+			}
+		}
+		if (taken || (prefs.tpoints && prefs.tpoints.indexOf(to) !== -1)) {
+			note("warning", "το «" + to + "» υπάρχει ήδη. Για συγχώνευση χρησιμοποίησε το «Αλλαγή».");
+			return false;
+		}
+		if (prefs.tpoints) swapInList(prefs.tpoints, from, to);
+		for (conn in (prefs.conns || {})) {
+			if (Object.prototype.hasOwnProperty.call(prefs.conns, conn) && prefs.conns[conn].tpoints) swapInList(prefs.conns[conn].tpoints, from, to);
+		}
+		for (conn in (prefs.userAdds || {})) {
+			if (Object.prototype.hasOwnProperty.call(prefs.userAdds, conn) && prefs.userAdds[conn] && prefs.userAdds[conn].tpoints) swapInList(prefs.userAdds[conn].tpoints, from, to);
+		}
+		if (typeof brd !== "undefined" && brd && brd.objectsList) {
+			for (i = 0; i < brd.objectsList.length; i++) {
+				poly = brd.objectsList[i];
+				if (!poly || !poly.getType || poly.getType() !== "polygon" || !poly.annotation) continue;
+				if ($.trim(poly.annotation.tpoint || "") === from) { poly.annotation.tpoint = to; n++; }
+			}
+		}
+		if (typeof allAnnotations !== "undefined" && allAnnotations) {
+			n += renameInImages(allAnnotations.images || {}, from, to);
+			renameInPresets(allAnnotations.presets || {}, from, to);
+		}
+		if (typeof presets !== "undefined" && presets && (!allAnnotations || presets !== allAnnotations.presets)) renameInPresets(presets, from, to);
+		renameInStoredSnapshots(from, to);
+		renameInComboStores(from, to);
+		renameLocation(from, to);
+		if (typeof renameStickyLocation === "function") renameStickyLocation(from, to);
+		if (typeof storeAnnotationImg === "function") {
+			try { storeAnnotationImg(); } catch (e) {}
+		}
+		saveAllAnnotations();
+		refreshSideList(quick && quick.tpoint === from ? to : "");
+		if (window.AnnoLive && AnnoLive.refresh) AnnoLive.refresh();
+		if (typeof brd !== "undefined" && brd) brd.update();
+		note("success", "«" + from + "» → «" + to + "»");
+		return true;
+	}
+
 	function renderQuick() {
 		var el = quickEl();
 		if (!el || !quick) return;
@@ -524,19 +790,26 @@
 			var locs = shownLocs();
 			for (i = 0; i < locs.length; i++) {
 				var on = locs[i].tpoint === quick.tpoint;
-				var locBtn = qpButton(locs[i].tpoint, { "data-act": "loc", "data-loc": locs[i].tpoint }, on ? "qp-item on" : "qp-item");
-				if (on) {
-					var row = document.createElement("div");
-					row.className = "qp-enter-row";
-					row.appendChild(locBtn);
-					row.appendChild(qpButton("Enter", { "data-act": "ok" }, "qp-ok"));
-					el.appendChild(row);
-				} else {
-					el.appendChild(locBtn);
+				if (locEdit && locEdit.mode === "rename" && locEdit.from === locs[i].tpoint) {
+					el.appendChild(locInput(locs[i].tpoint, "qp-row"));
+					continue;
 				}
+				var locBtn = qpButton(locs[i].tpoint, { "data-act": "loc", "data-loc": locs[i].tpoint }, on ? "qp-item on" : "qp-item");
+				var row = document.createElement("div");
+				row.className = on ? "qp-enter-row" : "qp-row";
+				row.appendChild(locBtn);
+				if (on) row.appendChild(qpButton("Enter", { "data-act": "ok" }, "qp-ok"));
+				row.appendChild(qpButton("\u270E", { "data-act": "edit", "data-loc": locs[i].tpoint, title: "αλλαγή ονόματος" }, "qp-edit"));
+				el.appendChild(row);
 			}
+			if (locEdit && locEdit.mode === "add") el.appendChild(locInput("", "qp-row"));
+			else el.appendChild(qpButton("+ νέο location", { "data-act": "add" }, "qp-add"));
 		}
 		placeQuick();
+		if (locEdit && locEdit.input) {
+			locEdit.input.focus();
+			locEdit.input.select();
+		}
 	}
 
 	function placeQuick() {
@@ -646,6 +919,25 @@
 		if (!btn || !btn.getAttribute("data-act") || !quick) return;
 		e.stopPropagation();
 		var act = btn.getAttribute("data-act");
+		if (act === "edit") {
+			startLocEdit("rename", btn.getAttribute("data-loc") || "");
+			return;
+		}
+		if (act === "add") {
+			startLocEdit("add", "");
+			return;
+		}
+		if (locEdit) locEdit = null;
+		if (act === "loc") {
+			var now = Date.now(), which = btn.getAttribute("data-loc") || "";
+			var twice = lastLocClick.loc === which && now - lastLocClick.at < 450;
+			lastLocClick = { loc: which, at: twice ? 0 : now };
+			if (twice) {
+				quick.tpoint = which;
+				startLocEdit("rename", which);
+				return;
+			}
+		}
 		if (act === "brand") chooseBrand(btn.getAttribute("data-group") || "", btn.getAttribute("data-brand") || "");
 		else if (act === "back") {
 			quick.step = "brand";
@@ -757,6 +1049,7 @@
 			var esc = key === "Escape" || key === "Esc" || code === 27;
 			var el = e.target;
 			var id = el && el.id;
+			if (el && el.tagName === "INPUT" && el.classList && el.classList.contains("qp-input")) return;
 			if (el && (id === "newbrand" || id === "newtpoint" || id === "annoAsk" || (el.classList && el.classList.contains("editable")))) return;
 			if (esc) {
 				e.preventDefault();

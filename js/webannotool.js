@@ -231,6 +231,51 @@ function bareImageName(key) {
 	return cut < 0 ? key : key.slice(cut + 1);
 }
 
+/* Frame keys on the server are often the bare rel (00141); when a parent
+   folder with several clusters is open, imIndices are "cluster/00141".
+   These helpers treat those as the same frame, without mixing two clusters. */
+function imageStem(name) {
+	name = String(name || "").replace(/\\/g, "/");
+	var base = name.split("/").pop();
+	var dot = base.lastIndexOf(".");
+	if (dot > 0) base = base.slice(0, dot);
+	return base;
+}
+
+function imageDir(name) {
+	name = String(name || "").replace(/\\/g, "/");
+	var cut = name.lastIndexOf("/");
+	return cut < 0 ? "" : name.slice(0, cut);
+}
+
+function imageKeysMatch(a, b) {
+	if (a == null || b == null || a === "" || b === "") return false;
+	a = String(a);
+	b = String(b);
+	if (a === b) return true;
+	if (imageStem(a) !== imageStem(b)) return false;
+	var da = imageDir(a), db = imageDir(b);
+	return !da || !db || da === db;
+}
+
+function frameImageEntry(images, name) {
+	if (!images || !name) return null;
+	if (Object.prototype.hasOwnProperty.call(images, name) && images[name]) return images[name];
+	var key, img, label, hits = [];
+	for (key in images) {
+		if (!Object.prototype.hasOwnProperty.call(images, key) || !images[key]) continue;
+		img = images[key];
+		label = img.imageName || "";
+		if (imageKeysMatch(key, name) || (label && imageKeysMatch(label, name))) hits.push(img);
+	}
+	return hits.length === 1 ? hits[0] : null;
+}
+
+function frameHasAnnotations(images, name) {
+	var e = frameImageEntry(images, name);
+	return !!(e && e.annotations && e.annotations.length);
+}
+
 function countGrouped(grouped) {
 	var n = 0, name;
 	for (name in grouped) if (grouped.hasOwnProperty(name)) n += grouped[name].keys.length;
@@ -254,7 +299,12 @@ function hideClusterBar() {
 }
 
 function clusterHasWork(name) {
-	var prefix = name + "/", images = (allAnnotations && allAnnotations.images) || {}, key;
+	var prefix = name + "/", images = (allAnnotations && allAnnotations.images) || {}, key, i, keys;
+	if (typeof clusterGroups !== "undefined" && clusterGroups && clusterGroups[name] && clusterGroups[name].keys) {
+		keys = clusterGroups[name].keys;
+		for (i = 0; i < keys.length; i++) if (frameHasAnnotations(images, keys[i])) return true;
+		return false;
+	}
 	for (key in images) {
 		if (!images.hasOwnProperty(key) || key.indexOf(prefix) !== 0) continue;
 		if (images[key] && images[key].annotations && images[key].annotations.length) return true;
@@ -1593,8 +1643,8 @@ function storeEXIFdataImg() {
 }
 
 function loadAnnotationImg() {
-    if (allAnnotations.images.hasOwnProperty(imName)) {
-        var stored = allAnnotations.images[imName];
+    var stored = frameImageEntry(allAnnotations.images, imName);
+    if (stored && stored.annotations) {
         var a = stored.annotations;
         var sx = 1, sy = 1;
         if (stored.width > 0 && stored.height > 0 && imWidth > 0 && imHeight > 0) {
@@ -1641,7 +1691,7 @@ function imageHasCombo(name, combo) {
         }
         return !1
     }
-    var stored = allAnnotations.images && allAnnotations.images[name];
+    var stored = frameImageEntry(allAnnotations.images, name);
     var anns = stored && stored.annotations || [];
     for (i = 0; i < anns.length; i++) {
         if ((anns[i].brand || "").trim() === brand && (anns[i].tpoint || "").trim() === location) return !0
