@@ -958,7 +958,22 @@
 		}
 		doc = predParsed.doc;
 		if (!doc) return null;
-		return !!(doc.images && Object.prototype.hasOwnProperty.call(doc.images, key));
+		if (!doc.images) return false;
+		if (Object.prototype.hasOwnProperty.call(doc.images, key)) return true;
+		if (typeof frameImageEntry === "function") return !!frameImageEntry(doc.images, key);
+		return false;
+	}
+	function frameHasAnnotations(key) {
+		var stored, i, obj;
+		stored = (typeof allAnnotations !== "undefined") && allAnnotations && allAnnotations.images &&
+			((typeof frameImageEntry === "function") ? frameImageEntry(allAnnotations.images, key) : allAnnotations.images[key]);
+		if (stored && stored.annotations && stored.annotations.length) return true;
+		if (typeof brd === "undefined" || !brd || !brd.objectsList) return false;
+		for (i = 0; i < brd.objectsList.length; i++) {
+			obj = brd.objectsList[i];
+			if (obj && obj.getType && obj.getType() === "polygon" && !obj._liveSuggest) return true;
+		}
+		return false;
 	}
 	function ensureFrameToast() {
 		if (ui.frameToast && document.body.contains(ui.frameToast)) return ui.frameToast;
@@ -976,7 +991,7 @@
 	function watchFramePred() {
 		if (!isServer() || !current.family) { inNoPredRegion = false; return; }
 		var key = frameKey();
-		if (!key || frameIsDecided(key)) { inNoPredRegion = false; return; }
+		if (!key || frameIsDecided(key) || frameHasAnnotations(key)) { inNoPredRegion = false; return; }
 		var has = predHasFrame(key);
 		if (has === null) return; /* no predictions file yet — the button already says we're waiting */
 		if (has) { inNoPredRegion = false; return; }
