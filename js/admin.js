@@ -79,10 +79,33 @@
 			table($("#famTbl"), [["family", "name"], ["μέλη", function (f) { return esc(f.members.join(", ")); }],
 				["mAP50", function (f) { return f.map50 == null ? "" : esc(f.map50.toFixed(3)); }], ["κύκλος", "cycle"],
 				["reviewed", "reviewed_frames"], ["με κουτιά", "box_frames"], ["απορρίψεις", "rejection_frames"],
-				["", function (f) { return '<button data-f="' + esc(f.name) + '">Λεπτομέρειες</button>'; }]], list);
+				["", function (f) {
+					return '<button data-act="detail" data-f="' + esc(f.name) + '">Λεπτομέρειες</button> ' +
+						'<button class="danger" data-act="del" data-f="' + esc(f.name) + '">Διαγραφή</button>';
+				}]], list);
 		});
 	}
-	$("#famTbl").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) famDetail(b.getAttribute("data-f")); });
+	$("#newFam").addEventListener("click", function () {
+		var name = prompt("Όνομα νέου family");
+		if (name == null) return;
+		name = name.trim();
+		if (!name) return;
+		api("POST", "/admin/families", { name: name }).then(function () { loadFamilies(); }, fail);
+	});
+	$("#famTbl").addEventListener("click", function (e) {
+		var b = e.target.closest("button"); if (!b) return;
+		var name = b.getAttribute("data-f"); if (!name) return;
+		if (b.getAttribute("data-act") === "del") {
+			var typed = prompt("Θα διαγραφεί το family «" + name + "», το μοντέλο, οι ετικέτες και όλα τα δεδομένα του. Πληκτρολόγησε το όνομα για επιβεβαίωση:");
+			if (typed !== name) return;
+			api("DELETE", "/admin/families/" + encodeURIComponent(name) + "?confirm=" + encodeURIComponent(name)).then(function () {
+				if ($("#famDetail") && $("#famDetail").querySelector("h3") && $("#famDetail").querySelector("h3").textContent === name) $("#famDetail").innerHTML = "";
+				loadFamilies();
+			}, fail);
+			return;
+		}
+		famDetail(name);
+	});
 	function famDetail(name) {
 		var f = families.filter(function (x) { return x.name === name; })[0]; if (!f) return;
 		var enc = encodeURIComponent(name), box = $("#famDetail");
