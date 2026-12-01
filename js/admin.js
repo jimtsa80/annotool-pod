@@ -53,7 +53,8 @@
 				["τελευταία δραστηριότητα", function (u) { return esc(fmt(u.last_active)); }],
 				["", function (u) {
 					return '<button data-act="toggle" data-u="' + esc(u.username) + '">' + (u.disabled ? "Ενεργοποίηση" : "Απενεργοποίηση") + '</button> ' +
-						'<button data-act="pw" data-u="' + esc(u.username) + '">Νέο password</button>';
+						'<button data-act="pw" data-u="' + esc(u.username) + '">Νέο password</button> ' +
+						'<button data-act="role" data-u="' + esc(u.username) + '">' + (u.role === "admin" ? "Κάνε user" : "Κάνε admin") + '</button>';
 				}]], list);
 		});
 	}
@@ -61,6 +62,11 @@
 		var b = e.target.closest("button"); if (!b) return;
 		var u = b.getAttribute("data-u"), user = users.filter(function (x) { return x.username === u; })[0];
 		if (b.getAttribute("data-act") === "toggle") api("PATCH", "/admin/users/" + encodeURIComponent(u), { disabled: !user.disabled }).then(loadUsers, fail);
+		if (b.getAttribute("data-act") === "role") {
+			var nr = user.role === "admin" ? "user" : "admin";
+			if (!confirm(u + ": " + user.role + " → " + nr + (nr === "user" ? " (θα βλέπει μόνο τα family όπου είναι μέλος)" : " (θα βλέπει όλα τα family)"))) return;
+			api("PATCH", "/admin/users/" + encodeURIComponent(u), { role: nr }).then(loadUsers, fail);
+		}
 		if (b.getAttribute("data-act") === "pw") {
 			var p = prompt("Νέο password για " + u + " (≥6 χαρακτήρες)"); if (!p) return;
 			api("POST", "/admin/users/" + encodeURIComponent(u) + "/password", { password: p }).then(function () { alert("ok"); }, fail);
