@@ -1415,6 +1415,41 @@ function loadImg(a) {
 
 
 
+function snapshotEndPresetFromBoard() {
+    // Same membership and order as highlightAllObj() + storeD("end"),
+    // without restyling boxes via the overridden highlighted.push().
+    var a = brd && brd.objects, b, list = [], seen = {}, i, obj, d, e, x = [];
+    if (!a || !allAnnotations || !allAnnotations.presets) return;
+    if (typeof highlighted !== "undefined" && highlighted && highlighted.length) {
+        for (i = 0; i < highlighted.length; i++) {
+            obj = highlighted[i];
+            if (!obj || (obj.getType && obj.getType() !== "polygon")) continue;
+            list.push(obj);
+            if (obj.id != null) seen[obj.id] = true;
+        }
+    }
+    for (b in a) {
+        obj = a[b];
+        if (!obj || obj.getType() != "polygon") continue;
+        if (obj.getAttribute("visible") == false) continue;
+        if ((obj.id != null && seen[obj.id]) || list.indexOf(obj) !== -1) continue;
+        list.push(obj);
+    }
+    for (i = 0; i < list.length; i++) {
+        e = list[i].annotation;
+        if (!e) continue;
+        d = getPolyStartDiag(list[i]);
+        d.annotation = {};
+        d.annotation.group = e.group;
+        d.annotation.brand = e.brand;
+        d.annotation.tpoint = e.tpoint;
+        d.annotation.hits = e.hits;
+        if (e.locked) d.annotation.locked = true;
+        x.push(d);
+    }
+    allAnnotations.presets["end"] = x;
+}
+
 function prepareChangeImg() {
 endPresetGrab();
 // if ( 2 < brd.objectsList.length ){ checkDoubleByPos() }
@@ -1424,8 +1459,7 @@ if ( 2 < brd.objectsList.length ){ checkDoubleByAnno() }
     brd.off("update");
 	storeAnnotationImg();
 	// storeEXIFdataImg();
-	highlightAllObj();
-    0 != highlighted.length && storeD("end");
+	snapshotEndPresetFromBoard();
     removeAllObj()	
 }
 

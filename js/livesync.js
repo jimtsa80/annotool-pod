@@ -2181,7 +2181,8 @@
 		shown = next;
 	}
 
-	function acceptPoly(poly) {
+	function acceptPoly(poly, opts) {
+		opts = opts || {};
 		if (!poly || !poly._liveSuggest) return;
 		poly._liveSuggest = false;
 		poly._liveFromSuggest = true;
@@ -2190,6 +2191,7 @@
 		poly.annotation.fromSuggest = true;
 		if (!poly.annotation.timestamp) poly.annotation.timestamp = new Date().toISOString();
 		if ((!poly.annotation.brand || !poly.annotation.tpoint) && typeof nullAnnoFlag !== "undefined") nullAnnoFlag++;
+		if (opts.defer) return;
 		dropShown(poly);
 		try { storeAnnotationImg(); } catch (e) {}
 		if (!shown.length) clearUi();
@@ -2241,7 +2243,13 @@
 
 	function acceptAll() {
 		var copy = shown.slice(), i;
-		for (i = 0; i < copy.length; i++) acceptPoly(copy[i]);
+		if (!copy.length) return;
+		if (typeof brd !== "undefined" && brd && brd.suspendUpdate) brd.suspendUpdate();
+		for (i = 0; i < copy.length; i++) acceptPoly(copy[i], { defer: true });
+		if (typeof brd !== "undefined" && brd && brd.unsuspendUpdate) brd.unsuspendUpdate();
+		shown = [];
+		clearUi();
+		try { if (typeof storeAnnotationImg === "function") storeAnnotationImg(); } catch (e) {}
 	}
 
 	function rejectAll() {

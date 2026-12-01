@@ -14,40 +14,26 @@ $(function() {
 
 //// 	PREVIEW		////
 function preview() {
-	$('#preview .horizontal-slide').html("")
-	
-	var files=[];
-	var start=0, end=10; //an uparxoun oi 5 prin kai 5 meta photo
-	imIndex + start < 0 ? start = -imIndex : start = start;	// an den uparxoun oi 5 prin
-	imIndex + end > imIndices.length ? end = imIndices.length-imIndex : end = end ;	// an den uparxoun oi 5 meta
-	
-	for (var i = start; i < end; i++) {
-		var newImName = imIndices[ imIndex + i ]
-		files.push( imAll[ newImName ] )
+	var files = [], start = 0, end = 10, i, name, file, url, label, html = "";
+	imIndex + start < 0 ? start = -imIndex : start = start;
+	imIndex + end > imIndices.length ? end = imIndices.length - imIndex : end = end;
+	for (i = start; i < end; i++) {
+		name = imIndices[imIndex + i];
+		files.push(imAll[name]);
 	}
-	$('#preview .horizontal-slide').hide()
-	var reader = new FileReader();  
-	function readFile(index) {
-		if( index >= files.length ) { thumbsClick(); return; }
-		if ( files[index] ){
-			var file = files[index];
-			reader.onload = function(e) {
-				var bin = e.target.result;
-				if (index==0){
-					$('#preview .horizontal-slide').append('<li class="col-md-2 prevthumbs"><span><b>'+file.name.split(".")[0]+'</b></span><img class="thumbnail" src="'+bin+'"></li>')
-				}else{
-					$('#preview .horizontal-slide').append('<li class="col-md-2 prevthumbs"><span>'+file.name.split(".")[0]+'</span><img class="thumbnail" src="'+bin+'"></li>')
-				}
-				readFile(index+1)
-			}
-			reader.readAsDataURL(file);
+	for (i = 0; i < files.length; i++) {
+		file = files[i];
+		if (!file) continue;
+		name = imIndices[imIndex + start + i];
+		url = (typeof imageObjectUrl === "function") ? imageObjectUrl(name) : null;
+		if (!url) {
+			try { url = URL.createObjectURL(file); } catch (err) { continue; }
 		}
+		label = file.name.split(".")[0];
+		html += '<li class="col-md-2 prevthumbs"><span>' + (i === 0 ? "<b>" + label + "</b>" : label) + '</span><img class="thumbnail" src="' + url + '"></li>';
 	}
-	readFile(0);
-	reader.onloadend = function() {
-		$('#preview .horizontal-slide').fadeIn( 'fast' )
-
-	}
+	$("#preview .horizontal-slide").html(html).hide().fadeIn("fast");
+	thumbsClick();
 }
 
 function thumbsClick(){
