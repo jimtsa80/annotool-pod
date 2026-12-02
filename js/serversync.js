@@ -29,12 +29,16 @@
 	var WAKE_KEY = "annotool.wake.key";
 	var WINDOW = 400;
 	var RED_AFTER_MS = 10 * 60 * 1000;
-	var STATUS_MS = 4000;
+	var STATUS_MS = 12000;
 	var PRED_MS = 8000;
 	var IDLE_MS = 10 * 60 * 1000;
 	var lastActivity = Date.now();
 	var quietOn = false;
-	var UPLOAD_BATCH = 12;
+	var UPLOAD_BATCH = 20;
+	var READAHEAD = 20;
+	var MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
+	var DEC_FLUSH_MS = 4000;
+	var JUMP_FLUSH = 10;
 
 	function ls(key, value) {
 		try {
@@ -454,6 +458,15 @@
 	function readQueue() { try { return JSON.parse(ls(QUEUE_KEY) || "[]") || []; } catch (e) { return []; } }
 	function writeQueue(q) { ls(QUEUE_KEY, JSON.stringify(q)); paintPanel(); }
 
+	/* One id per decision EVENT (not per content). It travels with the item through merges, keepalive and retries,
+	   so the server can drop an item it already stored (keepalive delivered + queue re-sent after reopening).
+	   Old servers ignore the field. */
+	var opSeq = 0;
+	function newOpId() {
+		opSeq++;
+		return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + "-" + opSeq.toString(36);
+	}
+
 	function processLive(text) {
 		var doc;
 		try { doc = JSON.parse(text); } catch (e) { return; }
@@ -485,10 +498,10 @@
 				if (!entry) entry = { imageName: k, imageIndex: index[k] != null ? index[k] : 0, width: canvas ? canvas[0] : 0, height: canvas ? canvas[1] : 0, annotations: [], exifdata: {} };
 				if (entry.imageIndex == null && index[k] != null) entry.imageIndex = index[k];
 				fp = fingerprint(entry, rejs);
-				item = { rel: k, entry: entry, rejected: rejs, order: index[k] != null ? index[k] : null };
+				item = { rel: k, entry: entry, rejected: rejs, order: index[k] != null ? index[k] : null, op_id: newOpId() };
 			} else {
 				fp = "U";
-				item = { rel: k, unreview: true };
+				item = { rel: k, unreview: true, op_id: newOpId() };
 				if (pushed[k] == null) continue;
 			}
 			if (pushed[k] === fp) continue;
@@ -509,7 +522,13 @@
 		savePushed(p, pushed);
 		items.forEach(function (it) { if (!it.unreview) wantUpload(it.rel, true); });
 		planWindow(doc.currentImage);
-		kick();
+		scheduleReadAhead(doc.currentImage);
+		var keysNow = keys, curIdx = keysNow.indexOf(doc.currentImage), jumped = 0;
+		if (curIdx >= 0 && lastFlushIndex >= 0) jumped = Math.abs(curIdx - lastFlushIndex);
+		var bulky = items.some(function (it) { return it.entry && it.entry.annotations && it.entry.annotations.length >= 8; });
+		if (jumped >= JUMP_FLUSH || bulky) flushNow();
+		else scheduleDecFlush();
+		scheduleUpload();
 	}
 
 	/* ------------------------------------------------------------------ uploads (only needed frames) */
@@ -534,6 +553,18 @@
 		lastWindowCur = cur;
 		windowRels(cur).forEach(function (r) { wantUpload(r, false); });
 	}
+	function scheduleReadAhead(cur) {
+		var go = function () { planReadAhead(cur); scheduleUpload(); };
+		if (typeof requestIdleCallback === "function") requestIdleCallback(go, { timeout: 800 });
+		else setTimeout(go, 50);
+	}
+	function planReadAhead(cur) {
+		var keys = frameKeys(), i = keys.indexOf(cur), j, n = 0;
+		if (i < 0) i = (typeof imIndex === "number") ? imIndex : 0;
+		for (j = i; j < keys.length && n < READAHEAD; j++) {
+			if (!uploadedRels[keys[j]]) { wantUpload(keys[j], false); n++; }
+		}
+	}
 	function sha1Hex(buf) {
 		return crypto.subtle.digest("SHA-1", buf).then(function (h) {
 			var a = new Uint8Array(h), s = "", i;
@@ -547,13 +578,33 @@
 		uploading = true;
 		var project = current.project, family = current.family, index = {}, keys = frameKeys(), i;
 		for (i = 0; i < keys.length; i++) index[keys[i]] = i;
-		var batch = (wantFirst.length ? wantFirst : wantLater).splice(0, UPLOAD_BATCH);
+		var batch = [], bytes = 0, rel, f;
+		function take(arr) {
+			while (arr.length && batch.length < UPLOAD_BATCH) {
+				rel = arr.shift();
+				batch.push(rel);
+			}
+		}
+		take(wantFirst);
+		take(wantLater);
 		var hadWindow = !wantFirst.length;
 		var bufs = {};
 		Promise.all(batch.map(function (rel) {
 			var f = frameFile(rel);
 			if (!f) return null;
-			return f.arrayBuffer().then(function (b) { bufs[rel] = b; return sha1Hex(b).then(function (h) { return { rel: rel, sha1: h, order: index[rel] }; }); });
+			if (f.size && bytes + f.size > MAX_UPLOAD_BYTES && Object.keys(bufs).length) {
+				wantLater.unshift(rel);
+				return null;
+			}
+			if (f.size) bytes += f.size;
+			return f.arrayBuffer().then(function (b) {
+				if (bytes && bytes > MAX_UPLOAD_BYTES && Object.keys(bufs).length) {
+					wantLater.unshift(rel);
+					return null;
+				}
+				bufs[rel] = b;
+				return sha1Hex(b).then(function (h) { return { rel: rel, sha1: h, order: index[rel] }; });
+			});
 		})).then(function (rows) {
 			rows = rows.filter(Boolean);
 			if (!rows.length) return;
@@ -585,33 +636,148 @@
 		});
 	}
 
-	/* ------------------------------------------------------------------ queue flush */
-	var flushing = false;
-	function flushQueue() {
-		if (flushing || !online() || !session.token) return Promise.resolve();
-		var q = readQueue();
+	/* ------------------------------------------------------------------ queue flush (coalesced decisions) */
+	var lastKaSig = "", flushing = false, decFlushTimer = null, flushBackoff = 0, lastDecFlushAt = 0, lastFlushIndex = -1;
+
+	function mergeQueue(q) {
+		var metas = {}, metaOrder = [], groups = {}, groupOrder = [], i, op, key, body, items, it, g, r;
+		for (i = 0; i < q.length; i++) {
+			op = q[i];
+			if (!op) continue;
+			if (op.kind === "meta") {
+				key = "m|" + op.family + "|" + op.project;
+				if (!metas[key]) { metas[key] = op; metaOrder.push(key); }
+				else {
+					body = op.body || {};
+					metas[key].body = metas[key].body || {};
+					if (body.image_num != null) metas[key].body.image_num = body.image_num;
+					if (body.prefs) metas[key].body.prefs = body.prefs;
+					if (body.presets) metas[key].body.presets = body.presets;
+					if (body.current !== undefined) metas[key].body.current = body.current;
+				}
+				continue;
+			}
+			key = (op.family || "") + "|" + (op.project || "");
+			if (!groups[key]) {
+				groups[key] = { kind: "decisions", family: op.family, project: op.project, byRel: {}, order: [], current: null };
+				groupOrder.push(key);
+			}
+			g = groups[key];
+			items = (op.body && op.body.items) || [];
+			for (r = 0; r < items.length; r++) {
+				it = items[r];
+				if (!it || !it.rel) continue;
+				if (!g.byRel[it.rel]) g.order.push(it.rel);
+				g.byRel[it.rel] = it; /* last write wins for the same frame, order preserved */
+			}
+			if (op.body && op.body.current != null) g.current = op.body.current;
+		}
+		var out = [];
+		for (i = 0; i < metaOrder.length; i++) out.push(metas[metaOrder[i]]);
+		for (i = 0; i < groupOrder.length; i++) {
+			g = groups[groupOrder[i]];
+			items = g.order.map(function (rel) { return g.byRel[rel]; });
+			for (r = 0; r < items.length; r += 300) {
+				out.push({ kind: "decisions", family: g.family, project: g.project, body: { items: items.slice(r, r + 300), current: g.current } });
+			}
+		}
+		return out;
+	}
+
+	function scheduleDecFlush() {
+		if (decFlushTimer) return;
+		var wait = Math.max(0, DEC_FLUSH_MS - (Date.now() - lastDecFlushAt));
+		if (flushBackoff) wait = Math.max(wait, flushBackoff);
+		decFlushTimer = setTimeout(function () { decFlushTimer = null; flushQueue(false); }, wait);
+	}
+
+	function flushNow(opts) {
+		opts = opts || {};
+		if (decFlushTimer) { clearTimeout(decFlushTimer); decFlushTimer = null; }
+		if (opts.keepalive) return flushKeepalive();
+		return flushQueue(true);
+	}
+
+	function flushKeepalive() {
+		if (!session.token || !baseUrl()) return;
+		var q = mergeQueue(readQueue());
+		if (!q.length) return;
+		writeQueue(q);
+		/* visibilitychange + pagehide + beforeunload all fire on one close: send each queue state once */
+		var sig = JSON.stringify(q);
+		if (sig === lastKaSig) return;
+		lastKaSig = sig;
+		var i, op, path, headers, body;
+		for (i = 0; i < q.length; i++) {
+			op = q[i];
+			path = baseUrl() + "/families/" + encodeURIComponent(op.family) + "/projects/" + encodeURIComponent(op.project);
+			if (op.kind !== "meta") path += "/decisions";
+			headers = { "Authorization": "Bearer " + session.token, "Content-Type": "application/json" };
+			body = JSON.stringify(op.body || {});
+			try {
+				fetch(path, { method: op.kind === "meta" ? "PUT" : "POST", headers: headers, body: body, keepalive: true, cache: "no-store" });
+			} catch (e) {}
+		}
+		/* leave the queue for retry if the tab comes back; fingerprints already recorded, so processLive will not re-add. a successful keepalive + later retry may insert a same-fingerprint history row (latest wins). */
+	}
+
+	function flushQueue(force) {
+		if (flushing || !online() || !session.token) {
+			if (!force && readQueue().length) scheduleDecFlush();
+			return Promise.resolve();
+		}
+		var q = mergeQueue(readQueue());
 		if (!q.length) return Promise.resolve();
+		if (!force && Date.now() - lastDecFlushAt < DEC_FLUSH_MS) {
+			writeQueue(q);
+			scheduleDecFlush();
+			return Promise.resolve();
+		}
+		writeQueue(q);
 		flushing = true;
 		var op = q[0];
 		var path = "/families/" + encodeURIComponent(op.family) + "/projects/" + encodeURIComponent(op.project);
 		var req = op.kind === "meta" ? api("PUT", path, op.body) : api("POST", path + "/decisions", op.body);
 		return req.then(function () {
-			var q2 = readQueue(); q2.shift(); writeQueue(q2);
+			/* the op we sent is still q[0]; ops queued while the request was in flight were appended after it.
+			   never re-merge here: merging would fold those new decisions into q[0] and shift() would drop them */
+			var q2 = readQueue();
+			q2.shift();
+			writeQueue(q2);
+			flushBackoff = 0;
+			lastDecFlushAt = Date.now();
+			if (op.body && op.body.current) {
+				var keys = frameKeys();
+				lastFlushIndex = keys.indexOf(op.body.current);
+			}
 		}, function (err) {
 			if (err && !err.network && err.status && err.status !== 401 && err.status < 500) {
-				var q2 = readQueue(); q2.shift(); writeQueue(q2);
+				var q2 = readQueue();
+				if (q2.length) q2.shift();
+				writeQueue(q2);
+				flushBackoff = 0;
 				toast("server: απορρίφθηκε μια αλλαγή (" + err.message + ")", "warning");
+			} else {
+				flushBackoff = Math.min(Math.max(flushBackoff * 2, 1000), 15000) || 1000;
 			}
 		}).then(function () {
 			flushing = false;
-			if (online() && readQueue().length) return flushQueue();
+			if (online() && readQueue().length) {
+				if (flushBackoff) scheduleDecFlush();
+				else return flushQueue(force);
+			}
 		});
+	}
+
+	function scheduleUpload() {
+		if (online()) setTimeout(function () { uploadLoop(); }, 0);
 	}
 
 	/* ------------------------------------------------------------------ status + predictions */
 	var statusTimer = null, predTimer = null, lastStatus = null, lastPredictAt = 0, lastPredictCur = null, lastModelVersion = null;
+	var statusInflight = false, predInflight = false, predictPostInflight = false;
 	var lastPred = { n: 0, version: null, at: 0 }, predWait = false;
-	var noPredToastAt = 0, inNoPredRegion = false, frameToastTimer = null, predParsed = { text: null, doc: null };
+	var noPredToastAt = 0, inNoPredRegion = false, frameToastTimer = null, predParsed = { text: null, doc: null }, noPredToastKey = "";
 	function mapStatus(s) {
 		var raw = s && s.state, nt = (s && s.next_training) || {}, doc;
 		var state = raw;
@@ -647,7 +813,8 @@
 	}
 	function pollStatus() {
 		if (quiet()) return;
-		if (!online() || !current.family) return;
+		if (!online() || !current.family || statusInflight) return;
+		statusInflight = true;
 		api("GET", famPath() + "/status").then(function (s) {
 			lastStatus = s;
 			if (s.state === "predicting") predWait = true;
@@ -659,11 +826,12 @@
 				function () { return api("POST", famPath() + "/stop").then(function (r) { toast("εκπαίδευση: " + (r.result === "cancelling" ? "σταματάει" : r.result)); pollStatus(); }); });
 			if (s.state === "error") endPredWait();
 			paintPanel();
-		}, function () {});
+		}, function () {}).then(function () { statusInflight = false; }, function () { statusInflight = false; });
 	}
 	function maybePredict(force) {
 		if (!force && quiet()) return;
 		if (!online() || !current.project || !current.doc) return;
+		if (predictPostInflight) return;
 		var cur = current.doc.currentImage || null, keys = frameKeys();
 		var moved = lastPredictCur == null ? Infinity : Math.abs(keys.indexOf(cur) - keys.indexOf(lastPredictCur));
 		if (!force && moved < 100 && Date.now() - lastPredictAt < 60000) return;
@@ -673,11 +841,16 @@
 		predWait = true;
 		pushStatus(lastStatus);
 		paintPanel();
-		api("POST", projPath() + "/predict", { current: cur }).catch(function () { endPredWait(); });
+		predictPostInflight = true;
+		flushNow().then(function () {
+			return api("POST", projPath() + "/predict", { current: cur });
+		}).catch(function () { endPredWait(); })
+			.then(function () { predictPostInflight = false; }, function () { predictPostInflight = false; });
 	}
 	function pollPredictions() {
 		if (quiet()) return;
-		if (!online() || !current.project) return;
+		if (!online() || !current.project || predInflight) return;
+		predInflight = true;
 		api("GET", projPath() + "/predictions").then(function (doc) {
 			if (!doc || typeof doc !== "object") return;
 			var images = doc.images || {}, k, out = {}, n = 0;
@@ -694,7 +867,7 @@
 			/* keep waiting on blips; hide the bar on real predict failures */
 			if (err && !err.network && err.status && err.status !== 404) endPredWait();
 			else paintPanel();
-		});
+		}).then(function () { predInflight = false; }, function () { predInflight = false; });
 	}
 
 	/* ------------------------------------------------------------------ export through the server */
@@ -703,7 +876,8 @@
 		try { req = JSON.parse(text); } catch (e) { return; }
 		var id = String(req.id || Date.now());
 		var annot = (current.doc && current.doc.prefs && current.doc.prefs.AnnotatorName) || "";
-		api("GET", famPath() + "/export?project=" + encodeURIComponent(req.project || current.project) + (annot ? "&annotator=" + encodeURIComponent(annot) : ""))
+		flushNow().then(function () {
+		return api("GET", famPath() + "/export?project=" + encodeURIComponent(req.project || current.project) + (annot ? "&annotator=" + encodeURIComponent(annot) : ""))
 			.then(function (res) {
 				var folder = "exports/" + id, store = (vtree[folder] = {});
 				(res.files || []).forEach(function (f) { if (f.file) { store[f.file] = f.json_text; store[f.csv] = f.csv_text; } });
@@ -712,6 +886,7 @@
 			}, function (err) {
 				putFile(EXPORT_RESPONSE_FILE, JSON.stringify({ id: id, state: "error", message: (err && err.message) || "export failed" }));
 			});
+		});
 	}
 
 	/* ------------------------------------------------------------------ connection to livesync */
@@ -732,13 +907,14 @@
 	}
 	function kick() {
 		if (!isServer()) return;
-		flushQueue().then(function () { uploadLoop(); });
+		scheduleDecFlush();
+		scheduleUpload();
 	}
 	function tick() {
 		if (!isServer()) return;
 		applyQuiet();
 		ensureLink();
-		if (online()) { flushQueue(); uploadLoop(); }
+		if (online()) { if (readQueue().length) scheduleDecFlush(); uploadLoop(); }
 		paintPanel();
 	}
 
@@ -989,16 +1165,29 @@
 		frameToastTimer = setTimeout(function () { n.className = ""; }, 2000);
 	}
 	function watchFramePred() {
-		if (!isServer() || !current.family) { inNoPredRegion = false; return; }
+		if (!isServer() || !current.family) { inNoPredRegion = false; noPredToastKey = ""; return; }
 		var key = frameKey();
-		if (!key || frameIsDecided(key) || frameHasAnnotations(key)) { inNoPredRegion = false; return; }
+		/* Mid-navigation the board is empty and imName already points at the next
+		   frame — do not treat that gap as "this frame has no predictions". */
+		if (typeof imReadFlag !== "undefined" && imReadFlag) return;
+		if (!key) { inNoPredRegion = false; return; }
 		var has = predHasFrame(key);
+		if (has === true) { inNoPredRegion = false; noPredToastKey = ""; return; }
+		/* Reviewed / already-annotated frames should stay silent, but must NOT
+		   clear inNoPredRegion: that flag is what stops a new toast on every
+		   Next after the user has just worked a frame (the previous reset made
+		   the toast reappear on each empty unpredicted frame). */
+		if (frameIsDecided(key) || frameHasAnnotations(key)) return;
 		if (has === null) return; /* no predictions file yet — the button already says we're waiting */
-		if (has) { inNoPredRegion = false; return; }
-		if (inNoPredRegion) return;
+		if (inNoPredRegion && noPredToastKey && noPredToastKey !== key) return;
+		if (noPredToastKey === key) return;
 		if (Date.now() - noPredToastAt < 5000) return;
 		inNoPredRegion = true;
+		noPredToastKey = key;
 		noPredToastAt = Date.now();
+		if (window.console && console.debug) {
+			console.debug("[annotool-toast] no-predictions", { key: key, has: has, decided: frameIsDecided(key), annotated: frameHasAnnotations(key) });
+		}
 		showFrameToast("⏳ Αυτό το frame δεν έχει ακόμα προβλέψεις — συνέχισε κανονικά");
 	}
 
@@ -1021,10 +1210,12 @@
 		}, 1000);
 		window.addEventListener("online", function () { if (!quiet()) markDown(); });
 		document.addEventListener("visibilitychange", function () {
-			if (tabHidden()) { applyQuiet(); return; }
+			if (tabHidden()) { flushNow({ keepalive: true }); applyQuiet(); return; }
 			lastActivity = Date.now();
 			resumeFromQuiet();
 		});
+		window.addEventListener("pagehide", function () { flushNow({ keepalive: true }); });
+		window.addEventListener("beforeunload", function () { flushNow({ keepalive: true }); });
 		document.addEventListener("pointerdown", noteActivity, true);
 		document.addEventListener("keydown", noteActivity, true);
 		document.addEventListener("click", noteActivity, true);
@@ -1033,9 +1224,16 @@
 	window.AnnoServer = {
 		isServer: isServer,
 		login: login,
+		flushNow: flushNow,
 		state: function () { return { health: health.state, family: current.family, project: current.project, queue: readQueue().length, uploads: wantFirst.length + wantLater.length, user: session.user }; },
 		_vroot: vroot,
 		_process: processLive,
+		_flushQueue: flushQueue,
+		_uploadLoop: uploadLoop,
+		_readQueue: readQueue,
+		_setFlushMs: function (ms) { DEC_FLUSH_MS = ms; },
+		_setHealthGreen: function () { health.state = "green"; health.delay = 5000; },
+		_setFamily: function (name) { current.family = name || ""; ls(FAM_KEY, current.family || null); },
 		_idle: {
 			ms: IDLE_MS,
 			quiet: quiet,

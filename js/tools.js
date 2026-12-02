@@ -537,27 +537,99 @@ $('button#edittpoint').click(function() {
 	}
 })
 
+var _listCountCache = { ready: false, cur: "", brands: {}, locs: {}, per: {} };
+
+function _lcAdd(brands, locs, ann, sign) {
+	if (!ann) return;
+	var b = $.trim(ann.brand || ""), t = $.trim(ann.tpoint || ""), g = $.trim(ann.group || "");
+	if (!b) return;
+	var id = g ? (g + "__" + b) : b;
+	brands[id] = (brands[id] || 0) + sign;
+	if (!brands[id]) delete brands[id];
+	if (t) {
+		var lk = b + "\0" + t;
+		locs[lk] = (locs[lk] || 0) + sign;
+		if (!locs[lk]) delete locs[lk];
+	}
+}
+
+function _lcFromList(list) {
+	var brands = {}, locs = {}, i;
+	list = list || [];
+	for (i = 0; i < list.length; i++) _lcAdd(brands, locs, list[i], 1);
+	return { brands: brands, locs: locs, list: list };
+}
+
+function _lcApply(dstB, dstL, src, sign) {
+	var k;
+	if (!src) return;
+	for (k in src.brands) if (src.brands.hasOwnProperty(k)) {
+		dstB[k] = (dstB[k] || 0) + sign * src.brands[k];
+		if (!dstB[k]) delete dstB[k];
+	}
+	for (k in src.locs) if (src.locs.hasOwnProperty(k)) {
+		dstL[k] = (dstL[k] || 0) + sign * src.locs[k];
+		if (!dstL[k]) delete dstL[k];
+	}
+}
+
+function _lcSyncName(name, images) {
+	var entry = images && images[name];
+	var list = (entry && entry.annotations) || [];
+	var prev = _listCountCache.per[name];
+	if (prev && prev.list === list) return;
+	if (prev) _lcApply(_listCountCache.brands, _listCountCache.locs, prev, -1);
+	if (!entry) {
+		delete _listCountCache.per[name];
+		return;
+	}
+	_listCountCache.per[name] = _lcFromList(list);
+	_lcApply(_listCountCache.brands, _listCountCache.locs, _listCountCache.per[name], 1);
+}
+
 function listCounts() {
-	var brands = {}, locs = {};
-	function add(ann) {
-		if (!ann) return;
-		var b = $.trim(ann.brand || ""), t = $.trim(ann.tpoint || ""), g = $.trim(ann.group || "");
-		if (!b) return;
-		var id = g ? (g + "__" + b) : b;
-		brands[id] = (brands[id] || 0) + 1;
-		if (t) locs[b + "\0" + t] = (locs[b + "\0" + t] || 0) + 1;
-	}
 	var images = (typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) || {};
-	var name, i, list, obj;
-	for (name in images) {
-		if (!images.hasOwnProperty(name) || (typeof imName !== "undefined" && name === imName)) continue;
-		list = images[name].annotations || [];
-		for (i = 0; i < list.length; i++) add(list[i]);
+	var cur = (typeof imName !== "undefined" && imName) ? imName : "";
+	var name, brands, locs, i, obj, seen;
+	if (!_listCountCache.ready) {
+		_listCountCache.brands = {};
+		_listCountCache.locs = {};
+		_listCountCache.per = {};
+		for (name in images) {
+			if (!images.hasOwnProperty(name) || name === cur) continue;
+			_listCountCache.per[name] = _lcFromList(images[name].annotations || []);
+			_lcApply(_listCountCache.brands, _listCountCache.locs, _listCountCache.per[name], 1);
+		}
+		_listCountCache.ready = true;
+		_listCountCache.cur = cur;
+	} else {
+		if (_listCountCache.cur !== cur) {
+			if (_listCountCache.cur) _lcSyncName(_listCountCache.cur, images);
+			if (cur && _listCountCache.per[cur]) {
+				_lcApply(_listCountCache.brands, _listCountCache.locs, _listCountCache.per[cur], -1);
+				delete _listCountCache.per[cur];
+			}
+			_listCountCache.cur = cur;
+		}
+		seen = {};
+		for (name in images) {
+			if (!images.hasOwnProperty(name) || name === cur) continue;
+			seen[name] = 1;
+			_lcSyncName(name, images);
+		}
+		for (name in _listCountCache.per) {
+			if (!_listCountCache.per.hasOwnProperty(name) || seen[name] || name === cur) continue;
+			_lcApply(_listCountCache.brands, _listCountCache.locs, _listCountCache.per[name], -1);
+			delete _listCountCache.per[name];
+		}
 	}
+	brands = {};
+	locs = {};
+	_lcApply(brands, locs, { brands: _listCountCache.brands, locs: _listCountCache.locs }, 1);
 	if (typeof brd !== "undefined" && brd && brd.objectsList) {
 		for (i = 0; i < brd.objectsList.length; i++) {
 			obj = brd.objectsList[i];
-			if (obj && obj.getType && obj.getType() === "polygon" && !obj._liveSuggest) add(obj.annotation);
+			if (obj && obj.getType && obj.getType() === "polygon" && !obj._liveSuggest) _lcAdd(brands, locs, obj.annotation, 1);
 		}
 	}
 	return { brands: brands, locs: locs };

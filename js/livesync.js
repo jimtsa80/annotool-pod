@@ -1646,8 +1646,18 @@
 		});
 	}
 
-	function buildLiveText() {
-		var name, saved, keepSaved;
+	function liveReplacer(key, value) {
+		// Same omissions as stripLockFlags(), without cloning or mutating live objects.
+		if (key === "locked" || key === "fromSuggest") return undefined;
+		return value;
+	}
+
+	function stripSyncedAtField(text) {
+		return String(text || "").replace(/,"syncedAt":"[^"]*"/, "").replace(/"syncedAt":"[^"]*",/, "");
+	}
+
+	function prepareLivePayload() {
+		var name, saved, keepSaved, payload, src, k, project, prefsCopy, pk;
 		ensureReviewed();
 		name = (typeof imName !== "undefined" && imName) ? imName : "";
 		saved = name && allAnnotations && allAnnotations.images && allAnnotations.images[name];
@@ -1658,21 +1668,32 @@
 			catch (e) {}
 			flushing = false;
 		}
-		var payload = JSON.parse(JSON.stringify(allAnnotations));
-		var project = currentProject();
+		payload = {};
+		src = allAnnotations || {};
+		for (k in src) if (Object.prototype.hasOwnProperty.call(src, k)) payload[k] = src[k];
+		project = currentProject();
 		if (project) {
 			payload.project = project;
-			if (payload.prefs) payload.prefs.projectName = project;
+			if (payload.prefs) {
+				prefsCopy = {};
+				for (pk in payload.prefs) if (Object.prototype.hasOwnProperty.call(payload.prefs, pk)) prefsCopy[pk] = payload.prefs[pk];
+				prefsCopy.projectName = project;
+				payload.prefs = prefsCopy;
+			}
 		}
 		if (typeof imName !== "undefined" && imName) payload.currentImage = imName;
-		payload.syncedAt = new Date().toISOString();
 		payload.currentImageIndex = (typeof imIndex === "number") ? imIndex : null;
 		payload.reviewed = reviewed.slice();
 		payload.rejected = JSON.parse(JSON.stringify(rejected || {}));
 		payload.modelFamily = resolvedFamily();
 		payload.modelChoice = resolvedChoice();
-		if (typeof stripLockFlags === "function") stripLockFlags(payload.images);
-		return JSON.stringify(payload);
+		return payload;
+	}
+
+	function buildLiveText() {
+		var payload = prepareLivePayload();
+		payload.syncedAt = new Date().toISOString();
+		return JSON.stringify(payload, liveReplacer);
 	}
 
 	function bodyOf(text) {
@@ -1794,14 +1815,34 @@
 			if (!connected || !dirHandle || !writesAllowed()) return;
 			var prepare = liveReviewedAdopted ? Promise.resolve() : pullLiveState();
 			return prepare.then(function () {
-				var text;
-				try { text = buildLiveText(); }
+				var payload, nextN, flags, safe, body;
+				try { payload = prepareLivePayload(); }
 				catch (e) { return; }
-				return protectLive(text).then(function (safe) {
-					var body = bodyOf(safe);
+				nextN = annotationCount(payload.images);
+				flags = userCleared || allowEmptyWrite;
+				if (flags) {
+					userCleared = false;
+					allowEmptyWrite = false;
+				}
+				function writeFrom(obj) {
+					obj.syncedAt = new Date().toISOString();
+					safe = JSON.stringify(obj, liveReplacer);
+					body = stripSyncedAtField(safe);
 					if (!force && body === lastBody) return;
 					return writeAtomic(dirHandle, LIVE_FILE, safe).then(function () { lastBody = body; });
-				});
+				}
+				// Only re-read/parse the previous full file when the new payload is empty
+				// (the wipe-protection path). Otherwise one stringify is enough.
+				if (!flags && nextN === 0) {
+					try { safe = JSON.stringify(payload, liveReplacer); }
+					catch (e2) { return; }
+					return protectLive(safe).then(function (out) {
+						body = bodyOf(out);
+						if (!force && body === lastBody) return;
+						return writeAtomic(dirHandle, LIVE_FILE, out).then(function () { lastBody = body; });
+					});
+				}
+				return writeFrom(payload);
 			});
 		};
 		chain = chain.then(run, run).catch(onWriteError);
@@ -1811,7 +1852,11 @@
 	function scheduleChange() {
 		if (!connected || flushing) return;
 		clearTimeout(timer);
-		timer = setTimeout(function () { flush(false); }, DEBOUNCE_MS);
+		timer = setTimeout(function () {
+			var go = function () { flush(false); };
+			if (typeof requestIdleCallback === "function") requestIdleCallback(go, { timeout: 200 });
+			else go();
+		}, DEBOUNCE_MS);
 	}
 
 	function absorbFileReviewed() {
