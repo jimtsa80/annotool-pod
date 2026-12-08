@@ -47,6 +47,10 @@
 		} catch (e) {}
 		return null;
 	}
+	/* like ls(key, value) but says whether the write stuck (quota full => false) */
+	function lsSet(key, value) {
+		try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value); return true; } catch (e) { return false; }
+	}
 	function isServer() { return ls(MODE_KEY) === "server"; }
 	function defaultWaker() { return /\.github\.io$/.test(location.hostname) ? DEFAULT_WAKER : ""; }
 	function wakerUrl() {
@@ -416,8 +420,15 @@
 			(rejected || []).map(function (r) { return [r.brand, r.tpoint, r.startPoint, r.diagPoint]; })]);
 	}
 	function pushedKey(p) { return PUSHED_PREFIX + baseUrl() + "|" + current.family + "|" + p; }
-	function loadPushed(p) { try { return JSON.parse(ls(pushedKey(p)) || "{}") || {}; } catch (e) { return {}; } }
-	function savePushed(p, map) { ls(pushedKey(p), JSON.stringify(map)); }
+	var pushedMem = {};
+	function loadPushed(p) {
+		var k = pushedKey(p);
+		if (!pushedMem[k]) { try { pushedMem[k] = JSON.parse(ls(k) || "{}") || {}; } catch (e) { pushedMem[k] = {}; } }
+		return pushedMem[k];
+	}
+	function savePushed(p, map) { var k = pushedKey(p); pushedMem[k] = map; lsSet(k, JSON.stringify(map)); }
+	/* frames the server refused (400/413/422) with this exact content: not re-queued until edited (or reload) */
+	var badFp = {};
 
 	/* ------------------------------------------------------------------ server state -> live doc */
 	var stateLoadedFor = "";
@@ -455,8 +466,22 @@
 			try { processLive(t); } catch (e) { if (window.console) console.warn("server sync", e); }
 		}, wait);
 	}
-	function readQueue() { try { return JSON.parse(ls(QUEUE_KEY) || "[]") || []; } catch (e) { return []; } }
-	function writeQueue(q) { ls(QUEUE_KEY, JSON.stringify(q)); paintPanel(); }
+	/* The queue lives in memory; localStorage is only a copy for the next page load. Before, a full localStorage
+	   (quota) made writeQueue a silent no-op while the frames were already marked pushed => lost for good.
+	   It also kept ops by reference, so the in-flight op can be found again after other writes. */
+	var memQueue = null, queuePersisted = true;
+	function readQueue() {
+		if (!memQueue) { try { memQueue = JSON.parse(ls(QUEUE_KEY) || "[]") || []; } catch (e) { memQueue = []; } }
+		return memQueue.slice();
+	}
+	function writeQueue(q) {
+		memQueue = q.slice();
+		var ok = lsSet(QUEUE_KEY, JSON.stringify(q));
+		if (!ok && queuePersisted && window.console) console.warn("[serversync] localStorage full: queue kept in memory only");
+		queuePersisted = ok;
+		paintPanel();
+		return ok;
+	}
 
 	/* One id per decision EVENT (not per content). It travels with the item through merges, keepalive and retries,
 	   so the server can drop an item it already stored (keepalive delivered + queue re-sent after reopening).
@@ -472,8 +497,9 @@
 		try { doc = JSON.parse(text); } catch (e) { return; }
 		if (!doc || !doc.project || !current.family) return;
 		var p = String(doc.project);
-		if (p !== current.project) { current.project = p; uploadedRels = {}; lastPredictAt = 0; lastPredictCur = null; }
+		if (p !== current.project) { current.project = p; uploadedRels = {}; lastPredictAt = 0; lastPredictCur = null; reconciledKey = ""; }
 		current.doc = doc;
+		current.docText = text;
 		var keys = frameKeys(), index = {};
 		for (var i = 0; i < keys.length; i++) index[keys[i]] = i;
 		current.imageCount = keys.length;
@@ -505,6 +531,7 @@
 				if (pushed[k] == null) continue;
 			}
 			if (pushed[k] === fp) continue;
+			if (badFp[k] === fp) continue;
 			pushed[k] = fp;
 			items.push(item);
 		}
@@ -640,10 +667,11 @@
 	var lastKaSig = "", flushing = false, decFlushTimer = null, flushBackoff = 0, lastDecFlushAt = 0, lastFlushIndex = -1;
 
 	function mergeQueue(q) {
-		var metas = {}, metaOrder = [], groups = {}, groupOrder = [], i, op, key, body, items, it, g, r;
+		var metas = {}, metaOrder = [], groups = {}, groupOrder = [], splits = [], i, op, key, body, items, it, g, r;
 		for (i = 0; i < q.length; i++) {
 			op = q[i];
 			if (!op) continue;
+			if (op.split) { splits.push(op); continue; }
 			if (op.kind === "meta") {
 				key = "m|" + op.family + "|" + op.project;
 				if (!metas[key]) { metas[key] = op; metaOrder.push(key); }
@@ -674,6 +702,7 @@
 		}
 		var out = [];
 		for (i = 0; i < metaOrder.length; i++) out.push(metas[metaOrder[i]]);
+		for (i = 0; i < splits.length; i++) out.push(splits[i]);
 		for (i = 0; i < groupOrder.length; i++) {
 			g = groups[groupOrder[i]];
 			items = g.order.map(function (rel) { return g.byRel[rel]; });
@@ -700,9 +729,10 @@
 
 	function flushKeepalive() {
 		if (!session.token || !baseUrl()) return;
+		/* send a merged COPY; rewriting the queue here while a flush is in flight made the flush's shift() drop
+		   the decisions merged into q[0] after it was sent */
 		var q = mergeQueue(readQueue());
 		if (!q.length) return;
-		writeQueue(q);
 		/* visibilitychange + pagehide + beforeunload all fire on one close: send each queue state once */
 		var sig = JSON.stringify(q);
 		if (sig === lastKaSig) return;
@@ -715,10 +745,73 @@
 			headers = { "Authorization": "Bearer " + session.token, "Content-Type": "application/json" };
 			body = JSON.stringify(op.body || {});
 			try {
-				fetch(path, { method: op.kind === "meta" ? "PUT" : "POST", headers: headers, body: body, keepalive: true, cache: "no-store" });
+				fetch(path, { method: op.kind === "meta" ? "PUT" : "POST", headers: headers, body: body, keepalive: true, cache: "no-store" }).catch(function () {});
 			} catch (e) {}
 		}
 		/* leave the queue for retry if the tab comes back; fingerprints already recorded, so processLive will not re-add. a successful keepalive + later retry may insert a same-fingerprint history row (latest wins). */
+	}
+
+	var lastRejectToast = 0;
+	/* remove the op that was sent. Found by reference; if it was merged away meanwhile, remove its items by op_id. */
+	function dropSent(op) {
+		var q = readQueue(), i = q.indexOf(op);
+		if (i >= 0) { q.splice(i, 1); writeQueue(q); return; }
+		if (op.kind === "meta") return;
+		var ids = {};
+		((op.body && op.body.items) || []).forEach(function (it) { ids[it.op_id] = true; });
+		writeQueue(q.map(function (o) {
+			if (o.kind === "meta" || !o.body || !o.body.items) return o;
+			var rest = o.body.items.filter(function (it) { return !ids[it.op_id]; });
+			if (rest.length === o.body.items.length) return o;
+			return { kind: o.kind, family: o.family, project: o.project, split: o.split, body: { items: rest, current: o.body.current } };
+		}).filter(function (o) { return o.kind === "meta" || (o.body && o.body.items && o.body.items.length); }));
+	}
+	function splitOp(op) {
+		var items = op.body.items, half = Math.ceil(items.length / 2);
+		var mk = function (part) { return { kind: "decisions", family: op.family, project: op.project, split: true, body: { items: part, current: op.body.current } }; };
+		var q = readQueue(), i = q.indexOf(op);
+		if (i < 0) return;
+		q.splice(i, 1, mk(items.slice(0, half)), mk(items.slice(half)));
+		writeQueue(q);
+	}
+
+	/* ------------------------------------------------------------------ reconciliation (self-healing)
+	   On project open and every 5 min (visible tab, user active, queue empty): compare the local live doc with the
+	   server's effective state. A local reviewed frame whose content differs is re-sent only if the server has no
+	   decision for it or the latest one is ours. Never overrides another user, never changes the local doc. */
+	var RECONCILE_MS = 5 * 60 * 1000, lastReconcileAt = 0, reconciledKey = "", reconcileBusy = false;
+	function maybeReconcile() {
+		if (reconcileBusy || !online() || !session.token || !session.user || !current.family || !current.project || !current.doc) return;
+		if (tabHidden() || quiet() || flushing || processTimer || readQueue().length) return;
+		var key = current.family + "|" + current.project;
+		if (reconciledKey === key && Date.now() - lastReconcileAt < RECONCILE_MS) return;
+		reconcileBusy = true;
+		reconciledKey = key;
+		lastReconcileAt = Date.now();
+		var fam = current.family, p = current.project, t0 = Date.now();
+		return api("GET", projPath(p) + "/state").then(function (st) {
+			if (fam !== current.family || p !== current.project || !current.doc) return;
+			var me = session.user && session.user.username, doc = current.doc;
+			var images = doc.images || {}, rej = doc.rejected || {}, cand = {}, k;
+			(doc.reviewed || []).forEach(function (r) { cand[r] = 1; });
+			for (k in images) if (images[k] && images[k].annotations && images[k].annotations.length) cand[k] = 1;
+			for (k in rej) if (rej[k] && rej[k].length) cand[k] = 1;
+			var sRev = {}, sImg = st.images || {}, sRej = st.rejected || {}, dec = st.decided || {};
+			(st.reviewed || []).forEach(function (r) { sRev[r] = 1; });
+			var pushed = loadPushed(p), n = { local: 0, same: 0, resend: 0, others: 0 };
+			for (k in cand) {
+				n.local++;
+				var lfp = fingerprint(images[k] || { annotations: [] }, (rej[k] || []).map(rejToServer));
+				if (sRev[k] && fingerprint(sImg[k] || { annotations: [] }, sRej[k] || []) === lfp) { n.same++; continue; }
+				if (dec[k] && dec[k].by && dec[k].by !== me) { n.others++; continue; }
+				if (badFp[k] === lfp) continue;
+				delete pushed[k];
+				n.resend++;
+			}
+			if (n.resend) { savePushed(p, pushed); scheduleProcess(current.docText); }
+			if (window.console && console.info) console.info("[serversync] reconcile " + p + ": " + n.local + " local, " + n.same + " same, " + n.resend + " re-sent, " + n.others + " newer by others");
+			if (window.AnnoPerf && AnnoPerf.on && AnnoPerf.events) AnnoPerf.events.push({ t: Math.round(performance.now()), kind: "sync_reconcile", ms: Date.now() - t0, x: n });
+		}, function () {}).then(function () { reconcileBusy = false; });
 	}
 
 	function flushQueue(force) {
@@ -739,11 +832,7 @@
 		var path = "/families/" + encodeURIComponent(op.family) + "/projects/" + encodeURIComponent(op.project);
 		var req = op.kind === "meta" ? api("PUT", path, op.body) : api("POST", path + "/decisions", op.body);
 		return req.then(function () {
-			/* the op we sent is still q[0]; ops queued while the request was in flight were appended after it.
-			   never re-merge here: merging would fold those new decisions into q[0] and shift() would drop them */
-			var q2 = readQueue();
-			q2.shift();
-			writeQueue(q2);
+			dropSent(op);
 			flushBackoff = 0;
 			lastDecFlushAt = Date.now();
 			if (op.body && op.body.current) {
@@ -751,14 +840,30 @@
 				lastFlushIndex = keys.indexOf(op.body.current);
 			}
 		}, function (err) {
-			if (err && !err.network && err.status && err.status !== 401 && err.status < 500) {
-				var q2 = readQueue();
-				if (q2.length) q2.shift();
-				writeQueue(q2);
+			var st = err && !err.network ? err.status || 0 : 0;
+			var items = (op.body && op.body.items) || [];
+			if (op.kind !== "meta" && (st === 400 || st === 413 || st === 422)) {
+				/* the content was refused: never mark-and-forget. split the batch until only the bad frame is left */
 				flushBackoff = 0;
-				toast("server: απορρίφθηκε μια αλλαγή (" + err.message + ")", "warning");
+				if (items.length > 1) { splitOp(op); return; }
+				dropSent(op);
+				items.forEach(function (it) {
+					var pushed = loadPushed(op.project), fp = it.unreview ? "U" : fingerprint(it.entry, it.rejected);
+					badFp[it.rel] = fp;
+					if (pushed[it.rel] === fp) { delete pushed[it.rel]; savePushed(op.project, pushed); }
+					if (window.console) console.warn("[serversync] server refused frame", it.rel, err.message);
+					toast("server: δεν δέχτηκε το frame " + it.rel + " (" + err.message + ")", "warning");
+				});
+			} else if (op.kind === "meta" && st >= 400 && st < 500 && st !== 401) {
+				dropSent(op); /* project prefs only: the next change sends them again */
+				flushBackoff = 0;
 			} else {
-				flushBackoff = Math.min(Math.max(flushBackoff * 2, 1000), 15000) || 1000;
+				/* network, 5xx, 401 and 403/404/409/429...: keep everything and retry */
+				flushBackoff = Math.min(Math.max(flushBackoff * 2, 1000), st ? 60000 : 15000) || 1000;
+				if (st && st !== 401 && Date.now() - lastRejectToast > 60000) {
+					lastRejectToast = Date.now();
+					toast("server: οι αλλαγές περιμένουν (" + err.message + ")", "warning");
+				}
 			}
 		}).then(function () {
 			flushing = false;
@@ -914,7 +1019,7 @@
 		if (!isServer()) return;
 		applyQuiet();
 		ensureLink();
-		if (online()) { if (readQueue().length) scheduleDecFlush(); uploadLoop(); }
+		if (online()) { if (readQueue().length) scheduleDecFlush(); uploadLoop(); maybeReconcile(); }
 		paintPanel();
 	}
 
@@ -1231,6 +1336,7 @@
 		_flushQueue: flushQueue,
 		_uploadLoop: uploadLoop,
 		_readQueue: readQueue,
+		_reconcile: function () { lastReconcileAt = 0; reconciledKey = ""; return maybeReconcile(); },
 		_setFlushMs: function (ms) { DEC_FLUSH_MS = ms; },
 		_setHealthGreen: function () { health.state = "green"; health.delay = 5000; },
 		_setFamily: function (name) { current.family = name || ""; ls(FAM_KEY, current.family || null); },
