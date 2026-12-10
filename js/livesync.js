@@ -1543,6 +1543,15 @@
 		var state = document.getElementById("liveSyncState");
 		if (!connected) hideCoverage();
 		if (!root || !btn || !state) return;
+		if (noTraining()) {
+			root.className = "off notraining";
+			btn.disabled = true;
+			btn.textContent = "Ζωντανά";
+			btn.title = "απενεργοποιημένο: λειτουργία «Χωρίς εκπαίδευση»";
+			state.textContent = "χωρίς εκπαίδευση";
+			return;
+		}
+		btn.disabled = false;
 		if (!supported()) {
 			root.className = "unsupported";
 			btn.style.display = "none";
@@ -1872,8 +1881,12 @@
 		}).catch(function () {});
 	}
 
+	function noTraining() {
+		return !!(window.AnnoNoTraining && window.AnnoNoTraining());
+	}
+
 	function connectHandle(handle) {
-		if (!handle) return Promise.resolve();
+		if (!handle || noTraining()) return Promise.resolve();
 		dirHandle = handle;
 		savedHandle = handle;
 		connected = true;
@@ -2808,12 +2821,12 @@
 		var hits = document.getElementById("hits");
 		if (btn) {
 			btn.addEventListener("click", function () {
-				if (!supported()) return;
+				if (!supported() || noTraining()) return;
 				if (connected) { disconnect(); return; }
 				connectSavedOrPick().catch(ignoreAbort);
 			});
 			btn.addEventListener("contextmenu", function (e) {
-				if (!supported()) return;
+				if (!supported() || noTraining()) return;
 				e.preventDefault();
 				if (connected) disconnect();
 				savedHandle = null;
@@ -2885,8 +2898,41 @@
 		initMapPanel();
 		if (!supported()) return;
 		// server mode (serversync.js) links its own virtual folder; do not reopen the local live_sync folder
+		// no-training mode: never reopen the live folder automatically
+		if (noTraining()) { paint(); return; }
 		if (window.AnnoServerMode && window.AnnoServerMode()) { paint(); return; }
 		restoreHandle();
+	}
+
+	// for resetmode.js (hard reset): the live folder handle, without asking for permission
+	function folderHandle() {
+		var h = dirHandle || savedHandle;
+		var known = h ? Promise.resolve(h) : idbGet("dir").catch(function () { return null; });
+		return known.then(function (handle) {
+			if (!handle) return { handle: null, permission: "none" };
+			return permission(handle, false).then(function (state) {
+				return { handle: handle, permission: state };
+			}, function () { return { handle: handle, permission: "unknown" }; });
+		});
+	}
+
+	// for resetmode.js (hard reset): forget the remembered folder so the next load does not auto-connect
+	function forgetFolder() {
+		disconnect();
+		savedHandle = null;
+		dirHandle = null;
+		predictions = null;
+		predText = "";
+		clearShownPredictions();
+		paint();
+		return idb().then(function (db) {
+			return new Promise(function (resolve) {
+				var tx = db.transaction(DB_STORE, "readwrite");
+				tx.objectStore("kv").delete("dir");
+				tx.oncomplete = function () { resolve(true); };
+				tx.onerror = function () { resolve(false); };
+			});
+		}).catch(function () { return false; });
 	}
 
 	window.AnnoSync = {
@@ -2917,6 +2963,8 @@
 		noteChange: scheduleChange,
 		pollNow: poll,
 		noteProject: noteProject,
+		folderHandle: folderHandle,
+		forgetFolder: forgetFolder,
 		resurface: resurface,
 		status: function () {
 			ensureReviewed();

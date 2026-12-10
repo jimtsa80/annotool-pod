@@ -1115,3 +1115,46 @@ html.theme-dark input#newtpoint { color: #111; caret-color: #111; }
 #tpointstools #locSticky { left: 178px; }
 #tpointstools + div { text-align: left; }
 input#tpointsearch { width: 120px; }
+
+/* resetmode.js: "Χωρίς εκπαίδευση" toggle + "Hard reset" button (title row, same size as Ζωντανά) */
+#noTrainToggle {
+	display: inline-block;
+	margin-left: 12px;
+	color: #fefefe;
+	font-size: 12px;
+	font-weight: 700;
+	cursor: pointer;
+	vertical-align: middle;
+	white-space: nowrap;
+}
+#noTrainToggle input {
+	position: static;
+	opacity: 1;
+	width: 14px;
+	height: 14px;
+	margin: 0 4px 0 0;
+	vertical-align: middle;
+	cursor: pointer;
+	appearance: auto;
+	-webkit-appearance: checkbox;
+	background: #fff;
+}
+#noTrainToggle.on { color: #ffd166; }
+#hardResetBtn {
+	height: 22px;
+	margin-left: 8px;
+	padding: 0 8px;
+	border: 1px solid #e06c6c;
+	border-radius: 4px;
+	background: transparent;
+	color: #ffb3b3;
+	font-size: 12px;
+	font-weight: 700;
+	line-height: 20px;
+	vertical-align: middle;
+}
+#hardResetBtn:hover { background: #a83232; color: #fff; }
+#liveSync.notraining #liveSyncBtn { opacity: 0.45; cursor: not-allowed; }
+/* no-training mode: hide mAP50 glance and the trainer indicator inside Ζωντανά */
+body.anno-no-training #mapGlanceOpen,
+body.anno-no-training #liveTrainer { display: none !important; }

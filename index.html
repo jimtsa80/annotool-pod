@@ -22,7 +22,7 @@
 	<link rel="stylesheet" href="css/webannotool.min.css?v=3" rel="stylesheet">
 	<link rel="stylesheet" href="css/livehud.css?v=18">
 	<link rel="stylesheet" href="css/video.css" id="workspace-css">
-	<link rel="stylesheet" href="css/modern.css?v=40">
+	<link rel="stylesheet" href="css/modern.css?v=41">
 <link rel="stylesheet" href="css/server.css?v=7">
 	
 
@@ -126,6 +126,10 @@
 					<span id="liveTrainerErr"></span>
 				</span>
 			</span>
+			<label id="noTrainToggle" title="δουλεύει σαν το απλό tool: καμία σύνδεση με Ζωντανά ή server, χωρίς προτάσεις και χωρίς αυτόματη αποδοχή">
+				<input id="noTrainBox" type="checkbox"> Χωρίς εκπαίδευση
+			</label>
+			<button type="button" id="hardResetBtn" title="σβήνει τη δουλειά αυτού του project από τον browser (διπλή επιβεβαίωση). Τοπικά: μετονομάζει και το annotool_live.json σε .bak. Σε Server mode τα δεδομένα στον server δεν πειράζονται">Hard reset</button>
 			
 			<span id="resizefname">
 				<button id="firstButton" type="button" class="btn btn-info btn-xs shadow" onclick="loadFirstImg();">Αρχή</button>
@@ -451,10 +455,16 @@
 	</div>
 
 	<script type="text/javascript" src="js/compare.js"></script>
+	<script>
+	window.AnnoNoTraining = function () {
+		try { return localStorage.getItem("annotool.noTraining") === "1"; } catch (e) { return false; }
+	};
+	</script>
 	<script type="text/javascript" src="js/livehud.js?v=27"></script>
-	<script type="text/javascript" src="js/suggest.js?v=19"></script>
-	<script type="text/javascript" src="js/serversync.js?v=15"></script>
-	<script type="text/javascript" src="js/livesync.js?v=29"></script>
+	<script type="text/javascript" src="js/suggest.js?v=20"></script>
+	<script type="text/javascript" src="js/serversync.js?v=16"></script>
+	<script type="text/javascript" src="js/livesync.js?v=30"></script>
+	<script type="text/javascript" src="js/resetmode.js?v=1"></script>
 	<script type="text/javascript" src="js/anno.js?v=4"></script>
 	<script>
 	(function () {

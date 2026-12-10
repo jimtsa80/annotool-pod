@@ -51,7 +51,10 @@
 	function lsSet(key, value) {
 		try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value); return true; } catch (e) { return false; }
 	}
-	function isServer() { return ls(MODE_KEY) === "server"; }
+	/* "Χωρίς εκπαίδευση" (resetmode.js): works like the plain tool, so server mode is off for this page load.
+	   The stored mode, token, queue and pushed marks are not touched; they are used again when it is switched off. */
+	function noTraining() { return !!(window.AnnoNoTraining && window.AnnoNoTraining()); }
+	function isServer() { return !noTraining() && ls(MODE_KEY) === "server"; }
 	function defaultWaker() { return /\.github\.io$/.test(location.hostname) ? DEFAULT_WAKER : ""; }
 	function wakerUrl() {
 		var raw = String(ls(WAKER_URL_KEY) || defaultWaker() || "").trim();
@@ -1001,7 +1004,7 @@
 	}
 	function ensureLink() {
 		if (!window.AnnoSync) return;
-		var want = isServer() && session.token && current.family && openProject();
+		var want = isServer() && !window.AnnoResetting && session.token && current.family && openProject();
 		if (want && !connectedToServer()) {
 			stateLoadedFor = "";
 			delete vfiles[LIVE_FILE];
@@ -1300,6 +1303,11 @@
 	function boot() {
 		buildUi();
 		paintPanel();
+		if (noTraining()) {
+			var sm = document.getElementById("srvMode");
+			if (sm) sm.hidden = true;
+			return;
+		}
 		if (!isServer()) return;
 		markDown();
 		setInterval(tick, 2000);

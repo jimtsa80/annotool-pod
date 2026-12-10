@@ -256,6 +256,7 @@
 		el.style.left = left + "px";
 		el.style.top = top + "px";
 		placeQuick();
+		stackChipAboveQuick();
 	}
 
 	function usualHits(brand, tpoint) {
@@ -812,6 +813,31 @@
 		}
 	}
 
+	// When the brand/location list is open, keep the suggestion chip above the list so it never covers it.
+	function stackChipAboveQuick() {
+		var el = document.getElementById("suggestChip");
+		var q = document.getElementById("quickPick");
+		var board = document.getElementById("box");
+		if (!el || !q || !board || !pending || !quick) return;
+		if (el.className.indexOf("on") === -1 || q.className.indexOf("on") === -1) return;
+		var ch = el.offsetHeight || 28;
+		var cw = el.offsetWidth || 220;
+		var qTop = q.offsetTop, qLeft = q.offsetLeft, qH = q.offsetHeight || 40;
+		var top = qTop - ch - 4;
+		if (top < 4) {
+			var below = qTop + qH + 4;
+			if (below + ch <= board.clientHeight - 4) top = below;
+			else {
+				top = 4;
+				q.style.top = (top + ch + 4) + "px";
+			}
+		}
+		var left = qLeft;
+		if (left + cw > board.clientWidth - 4) left = Math.max(4, board.clientWidth - cw - 4);
+		el.style.left = left + "px";
+		el.style.top = top + "px";
+	}
+
 	function placeQuick() {
 		var el = document.getElementById("quickPick");
 		var board = document.getElementById("box");
@@ -832,6 +858,7 @@
 		if (top + height > board.clientHeight - 4) top = Math.max(4, board.clientHeight - height - 4);
 		el.style.left = left + "px";
 		el.style.top = top + "px";
+		stackChipAboveQuick();
 	}
 
 	function openQuick(poly) {
@@ -955,6 +982,8 @@
 	function offer(poly) {
 		if (!poly || !poly.annotation || poly.annotation.brand || poly.annotation.tpoint) return;
 		openQuick(poly);
+		// "Χωρίς εκπαίδευση": keep the manual quick picker, skip the similarity suggestion chip
+		if (window.AnnoNoTraining && window.AnnoNoTraining()) return;
 		loadExamples(projectName(), function () {
 			learnVisible();
 			withImage(function (image) {
