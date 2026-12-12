@@ -393,7 +393,9 @@
 	}
 
 	function learnVisible() {
+		if (typeof document !== "undefined" && document.hidden) return;
 		if (typeof brd === "undefined" || !brd || !brd.objectsList) return;
+		var t0 = performance.now();
 		loadExamples(projectName(), function () {
 			withImage(function (image) {
 				var list = brd.objectsList, i, obj;
@@ -402,6 +404,9 @@
 					if (!obj || !obj.getType || obj.getType() !== "polygon" || obj._liveSuggest) continue;
 					if (obj.getAttribute && obj.getAttribute("visible") === false) continue;
 					learnPoly(obj, image);
+				}
+				if (window.AnnoPerf && typeof AnnoPerf.mark === "function") {
+					AnnoPerf.mark("timer", "learnVisible", performance.now() - t0, { objects: list.length });
 				}
 			});
 		});

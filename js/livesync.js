@@ -537,6 +537,8 @@
 			allAnnotations.currentImage = "";
 			allAnnotations.presets = blankPresets(allAnnotations.presets);
 			if (typeof presets !== "undefined") presets = allAnnotations.presets;
+			if (typeof invalidateFrameImageIndex === "function") invalidateFrameImageIndex();
+			if (typeof allAnnotationsDirty !== "undefined") allAnnotationsDirty = true;
 			return;
 		}
 		allAnnotations.images = snap.images || {};
@@ -546,6 +548,8 @@
 			allAnnotations.presets = snap.presets;
 			if (typeof presets !== "undefined") presets = snap.presets;
 		}
+		if (typeof invalidateFrameImageIndex === "function") invalidateFrameImageIndex();
+		if (typeof allAnnotationsDirty !== "undefined") allAnnotationsDirty = true;
 	}
 
 	function rememberProject() {
@@ -1728,6 +1732,8 @@
 	function restoreMemoryImages(images) {
 		if (typeof allAnnotations === "undefined" || !allAnnotations || !images) return;
 		try { allAnnotations.images = JSON.parse(JSON.stringify(images)); } catch (e) {}
+		if (typeof invalidateFrameImageIndex === "function") invalidateFrameImageIndex();
+		if (typeof allAnnotationsDirty !== "undefined") allAnnotationsDirty = true;
 	}
 
 	function adoptLiveDoc(doc) {
@@ -2161,7 +2167,15 @@
 		if (e.preventDefault) e.preventDefault();
 	}
 
+	function stopFollow() {
+		if (followTimer) {
+			clearInterval(followTimer);
+			followTimer = null;
+		}
+	}
+
 	function clearUi() {
+		stopFollow();
 		var bar = document.getElementById("livePredictBar");
 		var chips = document.getElementById("livePredictChips");
 		if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
@@ -2859,7 +2873,9 @@
 		var chips = document.getElementById("livePredictChips");
 		var nodes, items, i, poly, rect, node, text, view, bar, margin, pad, placed, slot, svg, lines, ends, badge, id, hot;
 		var dock, list, park, savedScroll, result, dockW, rightBox, leftBox, side, dockBox, overflow, obs, vr, tip;
-		if (!board || !chips) return;
+		var t0 = performance.now();
+		if (!board || !chips) { stopFollow(); return; }
+		if (typeof document !== "undefined" && document.hidden) return;
 		view = visibleBoard(board);
 		margin = 4;
 		pad = 3;
@@ -2990,6 +3006,9 @@
 			badge.style.top = Math.round(rect.top) + "px";
 		}
 		paintHot();
+		if (window.AnnoPerf && typeof AnnoPerf.mark === "function") {
+			AnnoPerf.mark("timer", "placeChips", performance.now() - t0, { chips: items.length });
+		}
 	}
 
 	function startFollow() {

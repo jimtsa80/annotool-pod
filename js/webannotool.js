@@ -258,15 +258,72 @@ function imageKeysMatch(a, b) {
 	return !da || !db || da === db;
 }
 
-function frameImageEntry(images, name) {
-	if (!images || !name) return null;
-	if (Object.prototype.hasOwnProperty.call(images, name) && images[name]) return images[name];
-	var key, img, label, hits = [];
+/* Stem index for frameImageEntry: livehud refresh/collect used to scan every
+   images[] key per frame (O(n²) as annotated count grew). Rebuild lazily when
+   the map identity, key count, or an explicit invalidate changes. */
+var _frameIdx = { images: null, n: -1, byStem: null };
+var _frameIdxDirty = true;
+
+function invalidateFrameImageIndex() {
+	_frameIdxDirty = true;
+}
+
+function frameIndexCount(images) {
+	var n = 0, key;
+	for (key in images) {
+		if (Object.prototype.hasOwnProperty.call(images, key) && images[key]) n++;
+	}
+	return n;
+}
+
+function rebuildFrameImageIndex(images) {
+	var byStem = Object.create(null), key, img, label, rec, stem, arr, i;
+	function push(stemKey, row) {
+		if (!stemKey) return;
+		arr = byStem[stemKey];
+		if (!arr) {
+			byStem[stemKey] = [row];
+			return;
+		}
+		for (i = 0; i < arr.length; i++) if (arr[i].key === row.key) return;
+		arr.push(row);
+	}
 	for (key in images) {
 		if (!Object.prototype.hasOwnProperty.call(images, key) || !images[key]) continue;
 		img = images[key];
 		label = img.imageName || "";
-		if (imageKeysMatch(key, name) || (label && imageKeysMatch(label, name))) hits.push(img);
+		rec = { key: key, img: img, label: label };
+		push(imageStem(key), rec);
+		if (label) push(imageStem(label), rec);
+	}
+	_frameIdx.images = images;
+	_frameIdx.n = frameIndexCount(images);
+	_frameIdx.byStem = byStem;
+	_frameIdxDirty = false;
+	return _frameIdx;
+}
+
+function ensureFrameImageIndex(images) {
+	/* Do not recount keys on every lookup — that reintroduced O(n) per frame
+	   and made collect() quadratic again. Mutations call invalidateFrameImageIndex(). */
+	if (!_frameIdxDirty && _frameIdx.images === images && _frameIdx.byStem) return _frameIdx;
+	return rebuildFrameImageIndex(images);
+}
+
+function frameImageEntry(images, name) {
+	if (!images || !name) return null;
+	if (Object.prototype.hasOwnProperty.call(images, name) && images[name]) return images[name];
+	var idx = ensureFrameImageIndex(images);
+	var cands = idx.byStem[imageStem(name)];
+	if (!cands || !cands.length) return null;
+	var hits = [], seen = Object.create(null), i, c;
+	for (i = 0; i < cands.length; i++) {
+		c = cands[i];
+		if (seen[c.key]) continue;
+		if (imageKeysMatch(c.key, name) || (c.label && imageKeysMatch(c.label, name))) {
+			seen[c.key] = 1;
+			hits.push(c.img);
+		}
 	}
 	return hits.length === 1 ? hits[0] : null;
 }
@@ -274,6 +331,16 @@ function frameImageEntry(images, name) {
 function frameHasAnnotations(images, name) {
 	var e = frameImageEntry(images, name);
 	return !!(e && e.annotations && e.annotations.length);
+}
+
+function disposeBoardGroup(group) {
+	if (!group || typeof brd === "undefined" || !brd) return;
+	try { if (typeof group.ungroup === "function") group.ungroup(); } catch (e) {}
+	try {
+		if (group.id && brd.groups && Object.prototype.hasOwnProperty.call(brd.groups, group.id)) {
+			delete brd.groups[group.id];
+		}
+	} catch (e2) {}
 }
 
 function countGrouped(grouped) {
@@ -884,7 +951,12 @@ activeCluster = "",
         var b = brd.getUsrCoordsOfMouse(a);
         a = brd.getAllUnderMouse(a);
         var d = a[1].elType,
-            c, e = brd.create("group", []);
+            c, e = null;
+        /* Groups are only needed while dragging an existing box. Creating one on
+           every down (including empty-canvas draws) left dead entries in brd.groups
+           forever — JSXGraph ungroup() does not delete them — so board updates
+           slowed across a long session. */
+        if ("segment" == d || "polygon" == d) e = brd.create("group", []);
         if ("segment" == d) {
             var v = brd.create("point", b, {
                 visible: !1,
@@ -922,7 +994,7 @@ activeCluster = "",
 			brd.on("up", function(a) {
                 brd.off("move");
                 brd.suspendUpdate();
-                e.ungroup();
+                disposeBoardGroup(e);
                 brd.removeObject(v);
 				
 				!z || 8 > A ? (
@@ -986,7 +1058,7 @@ activeCluster = "",
             brd.on("up", function(a) {
                 brd.off("move");
                 brd.suspendUpdate();
-                e.ungroup();
+                disposeBoardGroup(e);
                 brd.removeObject(v);
                 !z || 8 > A ? (!1 == y && !1 == ctrlPressed && dehighlightAllObj(),
                     highlighted.push(brd, c), brd.removeObject(brd.infobox), brd.initInfobox(), brd.updateInfobox(c.ancestors[Object.keys(c.ancestors)[3]]), a = c.ancestors[Object.keys(c.ancestors)[0]], a.setAttribute({
@@ -1135,10 +1207,22 @@ activeCluster = "",
         }
     });
     autosaveTimer = setInterval(function() {
+        var t0 = performance.now(), wrote = false, raw;
         storeAnnotationImg();
-        localStorage.allAnnotations = JSON.stringify(allAnnotations)
+        if (allAnnotationsDirty) {
+            try {
+                raw = JSON.stringify(allAnnotations);
+                localStorage.allAnnotations = raw;
+                window._annoBytesApprox = raw.length;
+                wrote = true;
+            } catch (eSave) {}
+            allAnnotationsDirty = false;
+        }
         if (window.AnnoSync && AnnoSync.rememberProject) AnnoSync.rememberProject();
         if (window.AnnoSync && AnnoSync.onAutosave) AnnoSync.onAutosave();
+        if (window.AnnoPerf && typeof AnnoPerf.mark === "function") {
+            AnnoPerf.mark("timer", "autosave", performance.now() - t0, { wrote: wrote });
+        }
     }, autosaveInterval)
 }
 
@@ -1631,8 +1715,11 @@ function loadOptions() {	//NOT USED
     b.readAsText(a)
 }
 
+var allAnnotationsDirty = true;
+
 function storeAnnotationImg() {
     if (void 0 === imName) return !1;
+    var t0 = performance.now();
     var a = {};
     a.imageName = imName;
     a.imageIndex = imIndex;
@@ -1664,6 +1751,11 @@ function storeAnnotationImg() {
 		})
 	}else{
 		delete allAnnotations.images[imName]	//if there was only one box and was deleted
+	}
+	allAnnotationsDirty = true;
+	invalidateFrameImageIndex();
+	if (window.AnnoPerf && typeof AnnoPerf.mark === "function") {
+		AnnoPerf.mark("timer", "storeAnnotationImg", performance.now() - t0, { boxes: a.annotations.length });
 	}
 }
 
@@ -2439,6 +2531,24 @@ function snapPresetToCursor() {
     shiftPresetGrab(usr[0] - center[0], usr[1] - center[1]);
 }
 
+var presetDragRaf = 0;
+
+function flushPresetDrag() {
+    presetDragRaf = 0;
+    if (!presetGrab || !brd) return;
+    var dx = presetGrab.pendingDx || 0, dy = presetGrab.pendingDy || 0;
+    presetGrab.pendingDx = 0;
+    presetGrab.pendingDy = 0;
+    if (Math.abs(dx) + Math.abs(dy) < 0.01) return;
+    var t0 = performance.now();
+    shiftPresetGrab(dx, dy);
+    if (window.AnnoPerf && typeof AnnoPerf.mark === "function") {
+        AnnoPerf.mark("drag", "drag_move", performance.now() - t0, {
+            pairs: presetGrab.pairs ? presetGrab.pairs.length : 0
+        });
+    }
+}
+
 function beginPresetGrab(polys, quiet) {
     endPresetGrab();
     if (!polys || !polys.length || !brd) return;
@@ -2452,7 +2562,7 @@ function beginPresetGrab(polys, quiet) {
         poly.setAttribute({ fillColor: "rgba(240,180,41,0.28)" });
     }
     if (!pairs.length) return;
-    presetGrab = { pairs: pairs, last: null };
+    presetGrab = { pairs: pairs, last: null, pendingDx: 0, pendingDy: 0 };
     if (presetPointer && pointerOverBox(presetPointer)) {
         try { presetGrab.last = brd.getUsrCoordsOfMouse(presetPointer); } catch (err) {}
     }
@@ -2471,7 +2581,12 @@ function beginPresetGrab(polys, quiet) {
 }
 
 function endPresetGrab() {
+    if (presetDragRaf) {
+        try { cancelAnimationFrame(presetDragRaf); } catch (e) {}
+        presetDragRaf = 0;
+    }
     if (!presetGrab) return;
+    if ((presetGrab.pendingDx || 0) || (presetGrab.pendingDy || 0)) flushPresetDrag();
     var i, poly;
     for (i = 0; i < presetGrab.pairs.length; i++) {
         poly = presetGrab.pairs[i][2];
@@ -2498,7 +2613,13 @@ function movePresetGrab(e) {
     var dx = usr[0] - presetGrab.last[0], dy = usr[1] - presetGrab.last[1];
     presetGrab.last = usr;
     if (Math.abs(dx) + Math.abs(dy) < 0.01) return;
-    shiftPresetGrab(dx, dy);
+    /* Coalesce raw mousemove storms into one board update per animation frame.
+       Without this, every event called unsuspendUpdate() and lag compounded as
+       brd.groups / objects grew over a long session. */
+    presetGrab.pendingDx = (presetGrab.pendingDx || 0) + dx;
+    presetGrab.pendingDy = (presetGrab.pendingDy || 0) + dy;
+    if (presetDragRaf) return;
+    presetDragRaf = requestAnimationFrame(flushPresetDrag);
 }
 
 document.addEventListener("mousemove", function (e) {
