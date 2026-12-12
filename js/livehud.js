@@ -368,17 +368,22 @@
 			images = {};
 		}
 		if (openSet && typeof imIndices !== "undefined" && imIndices && imIndices.length && typeof frameImageEntry === "function") {
-			var seen = [], i, name, entry, anns, ai, si, already;
+			var seen = typeof Set !== "undefined" ? new Set() : null, seenArr = seen ? null : [], i, name, entry, anns, ai, si, already;
 			for (i = 0; i < imIndices.length; i++) {
 				name = imIndices[i];
 				if (!name) continue;
 				if (live && name === imName) continue;
 				entry = frameImageEntry(images, name);
 				if (!entry) continue;
-				already = false;
-				for (si = 0; si < seen.length; si++) if (seen[si] === entry) { already = true; break; }
-				if (already) continue;
-				seen.push(entry);
+				if (seen) {
+					if (seen.has(entry)) continue;
+					seen.add(entry);
+				} else {
+					already = false;
+					for (si = 0; si < seenArr.length; si++) if (seenArr[si] === entry) { already = true; break; }
+					if (already) continue;
+					seenArr.push(entry);
+				}
 				anns = entry.annotations || [];
 				for (ai = 0; ai < anns.length; ai++) {
 					addCount(map, anns[ai].brand, anns[ai].tpoint, anns[ai].hits, false);
@@ -750,6 +755,8 @@
 	}
 
 	function refresh() {
+		if (typeof document !== "undefined" && document.hidden) return;
+		var t0 = performance.now();
 		flushPendingExposureClear();
 		applyExposureMatch();
 		if (!manualWatch) {
@@ -763,6 +770,12 @@
 		paintGlance(map, rows);
 		paintRemaining();
 		paintLockFocus();
+		if (window.AnnoPerf && typeof AnnoPerf.mark === "function") {
+			AnnoPerf.mark("timer", "AnnoLive.refresh", performance.now() - t0, {
+				rows: rows.length,
+				frames: (typeof imIndices !== "undefined" && imIndices) ? imIndices.length : 0
+			});
+		}
 	}
 
 	function paintLockFocus() {
@@ -988,18 +1001,24 @@
 		else if (!live) return out;
 		// Same frames the pod's counts use: server keys may be the bare rel while imIndices are "cluster/rel".
 		if (openSet && typeof frameImageEntry === "function") {
-			var seen = [], i, entry, key, already;
+			var seen = typeof Set !== "undefined" ? new Set() : null, seenArr = seen ? null : [], i, entry, key, already, liveEntry = null;
+			if (live && typeof imName !== "undefined" && imName) liveEntry = frameImageEntry(images, imName);
 			for (i = 0; i < imIndices.length; i++) {
 				name = imIndices[i];
 				if (!name) continue;
 				if (live && name === imName) continue;
 				entry = frameImageEntry(images, name);
 				if (!entry) continue;
-				if (live && typeof imName !== "undefined" && frameImageEntry(images, imName) === entry) continue;
-				already = false;
-				for (var si = 0; si < seen.length; si++) if (seen[si] === entry) { already = true; break; }
-				if (already) continue;
-				seen.push(entry);
+				if (liveEntry && entry === liveEntry) continue;
+				if (seen) {
+					if (seen.has(entry)) continue;
+					seen.add(entry);
+				} else {
+					already = false;
+					for (var si = 0; si < seenArr.length; si++) if (seenArr[si] === entry) { already = true; break; }
+					if (already) continue;
+					seenArr.push(entry);
+				}
 				if (Object.prototype.hasOwnProperty.call(images, name) && images[name] === entry) { out.push(name); continue; }
 				for (key in images) if (Object.prototype.hasOwnProperty.call(images, key) && images[key] === entry) { out.push(key); break; }
 			}

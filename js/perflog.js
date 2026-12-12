@@ -1,24 +1,23 @@
-/* annotool client timing log. OFF by default. Nothing is posted anywhere; data stays in this tab.
+/* annotool client timing + slow-event shipper.
  *
- * Switch on:   open the tool with  ?perf=1   (remembered in localStorage)   or   localStorage.setItem("annotool.perf","1")
- * Switch off:  ?perf=0   or   localStorage.removeItem("annotool.perf")
- * Console:     AnnoPerf.summary()   table of p50/p95/max per kind
- *              AnnoPerf.export()    the full JSON object      AnnoPerf.download()  saves annotool-perf-<time>.json
- *              AnnoPerf.clear()
- * When off, this file only defines a stub AnnoPerf: no function of the tool is wrapped, fetch is untouched.
- * When on it wraps loadImg/prepareChangeImg/afterChangeImg/loadAnnotationImg and window.fetch (pass-through) and
- * listens (capture) for the "Όλες" button. Kinds:
- *   frame_turn    loadImg(a) -> end of afterChangeImg (includes image decode wait)
- *   prepare       prepareChangeImg (store + highlight of the frame we leave)
- *   load_ann      loadAnnotationImg (draw the new frame's boxes)
- *   accept_all    click on "Όλες" -> next paint
- *   status_poll   GET .../status          decisions_flush  POST .../decisions (extra.items = batch size)
- *   upload        POST .../frames (extra.items = files, bytes)   upload_check  POST .../frames/check
- *   predictions / predict / other_api
+ * Full local log (wraps frame turns, fetch, …):
+ *   Switch on:   ?perf=1  (remembered in localStorage)  or  localStorage.setItem("annotool.perf","1")
+ *   Switch off:  ?perf=0  or  localStorage.removeItem("annotool.perf")
+ *   Console:     AnnoPerf.summary() / AnnoPerf.export() / AnnoPerf.download() / AnnoPerf.clear()
+ *
+ * Always on (lightweight): longtask observer, health snapshots, and AnnoPerf.mark()/time()
+ * for slow work (>200 ms). When server mode has a token, slow events are batched to
+ * POST /client-perf (silent 404/network backoff; never blocks the UI).
+ *
+ * When ?perf=1 is off, tool functions are NOT wrapped and fetch is untouched — only the
+ * light observers + mark()/time() path run.
  */
 (function () {
 	"use strict";
-	var KEY = "annotool.perf", MAX = 5000;
+	var KEY = "annotool.perf", MAX = 5000, SLOW_MS = 200, CLIENT_VERSION = "45";
+	var URL_KEY = "annotool.server.url", TOKEN_KEY = "annotool.server.token";
+	var USER_KEY = "annotool.server.user", MODE_KEY = "annotool.server.mode";
+	var DEFAULT_URL = /\.github\.io$/.test(location.hostname) ? "https://09u3eun0nejfkv-8000.proxy.runpod.net" : "http://127.0.0.1:8765";
 	var on = false;
 	try {
 		var m = /[?&]perf=([^&#]*)/.exec(location.search || "");
@@ -29,32 +28,291 @@
 		on = localStorage.getItem(KEY) === "1";
 	} catch (e) { on = false; }
 
-	var stub = { on: false, enable: function () { try { localStorage.setItem(KEY, "1"); } catch (e) {} return "reload the page"; }, disable: function () { try { localStorage.removeItem(KEY); } catch (e) {} return "reload the page"; } };
-	if (!on) { window.AnnoPerf = stub; return; }
-
 	var events = [], t0 = performance.now(), wall0 = Date.now();
-	function rec(kind, ms, extra) {
+	var shipQueue = [], shipTimer = null, shipBackoff = 0, shipDisabled = false, shipInflight = false;
+	var MAX_SHIP_BATCH = 40, MAX_SHIP_QUEUE = 120, MAX_SHIP_BYTES = 48 * 1024;
+
+	function ls(key) {
+		try { return localStorage.getItem(key); } catch (e) { return null; }
+	}
+	function baseUrl() {
+		return String(ls(URL_KEY) || DEFAULT_URL || "").replace(/\/+$/, "");
+	}
+	function currentUser() {
+		try {
+			if (window.AnnoServer && typeof AnnoServer.state === "function") {
+				var st = AnnoServer.state();
+				if (st && st.user) return st.user.username || st.user.name || st.user.id || st.user;
+			}
+		} catch (e) {}
+		try {
+			var u = JSON.parse(ls(USER_KEY) || "null");
+			if (u) return u.username || u.name || u.id || u;
+		} catch (e2) {}
+		try {
+			if (typeof prefs !== "undefined" && prefs && prefs.AnnotatorName) return prefs.AnnotatorName;
+		} catch (e3) {}
+		return null;
+	}
+	function serverReady() {
+		if (shipDisabled) return false;
+		if (ls(MODE_KEY) !== "server") return false;
+		if (!ls(TOKEN_KEY)) return false;
+		if (!baseUrl()) return false;
+		return true;
+	}
+
+	function pct(xs, p) {
+		if (!xs.length) return null;
+		var s = xs.slice().sort(function (a, b) { return a - b; });
+		return Math.round(s[Math.min(s.length - 1, Math.round(p * (s.length - 1)))] * 10) / 10;
+	}
+	function summaryObj() {
+		var by = {}, i;
+		for (i = 0; i < events.length; i++) (by[events[i].kind] = by[events[i].kind] || []).push(events[i].ms);
+		var out = {};
+		Object.keys(by).forEach(function (k) {
+			out[k] = { n: by[k].length, p50: pct(by[k], 0.5), p95: pct(by[k], 0.95), max: pct(by[k], 1) };
+		});
+		return out;
+	}
+
+	function toShipEvent(kind, name, durMs, meta) {
+		var ev = {
+			ts: Date.now(),
+			kind: kind,
+			name: name || kind,
+			dur_ms: Math.round(durMs * 10) / 10
+		};
+		if (meta) ev.meta = meta;
+		return ev;
+	}
+
+	function scheduleShip() {
+		if (shipTimer || shipInflight || shipDisabled || !shipQueue.length) return;
+		var delay = Math.max(4000, shipBackoff || 0);
+		shipTimer = setTimeout(flushShip, delay);
+	}
+
+	function flushShip() {
+		shipTimer = null;
+		if (shipDisabled || shipInflight || !shipQueue.length || !serverReady()) return;
+		var batch = shipQueue.splice(0, MAX_SHIP_BATCH);
+		var payload = {
+			user: currentUser(),
+			client_version: CLIENT_VERSION,
+			events: batch
+		};
+		var body;
+		try { body = JSON.stringify(payload); } catch (e) { return; }
+		while (body.length > MAX_SHIP_BYTES && batch.length > 1) {
+			shipQueue.unshift(batch.pop());
+			payload.events = batch;
+			try { body = JSON.stringify(payload); } catch (e2) { break; }
+		}
+		var url = baseUrl() + "/client-perf";
+		var token = ls(TOKEN_KEY) || "";
+		var headers = { "Content-Type": "application/json" };
+		if (token) headers.Authorization = "Bearer " + token;
+		shipInflight = true;
+		var p;
+		try {
+			p = fetch(url, { method: "POST", headers: headers, body: body, cache: "no-store", keepalive: true });
+		} catch (e3) {
+			shipInflight = false;
+			shipBackoff = Math.min(60000, Math.max(5000, (shipBackoff || 2500) * 2));
+			shipQueue = batch.concat(shipQueue).slice(0, MAX_SHIP_QUEUE);
+			scheduleShip();
+			return;
+		}
+		p.then(function (r) {
+			shipInflight = false;
+			if (r.status === 404 || r.status === 405 || r.status === 501) {
+				shipDisabled = true;
+				shipQueue.length = 0;
+				return;
+			}
+			if (!r.ok) {
+				shipBackoff = Math.min(60000, Math.max(5000, (shipBackoff || 2500) * 2));
+				shipQueue = batch.concat(shipQueue).slice(0, MAX_SHIP_QUEUE);
+				scheduleShip();
+				return;
+			}
+			shipBackoff = 0;
+			if (shipQueue.length) scheduleShip();
+		}, function () {
+			shipInflight = false;
+			shipBackoff = Math.min(60000, Math.max(5000, (shipBackoff || 2500) * 2));
+			shipQueue = batch.concat(shipQueue).slice(0, MAX_SHIP_QUEUE);
+			scheduleShip();
+		});
+	}
+
+	function enqueueShip(ev) {
+		if (!serverReady()) return;
+		shipQueue.push(ev);
+		if (shipQueue.length > MAX_SHIP_QUEUE) shipQueue.splice(0, shipQueue.length - MAX_SHIP_QUEUE);
+		scheduleShip();
+	}
+
+	function recLocal(kind, ms, extra) {
+		if (!on) return;
 		if (events.length >= MAX) events.shift();
 		var e = { t: Math.round(performance.now() - t0), kind: kind, ms: Math.round(ms * 10) / 10 };
 		if (extra) e.x = extra;
 		events.push(e);
 	}
-	function pct(xs, p) { if (!xs.length) return null; var s = xs.slice().sort(function (a, b) { return a - b; }); return Math.round(s[Math.min(s.length - 1, Math.round(p * (s.length - 1)))] * 10) / 10; }
-	function summaryObj() {
-		var by = {}, i;
-		for (i = 0; i < events.length; i++) (by[events[i].kind] = by[events[i].kind] || []).push(events[i].ms);
-		var out = {};
-		Object.keys(by).forEach(function (k) { out[k] = { n: by[k].length, p50: pct(by[k], 0.5), p95: pct(by[k], 0.95), max: pct(by[k], 1) }; });
-		return out;
+
+	function mark(kind, name, durMs, meta) {
+		var ms = +durMs || 0;
+		var localKind = name && name !== kind ? (kind + ":" + name) : kind;
+		if (on) recLocal(localKind, ms, meta || null);
+		/* Health samples always ship when connected; other kinds only when slow. */
+		if (kind === "health" || ms >= SLOW_MS) enqueueShip(toShipEvent(kind, name || kind, ms, meta || null));
 	}
+
+	function time(kind, name, fn, meta) {
+		var start = performance.now(), result;
+		try {
+			result = fn();
+		} finally {
+			mark(kind, name, performance.now() - start, meta);
+		}
+		return result;
+	}
+
+	function countKeys(obj) {
+		var n = 0, k;
+		if (!obj) return 0;
+		for (k in obj) if (Object.prototype.hasOwnProperty.call(obj, k)) n++;
+		return n;
+	}
+
+	function approxAnnotationsBytes() {
+		try {
+			if (typeof window._annoBytesApprox === "number") return window._annoBytesApprox;
+		} catch (e) {}
+		try {
+			var raw = ls("allAnnotations");
+			if (raw) return raw.length;
+		} catch (e2) {}
+		try {
+			if (typeof allAnnotations === "undefined" || !allAnnotations || !allAnnotations.images) return null;
+			/* Cheap size estimate: avoid a full JSON.stringify on the timer path. */
+			var images = allAnnotations.images, key, n = 0, boxes = 0, img;
+			for (key in images) {
+				if (!Object.prototype.hasOwnProperty.call(images, key) || !images[key]) continue;
+				n++;
+				img = images[key];
+				boxes += (img.annotations && img.annotations.length) || 0;
+			}
+			return Math.round(n * 96 + boxes * 140);
+		} catch (e3) { return null; }
+	}
+
+	function healthSnapshot() {
+		var meta = {
+			objects: null,
+			groups: null,
+			annotated: null,
+			imIndices: null,
+			ann_bytes: null,
+			heap: null
+		};
+		try {
+			if (typeof brd !== "undefined" && brd) {
+				meta.objects = brd.objectsList ? brd.objectsList.length : null;
+				meta.groups = brd.groups ? countKeys(brd.groups) : null;
+			}
+		} catch (e) {}
+		try {
+			if (typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
+				var images = allAnnotations.images, n = 0, key;
+				for (key in images) {
+					if (!Object.prototype.hasOwnProperty.call(images, key) || !images[key]) continue;
+					if (images[key].annotations && images[key].annotations.length) n++;
+				}
+				meta.annotated = n;
+			}
+		} catch (e2) {}
+		try {
+			meta.imIndices = (typeof imIndices !== "undefined" && imIndices) ? imIndices.length : null;
+		} catch (e3) {}
+		try {
+			if (performance.memory && performance.memory.usedJSHeapSize) {
+				meta.heap = performance.memory.usedJSHeapSize;
+			}
+		} catch (e4) {}
+		/* Avoid JSON.stringify every minute on the main path when not shipping/logging —
+		   only measure size when we will keep the sample. */
+		var keep = on || serverReady();
+		if (keep) {
+			meta.ann_bytes = approxAnnotationsBytes();
+			mark("health", "session", 0, meta);
+		}
+		return meta;
+	}
+
+	function installLongTasks() {
+		if (typeof PerformanceObserver !== "function") return;
+		var obs;
+		try {
+			obs = new PerformanceObserver(function (list) {
+				var entries = list.getEntries(), i, e;
+				for (i = 0; i < entries.length; i++) {
+					e = entries[i];
+					mark("longtask", e.name || "longtask", e.duration, {
+						start: Math.round(e.startTime)
+					});
+				}
+			});
+			obs.observe({ entryTypes: ["longtask"] });
+		} catch (err) {
+			try {
+				obs = new PerformanceObserver(function (list) {
+					var entries = list.getEntries(), i, e;
+					for (i = 0; i < entries.length; i++) {
+						e = entries[i];
+						if (e.duration >= SLOW_MS) mark("longtask", e.name || e.entryType, e.duration, null);
+					}
+				});
+				obs.observe({ type: "longtask", buffered: true });
+			} catch (err2) {}
+		}
+	}
+
+	function installHealth() {
+		setInterval(healthSnapshot, 60000);
+		setTimeout(healthSnapshot, 8000);
+	}
+
 	var api = {
-		on: true,
+		on: on,
 		events: events,
+		clientVersion: CLIENT_VERSION,
+		mark: mark,
+		time: time,
+		health: healthSnapshot,
+		shipNow: function () { if (shipTimer) { clearTimeout(shipTimer); shipTimer = null; } flushShip(); },
 		export: function () {
-			return { tool: "annotool", perf_log_version: 1, started: new Date(wall0).toISOString(), exported: new Date().toISOString(),
-				ua: navigator.userAgent, page: location.origin + location.pathname, summary: summaryObj(), events: events.slice() };
+			return {
+				tool: "annotool",
+				perf_log_version: 2,
+				client_version: CLIENT_VERSION,
+				started: new Date(wall0).toISOString(),
+				exported: new Date().toISOString(),
+				ua: navigator.userAgent,
+				page: location.origin + location.pathname,
+				summary: summaryObj(),
+				events: events.slice(),
+				health: healthSnapshot()
+			};
 		},
-		summary: function () { var s = summaryObj(); if (console.table) console.table(s); return s; },
+		summary: function () {
+			var s = summaryObj();
+			if (console.table) console.table(s);
+			return s;
+		},
 		download: function () {
 			var blob = new Blob([JSON.stringify(api.export(), null, 1)], { type: "application/json" });
 			var a = document.createElement("a");
@@ -64,11 +322,21 @@
 			setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
 		},
 		clear: function () { events.length = 0; },
-		disable: function () { try { localStorage.removeItem(KEY); } catch (e) {} return "reload the page"; }
+		enable: function () { try { localStorage.setItem(KEY, "1"); } catch (e) {} return "reload the page"; },
+		disable: function () { try { localStorage.removeItem(KEY); } catch (e) {} return "reload the page"; },
+		_shipQueue: shipQueue,
+		_flushShip: flushShip,
+		_serverReady: serverReady
 	};
 	window.AnnoPerf = api;
+	installLongTasks();
+	installHealth();
 
-	/* ---- fetch (pass-through; the caller gets the original promise) ---- */
+	if (!on) return;
+
+	/* ---- full instrumentation only when ?perf=1 ---- */
+	function rec(kind, ms, extra) { recLocal(kind, ms, extra); }
+
 	function kindOf(method, url) {
 		var u = url.split("?")[0];
 		if (/\/status$/.test(u)) return "status_poll";
@@ -77,13 +345,14 @@
 		if (/\/frames$/.test(u) && method === "POST") return "upload";
 		if (/\/predictions$/.test(u)) return "predictions";
 		if (/\/predict$/.test(u)) return "predict";
+		if (/\/client-perf$/.test(u)) return "client_perf";
 		return "other_api";
 	}
 	var origFetch = window.fetch;
 	if (typeof origFetch === "function") {
 		window.fetch = function (input, init) {
 			var url = typeof input === "string" ? input : (input && input.url) || "";
-			if (!/\/(families|auth|health)\b/.test(url)) return origFetch.apply(this, arguments);
+			if (!/\/(families|auth|health|client-perf)\b/.test(url)) return origFetch.apply(this, arguments);
 			var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
 			var t = performance.now(), extra = null;
 			try {
@@ -105,7 +374,6 @@
 		};
 	}
 
-	/* ---- tool functions (installed after all scripts ran) ---- */
 	function install() {
 		var turnStart = null;
 		function wrap(name, fn) {
