@@ -455,10 +455,21 @@
 		var og = (b.objects != null ? b.objects : "—") + " / " + (b.groups != null ? b.groups : "—");
 		return '<span class="num">freezes ' + esc(freezes) + "<br>drag " + esc(drag) + "<br>heap " + esc(heap) + "<br>obj/grp " + esc(og) + "</span>";
 	}
+	function healthSlowestLine(prefix, path, ms, cls) {
+		if (path == null || path === "" || ms == null || ms === "" || !isFinite(Number(ms))) return "";
+		var full = String(path);
+		var msTxt = healthFmtMs(ms);
+		return '<span class="' + (cls || "slowest") + '" title="' + esc(full) + '">' +
+			'<span class="slowestLabel">' + esc(prefix) + "</span> " +
+			'<span class="slowestPath">' + esc(full) + "</span> " +
+			'<span class="slowestMs">(' + esc(msTxt) + ")</span></span>";
+	}
 	function healthNetCell(u) {
 		var n = u.network || {};
+		var maxLine = healthSlowestLine("max:", u.slowest_path, u.slowest_ms, "slowestUser");
 		return '<span class="num">client p95 ' + esc(healthFmtMs(n.client_fetch_p95_ms)) +
 			"<br>server p95 " + esc(healthFmtMs(n.server_req_p95_ms)) +
+			(maxLine ? "<br>" + maxLine : "") +
 			"<br>reqs " + esc(n.req_count != null ? n.req_count : "—") + "</span>";
 	}
 	function renderHealth(d) {
@@ -469,11 +480,13 @@
 			return;
 		}
 		var s = d.server || {};
+		var slowSrv = healthSlowestLine("slowest:", s.slowest_path, s.slowest_ms, "metric slowest");
 		srvEl.innerHTML =
 			healthBadge(s.status) +
 			'<span class="metric">server <b>v' + esc(s.version || "?") + "</b></span>" +
 			'<span class="metric">loop lag p95 <b>' + esc(healthFmtMs(s.loop_lag_ms_p95)) + "</b></span>" +
 			'<span class="metric">req p95 <b>' + esc(healthFmtMs(s.req_p95_ms)) + "</b></span>" +
+			(slowSrv || "") +
 			'<span class="metric">inflight <b>' + esc(s.inflight != null ? s.inflight : "—") + "</b></span>" +
 			'<span class="metric">RSS <b>' + esc(s.rss_mb != null ? healthFmtNum(s.rss_mb, 1) + " MB" : "—") + "</b></span>" +
 			'<span class="hint">παράθυρο ' + esc(d.window_sec || "?") + "s · " + esc(d.generated_at ? fmt(d.generated_at) : "") + "</span>";
@@ -633,6 +646,7 @@
 		fmtNum: healthFmtNum,
 		browserCell: healthBrowserCell,
 		netCell: healthNetCell,
+		slowestLine: healthSlowestLine,
 		render: renderHealth,
 		causeClass: healthCauseClass
 	};

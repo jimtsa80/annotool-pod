@@ -372,7 +372,7 @@ function extract(src, startRe, endRe) {
 	const html = read("admin.html");
 	t("admin.html has Υγεία Χρηστών tab", /data-tab="health"/.test(html) && /Υγεία Χρηστών/.test(html));
 	t("admin.html has best-practices tips", /Οδηγίες για annotators/.test(html) && /Hardware Acceleration/.test(html));
-	t("admin cache bust bumped", /admin\.js\?v=9/.test(html) && /admin\.css\?v=5/.test(html));
+	t("admin cache bust bumped", /admin\.js\?v=10/.test(html) && /admin\.css\?v=6/.test(html));
 
 	const localStore = {
 		"annotool.server.url": "https://example-pod.proxy.runpod.net",
@@ -492,6 +492,22 @@ function extract(src, startRe, endRe) {
 		network: { client_fetch_p95_ms: 420, server_req_p95_ms: 28, req_count: 64 }
 	});
 	t("net cell shows client vs server p95", /420/.test(net) && /28/.test(net) && /64/.test(net));
+	t("net cell omits slowest when missing", !/max:/.test(net) && !/slowestUser/.test(net));
+
+	const netSlow = sandbox.AnnoAdminPerf.netCell({
+		slowest_path: 'GET /families/<img onerror="x">/status',
+		slowest_ms: 412.5,
+		network: { client_fetch_p95_ms: 420, server_req_p95_ms: 28, req_count: 64 }
+	});
+	t("net cell shows user slowest line", /max:/.test(netSlow) && /413 ms/.test(netSlow) && /slowestUser/.test(netSlow));
+	t("net cell escapes slowest path XSS", /&lt;img/.test(netSlow) && !/<img/.test(netSlow));
+	t("net cell title has full path", /title="GET \/families\/&lt;img/.test(netSlow));
+
+	const netNull = sandbox.AnnoAdminPerf.netCell({
+		slowest_path: null, slowest_ms: null,
+		network: { client_fetch_p95_ms: 10, server_req_p95_ms: 5, req_count: 1 }
+	});
+	t("net cell ignores null slowest fields", !/max:/.test(netNull));
 
 	sandbox.AnnoAdminPerf.render({
 		window_sec: 600,
@@ -507,8 +523,30 @@ function extract(src, startRe, endRe) {
 	const srvHtml = dom.querySelector("#healthServer").innerHTML;
 	const tblHtml = dom.querySelector("#healthTbl").innerHTML;
 	t("render shows server version", /0\.7\.8/.test(srvHtml));
+	t("render omits server slowest when missing", !/slowest:/.test(srvHtml));
 	t("render shows anna + tip", /anna/.test(tblHtml) && /Wi-Fi/.test(tblHtml));
 	t("render shows cause label", /Δίκτυο/.test(tblHtml));
+
+	sandbox.AnnoAdminPerf.render({
+		window_sec: 600,
+		generated_at: "2026-12-12T18:50:00Z",
+		server: {
+			version: "0.7.9", loop_lag_ms_p95: 1.2, req_p95_ms: 42, inflight: 0, rss_mb: 310.5, status: "ok",
+			slowest_path: "GET /families/NZ-Rugby/status", slowest_ms: 412.5
+		},
+		users: [{
+			user: "anna", status: "warn", cause: "network", cause_label: "Δίκτυο",
+			tip: "Έλεγξε Wi-Fi / VPN", last_seen_sec: 14, client_version: "46",
+			slowest_path: "GET /families/NZ-Rugby/status", slowest_ms: 380,
+			browser: { longtasks_count: 1, max_longtask_ms: 220, max_drag_ms: 18, heap_mb: 145.2, objects: 42, groups: 1 },
+			network: { client_fetch_p95_ms: 420, server_req_p95_ms: 28, req_count: 64 }
+		}]
+	});
+	const srvSlowHtml = dom.querySelector("#healthServer").innerHTML;
+	const tblSlowHtml = dom.querySelector("#healthTbl").innerHTML;
+	t("render shows server slowest next to req p95", /req p95[\s\S]*slowest:[\s\S]*NZ-Rugby/.test(srvSlowHtml));
+	t("render server slowest has title", /title="GET \/families\/NZ-Rugby\/status"/.test(srvSlowHtml));
+	t("render user row shows max slowest", /max:/.test(tblSlowHtml) && /380 ms/.test(tblSlowHtml));
 }
 
 /* ---- cache bust bumped ---- */

@@ -42,6 +42,10 @@ code { background: #eef2f5; padding: 0 3px; }
 .healthBar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; background: #fff; padding: 10px 12px; border-radius: 6px; margin: 8px 0 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
 .healthBar .metric { font-variant-numeric: tabular-nums; }
 .healthBar .metric b { font-weight: 600; }
+.healthBar .slowest { display: inline-flex; align-items: baseline; gap: 4px; max-width: min(320px, 36vw); min-width: 0; overflow: hidden; color: #445; }
+.healthBar .slowest .slowestPath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.healthBar .slowest .slowestMs { flex: 0 0 auto; white-space: nowrap; }
+.slowestUser { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #667; font-weight: 400; font-size: 12px; vertical-align: bottom; }
 .healthScroll { overflow: auto; max-width: 100%; border: 1px solid #e3e8ec; background: #fff; margin: 0 0 12px; }
 #healthTbl { min-width: 920px; margin: 0; }
 #healthTbl th { position: sticky; top: 0; z-index: 1; }
