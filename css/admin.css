@@ -36,3 +36,27 @@ code { background: #eef2f5; padding: 0 3px; }
 .clsBar.on { border-color: #e0b84a; background: #fffaf0; }
 .clsBar button { margin-left: 4px; }
 .clsBar button:disabled { opacity: .5; cursor: default; }
+
+.healthAuto { margin-left: 10px; color: #445; }
+#healthMsg { margin-left: 8px; }
+.healthBar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; background: #fff; padding: 10px 12px; border-radius: 6px; margin: 8px 0 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.healthBar .metric { font-variant-numeric: tabular-nums; }
+.healthBar .metric b { font-weight: 600; }
+.healthScroll { overflow: auto; max-width: 100%; border: 1px solid #e3e8ec; background: #fff; margin: 0 0 12px; }
+#healthTbl { min-width: 920px; margin: 0; }
+#healthTbl th { position: sticky; top: 0; z-index: 1; }
+.badge { display: inline-block; min-width: 4.5em; padding: 1px 8px; border-radius: 3px; text-align: center; font-weight: 600; font-size: 12px; }
+.badge-ok { background: #d6efe6; color: #0c6b5c; }
+.badge-warn { background: #fdf0c8; color: #7a5a00; }
+.badge-bad { background: #f8d7d3; color: #9b2c20; }
+.cause { font-weight: 600; }
+.cause-browser { color: #9b2c20; }
+.cause-network { color: #7a5a00; }
+.cause-server { color: #1f7eb0; }
+.cause-ok { color: #0c6b5c; }
+.healthTip { max-width: 280px; color: #5a3a00; background: #fff8e6; padding: 2px 6px; border-radius: 3px; }
+.healthTip.empty { background: transparent; color: #99a; }
+.healthTips summary { cursor: pointer; font-weight: 600; }
+.healthTips ul { margin: 8px 0 0; padding-left: 18px; }
+.healthTips li { margin: 4px 0; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=4">
+<link rel="stylesheet" href="css/admin.css?v=5">
 </head>
 <body>
 <header>
@@ -25,6 +25,7 @@
 	<nav>
 		<button data-tab="users" class="on">Χρήστες</button>
 		<button data-tab="families">Families</button>
+		<button data-tab="health">Υγεία Χρηστών</button>
 		<button data-tab="activity">Δραστηριότητα</button>
 		<button data-tab="jobs">Jobs / Status</button>
 		<button data-tab="storage">Χώρος</button>
@@ -44,6 +45,28 @@
 		<button id="newFam">+ Νέα family</button>
 		<table id="famTbl"></table>
 		<div id="famDetail"></div>
+	</section>
+	<section data-pane="health" hidden>
+		<h2>Υγεία Χρηστών</h2>
+		<p class="hint">Ζωντανή εικόνα από τα client health snapshots (χωρίς δίσκο/DB). Φορτώνει μόνο όσο αυτή η καρτέλα είναι ανοιχτή.</p>
+		<p>
+			<button id="healthReload">Ανανέωση</button>
+			<label class="healthAuto"><input type="checkbox" id="healthAuto" checked> αυτόματη ανανέωση κάθε 15″ (μόνο όσο η καρτέλα είναι ορατή)</label>
+			<span id="healthMsg" class="hint"></span>
+		</p>
+		<div id="healthServer" class="healthBar"></div>
+		<div class="healthScroll">
+			<table id="healthTbl"></table>
+		</div>
+		<details class="healthTips card">
+			<summary>Οδηγίες για annotators (Best Practices)</summary>
+			<ul>
+				<li>Προτίμησε <b>Chrome</b> ή <b>Edge</b> με ενεργό <b>Hardware Acceleration</b> (Ρυθμίσεις → Σύστημα).</li>
+				<li>Κράτα το laptop στην <b>πρίζα</b>· απενεργοποίησε Battery Saver / Low Power Mode.</li>
+				<li>Κλείσε περιττά tabs/εφαρμογές· πάτα <b>F5</b> κάθε 2–3 ώρες σε μεγάλες βάρδιες.</li>
+				<li>Σταθερό δίκτυο χωρίς VPN / hot-spot όταν γίνεται· αν το δίκτυο «ανεβοκατεβαίνει», θα φαίνεται στην στήλη Δίκτυο.</li>
+			</ul>
+		</details>
 	</section>
 	<section data-pane="activity" hidden>
 		<h2>Δραστηριότητα</h2>
@@ -78,6 +101,6 @@
 		<p class="hint">Σβήνει μόνο εικόνες που δεν έχουν ελεγχθεί (και δεν χρησιμοποιούνται από reviewed καρέ ή το seed pool), ορφανά αρχεία, και απορριφθέντα .pt. Τα best.pt / prev.pt / seed.pt και οι reviewed εικόνες μένουν.</p>
 	</section>
 </main>
-<script src="js/admin.js?v=8"></script>
+<script src="js/admin.js?v=9"></script>
 </body>
 </html>

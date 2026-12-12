@@ -1,23 +1,25 @@
 /* annotool client timing + slow-event shipper.
  *
- * Full local log (wraps frame turns, fetch, …):
+ * Full local log (wraps frame turns, detailed fetch kinds, …):
  *   Switch on:   ?perf=1  (remembered in localStorage)  or  localStorage.setItem("annotool.perf","1")
  *   Switch off:  ?perf=0  or  localStorage.removeItem("annotool.perf")
  *   Console:     AnnoPerf.summary() / AnnoPerf.export() / AnnoPerf.download() / AnnoPerf.clear()
  *
- * Always on (lightweight): longtask observer, health snapshots, and AnnoPerf.mark()/time()
+ * Always on (lightweight): longtask observer, health snapshots (incl. fetch_p95_ms from a
+ * tiny rolling window of server fetch RTTs, excluding /client-perf), and AnnoPerf.mark()/time()
  * for slow work (>200 ms). When server mode has a token, slow events are batched to
  * POST /client-perf (silent 404/network backoff; never blocks the UI).
  *
- * When ?perf=1 is off, tool functions are NOT wrapped and fetch is untouched — only the
- * light observers + mark()/time() path run.
+ * When ?perf=1 is off, tool functions are NOT wrapped — only the light observers,
+ * fetch RTT window, and mark()/time() path run.
  */
 (function () {
 	"use strict";
-	var KEY = "annotool.perf", MAX = 5000, SLOW_MS = 200, CLIENT_VERSION = "45";
+	var KEY = "annotool.perf", MAX = 5000, SLOW_MS = 200, CLIENT_VERSION = "46";
 	var URL_KEY = "annotool.server.url", TOKEN_KEY = "annotool.server.token";
 	var USER_KEY = "annotool.server.user", MODE_KEY = "annotool.server.mode";
 	var DEFAULT_URL = /\.github\.io$/.test(location.hostname) ? "https://09u3eun0nejfkv-8000.proxy.runpod.net" : "http://127.0.0.1:8765";
+	var FETCH_WIN = 48;
 	var on = false;
 	try {
 		var m = /[?&]perf=([^&#]*)/.exec(location.search || "");
@@ -31,6 +33,7 @@
 	var events = [], t0 = performance.now(), wall0 = Date.now();
 	var shipQueue = [], shipTimer = null, shipBackoff = 0, shipDisabled = false, shipInflight = false;
 	var MAX_SHIP_BATCH = 40, MAX_SHIP_QUEUE = 120, MAX_SHIP_BYTES = 48 * 1024;
+	var fetchMs = [];
 
 	function ls(key) {
 		try { return localStorage.getItem(key); } catch (e) { return null; }
@@ -210,14 +213,43 @@
 		} catch (e3) { return null; }
 	}
 
+	function noteFetchRtt(ms) {
+		if (!(ms >= 0) || !isFinite(ms)) return;
+		fetchMs.push(Math.round(ms * 10) / 10);
+		if (fetchMs.length > FETCH_WIN) fetchMs.shift();
+	}
+	function fetchP95Ms() {
+		return pct(fetchMs, 0.95);
+	}
+	function isServerApiUrl(url) {
+		if (!url || /\/client-perf\b/.test(url)) return false;
+		return /\/(families|auth|health|admin)\b/.test(url);
+	}
+	function fetchKindOf(method, url) {
+		var u = String(url || "").split("?")[0];
+		if (/\/status$/.test(u)) return "status_poll";
+		if (/\/decisions$/.test(u) && method === "POST") return "decisions_flush";
+		if (/\/frames\/check$/.test(u)) return "upload_check";
+		if (/\/frames$/.test(u) && method === "POST") return "upload";
+		if (/\/predictions$/.test(u)) return "predictions";
+		if (/\/predict$/.test(u)) return "predict";
+		if (/\/client-perf$/.test(u)) return "client_perf";
+		return "other_api";
+	}
+
 	function healthSnapshot() {
 		var meta = {
 			objects: null,
 			groups: null,
 			annotated: null,
+			im_indices: null,
 			imIndices: null,
 			ann_bytes: null,
-			heap: null
+			ann_kb: null,
+			heap: null,
+			heap_bytes: null,
+			heap_mb: null,
+			fetch_p95_ms: null
 		};
 		try {
 			if (typeof brd !== "undefined" && brd) {
@@ -236,21 +268,71 @@
 			}
 		} catch (e2) {}
 		try {
-			meta.imIndices = (typeof imIndices !== "undefined" && imIndices) ? imIndices.length : null;
+			var nIdx = (typeof imIndices !== "undefined" && imIndices) ? imIndices.length : null;
+			meta.im_indices = nIdx;
+			meta.imIndices = nIdx;
 		} catch (e3) {}
 		try {
 			if (performance.memory && performance.memory.usedJSHeapSize) {
 				meta.heap = performance.memory.usedJSHeapSize;
+				meta.heap_bytes = meta.heap;
+				meta.heap_mb = Math.round(meta.heap / 1048576 * 10) / 10;
 			}
 		} catch (e4) {}
+		meta.fetch_p95_ms = fetchP95Ms();
 		/* Avoid JSON.stringify every minute on the main path when not shipping/logging —
 		   only measure size when we will keep the sample. */
 		var keep = on || serverReady();
 		if (keep) {
 			meta.ann_bytes = approxAnnotationsBytes();
+			if (meta.ann_bytes != null) meta.ann_kb = Math.round(meta.ann_bytes / 1024);
 			mark("health", "session", 0, meta);
 		}
 		return meta;
+	}
+
+	function installFetchProbe() {
+		var origFetch = window.fetch;
+		if (typeof origFetch !== "function") return;
+		window.fetch = function (input, init) {
+			var url = typeof input === "string" ? input : (input && input.url) || "";
+			if (!isServerApiUrl(url)) return origFetch.apply(this, arguments);
+			var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
+			var t = performance.now(), extra = null;
+			if (on) {
+				try {
+					if (init && typeof init.body === "string" && /\/decisions/.test(url)) {
+						var b = JSON.parse(init.body); extra = { items: (b.items || []).length, bytes: init.body.length };
+					} else if (init && init.body && typeof FormData !== "undefined" && init.body instanceof FormData) {
+						var n = 0, bytes = 0;
+						init.body.forEach(function (v) { if (v && v.size !== undefined) { n++; bytes += v.size; } });
+						extra = { items: n, bytes: bytes };
+					}
+				} catch (e) { extra = null; }
+			}
+			var p = origFetch.apply(this, arguments);
+			var kind = on ? fetchKindOf(method, url) : null;
+			try {
+				p.then(function (r) {
+					var ms = performance.now() - t;
+					noteFetchRtt(ms);
+					if (on) {
+						var x = extra || {};
+						x.status = r.status;
+						recLocal(kind, ms, x);
+					}
+				}, function () {
+					var ms = performance.now() - t;
+					noteFetchRtt(ms);
+					if (on) {
+						var x = extra || {};
+						x.status = 0;
+						recLocal(kind, ms, x);
+					}
+				});
+			} catch (e2) {}
+			return p;
+		};
 	}
 
 	function installLongTasks() {
@@ -321,58 +403,25 @@
 			document.body.appendChild(a); a.click(); document.body.removeChild(a);
 			setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
 		},
-		clear: function () { events.length = 0; },
+		clear: function () { events.length = 0; fetchMs.length = 0; },
 		enable: function () { try { localStorage.setItem(KEY, "1"); } catch (e) {} return "reload the page"; },
 		disable: function () { try { localStorage.removeItem(KEY); } catch (e) {} return "reload the page"; },
 		_shipQueue: shipQueue,
 		_flushShip: flushShip,
-		_serverReady: serverReady
+		_serverReady: serverReady,
+		_fetchMs: fetchMs,
+		_noteFetchRtt: noteFetchRtt,
+		fetchP95: fetchP95Ms
 	};
 	window.AnnoPerf = api;
+	installFetchProbe();
 	installLongTasks();
 	installHealth();
 
 	if (!on) return;
 
-	/* ---- full instrumentation only when ?perf=1 ---- */
+	/* ---- full instrumentation only when ?perf=1 (fetch RTT already installed above) ---- */
 	function rec(kind, ms, extra) { recLocal(kind, ms, extra); }
-
-	function kindOf(method, url) {
-		var u = url.split("?")[0];
-		if (/\/status$/.test(u)) return "status_poll";
-		if (/\/decisions$/.test(u) && method === "POST") return "decisions_flush";
-		if (/\/frames\/check$/.test(u)) return "upload_check";
-		if (/\/frames$/.test(u) && method === "POST") return "upload";
-		if (/\/predictions$/.test(u)) return "predictions";
-		if (/\/predict$/.test(u)) return "predict";
-		if (/\/client-perf$/.test(u)) return "client_perf";
-		return "other_api";
-	}
-	var origFetch = window.fetch;
-	if (typeof origFetch === "function") {
-		window.fetch = function (input, init) {
-			var url = typeof input === "string" ? input : (input && input.url) || "";
-			if (!/\/(families|auth|health|client-perf)\b/.test(url)) return origFetch.apply(this, arguments);
-			var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
-			var t = performance.now(), extra = null;
-			try {
-				if (init && typeof init.body === "string" && /\/decisions/.test(url)) {
-					var b = JSON.parse(init.body); extra = { items: (b.items || []).length, bytes: init.body.length };
-				} else if (init && init.body && typeof FormData !== "undefined" && init.body instanceof FormData) {
-					var n = 0, bytes = 0;
-					init.body.forEach(function (v) { if (v && v.size !== undefined) { n++; bytes += v.size; } });
-					extra = { items: n, bytes: bytes };
-				}
-			} catch (e) { extra = null; }
-			var p = origFetch.apply(this, arguments);
-			var kind = kindOf(method, url);
-			try {
-				p.then(function (r) { var x = extra || {}; x.status = r.status; rec(kind, performance.now() - t, x); },
-					function () { var x = extra || {}; x.status = 0; rec(kind, performance.now() - t, x); });
-			} catch (e) {}
-			return p;
-		};
-	}
 
 	function install() {
 		var turnStart = null;
