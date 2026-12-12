@@ -118,9 +118,9 @@
 		box.innerHTML = '<div class="card"><h3>' + esc(name) + '</h3>' +
 			'<p><b>Μέλη</b> (ένα ή περισσότερα): <span id="mem"></span> <button id="memSave">Αποθήκευση μελών</button></p>' +
 			'<p><button id="famStatus">Status</button> <button id="famStop" class="danger">Διακοπή εκπαίδευσης</button> <span id="famStatusTxt"></span></p>' +
-			'<div id="clsBox" class="clsBox"></div>' +
 			'<h4>Συνεισφορά ανά χρήστη</h4><table id="contrib"></table>' +
-			'<h4>Διαφωνίες (ίδιο καρέ, διαφορετική απόφαση)</h4><table id="dis"></table></div>';
+			'<h4>Διαφωνίες (ίδιο καρέ, διαφορετική απόφαση)</h4><table id="dis"></table>' +
+			'<div id="clsBox" class="clsBox"></div></div>';
 		var mem = $("#mem");
 		users.filter(function (u) { return u.role !== "admin"; }).forEach(function (u) {
 			var l = document.createElement("label"); l.style.marginRight = "8px";
@@ -230,6 +230,7 @@
 		});
 		if (!vis.length) html += '<tr><td colspan="7" class="hint">' + (cls.rows.length ? "Κανένας συνδυασμός δεν ταιριάζει." : "Δεν υπάρχουν ακόμα συνδυασμοί σε αυτό το family.") + "</td></tr>";
 		html += "</table>";
+		html = '<div class="clsWrap">' + html + "</div>";
 		var pend = clsPendingNames();
 		var toEx = pend.filter(function (n) { return cls.pending[n]; }), toRe = pend.filter(function (n) { return !cls.pending[n]; });
 		var bar = '<div id="clsBar" class="clsBar' + (pend.length ? " on" : "") + '">' +

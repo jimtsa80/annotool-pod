@@ -24,7 +24,9 @@ code { background: #eef2f5; padding: 0 3px; }
 
 .clsBox { margin-top: 10px; border-top: 1px solid #e3e8ec; }
 .clsTools > * { margin: 2px 4px 2px 0; }
-#clsTbl { min-width: 640px; }
+#clsTbl { min-width: 640px; margin: 0; }
+.clsWrap { max-height: 460px; overflow: auto; border: 1px solid #e3e8ec; margin: 6px 0; background: #fff; }
+.clsWrap th { position: sticky; top: 0; z-index: 1; }
 #clsTbl tr.clsEx td { background: #f7f7f7; color: #778; }
 #clsTbl tr.clsChg td { background: #fff6dc; color: inherit; }
 .clsPend { color: #9a6b00; font-weight: 600; }
