@@ -21,3 +21,16 @@ code { background: #eef2f5; padding: 0 3px; }
 .bar > span.warn { background: #c0392b; }
 #storDisk p { margin: 4px 0; }
 #storMsg { margin-left: 8px; }
+
+.clsBox { margin-top: 10px; border-top: 1px solid #e3e8ec; }
+.clsTools > * { margin: 2px 4px 2px 0; }
+#clsTbl { min-width: 640px; }
+#clsTbl tr.clsEx td { background: #f7f7f7; color: #778; }
+#clsTbl tr.clsChg td { background: #fff6dc; color: inherit; }
+.clsPend { color: #9a6b00; font-weight: 600; }
+.ap { display: inline-block; min-width: 44px; padding: 0 5px; border-radius: 3px; text-align: center; font-variant-numeric: tabular-nums; }
+.ap-low { background: #f8d7d3; color: #9b2c20; } .ap-mid { background: #fdf0c8; color: #7a5a00; } .ap-high { background: #d6efe6; color: #0c6b5c; }
+.clsBar { position: sticky; bottom: 0; background: #fff; border: 1px solid #e3e8ec; border-radius: 4px; padding: 6px 8px; margin: 4px 0; }
+.clsBar.on { border-color: #e0b84a; background: #fffaf0; }
+.clsBar button { margin-left: 4px; }
+.clsBar button:disabled { opacity: .5; cursor: default; }

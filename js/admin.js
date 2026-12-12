@@ -83,7 +83,7 @@
 		return api("GET", "/admin/families").then(function (list) {
 			families = list;
 			table($("#famTbl"), [["family", "name"], ["μέλη", function (f) { return esc(f.members.join(", ")); }],
-				["mAP50", function (f) { return f.map50 == null ? "" : esc(f.map50.toFixed(3)); }], ["κύκλος", "cycle"],
+				["mAP50", function (f) { return f.map50 == null ? "" : esc(f.map50.toFixed(3)); }], ["κύκλος", "cycle"], ["αφαιρεμένοι", function (f) { return esc((f.excluded_classes || []).length || ""); }],
 				["reviewed", "reviewed_frames"], ["με κουτιά", "box_frames"], ["απορρίψεις", "rejection_frames"],
 				["", function (f) {
 					return '<button data-act="detail" data-f="' + esc(f.name) + '">Λεπτομέρειες</button> ' +
@@ -118,6 +118,7 @@
 		box.innerHTML = '<div class="card"><h3>' + esc(name) + '</h3>' +
 			'<p><b>Μέλη</b> (ένα ή περισσότερα): <span id="mem"></span> <button id="memSave">Αποθήκευση μελών</button></p>' +
 			'<p><button id="famStatus">Status</button> <button id="famStop" class="danger">Διακοπή εκπαίδευσης</button> <span id="famStatusTxt"></span></p>' +
+			'<div id="clsBox" class="clsBox"></div>' +
 			'<h4>Συνεισφορά ανά χρήστη</h4><table id="contrib"></table>' +
 			'<h4>Διαφωνίες (ίδιο καρέ, διαφορετική απόφαση)</h4><table id="dis"></table></div>';
 		var mem = $("#mem");
@@ -132,6 +133,8 @@
 		};
 		$("#famStatus").onclick = function () { api("GET", "/families/" + enc + "/status").then(function (s) { $("#famStatusTxt").textContent = s.state + (s.epoch != null ? " epoch " + s.epoch + "/" + s.epochs : "") + " · " + (s.message || "") + " · model v" + s.model_version; }, fail); };
 		$("#famStop").onclick = function () { api("POST", "/families/" + enc + "/stop").then(function (r) { $("#famStatusTxt").textContent = "stop: " + r.result; }, fail); };
+		cls = { family: name, rows: [], excluded: [], per: {}, st: null, stErr: "", q: "", filter: "all", sort: "default", pending: {}, sel: {}, loading: false, saving: false, error: "", msg: "", msgBad: false };
+		clsLoad(name);
 		api("GET", "/admin/families/" + enc + "/contributions").then(function (rows) {
 			table($("#contrib"), [["user", "username"], ["αποφάσεις", "decisions"], ["reviews", "reviews"], ["απορρίψεις", "rejections"],
 				["καρέ", "frames"], ["ισχύουν", "frames_in_effect"], ["από", function (r) { return esc(fmt(r.first_at)); }], ["έως", function (r) { return esc(fmt(r.last_at)); }],
@@ -147,6 +150,160 @@
 			table($("#dis"), [["project", "project"], ["καρέ", "rel"], ["ισχύει του", "winner"],
 				["αποφάσεις", function (d) { return d.decisions.map(function (x) { return esc(x.username) + ": " + (x.unreviewed ? "αναίρεση" : esc((x.b || []).join(", ") || "κενό") + (x.r && x.r.length ? " · απέρριψε " + esc(x.r.join(", ")) : "")); }).join("<br>"); }]], rows);
 		}, fail);
+	}
+
+	/* ---- Συνδυασμοί (brand|location): AP50 ανά κλάση + αφαίρεση/επαναφορά ---- */
+	var cls = null;
+	function clsLabel(n) { var i = String(n).indexOf("|"); return i < 0 ? String(n) : n.slice(0, i) + " | " + n.slice(i + 1); }
+	function clsAp(v) { if (v == null || v === "") return null; var x = Number(v); return isFinite(x) ? x : null; }
+	function clsApHtml(v) {
+		var x = clsAp(v);
+		if (x == null) return '<span class="hint">—</span>';
+		return '<span class="ap ' + (x < 0.5 ? "ap-low" : x < 0.8 ? "ap-mid" : "ap-high") + '">' + x.toFixed(3) + "</span>";
+	}
+	function clsTarget(r) { return Object.prototype.hasOwnProperty.call(cls.pending, r.name) ? cls.pending[r.name] : !!r.excluded; }
+	function clsPendingNames() { return cls ? Object.keys(cls.pending) : []; }
+	function clsLoad(name) {
+		var enc = encodeURIComponent(name), mine = cls;
+		mine.loading = true; mine.error = ""; clsRender();
+		return Promise.all([
+			api("GET", "/admin/families/" + enc + "/classes"),
+			api("GET", "/families/" + enc + "/status").then(function (s) { return s; }, function (e) { return { _err: e && e.message }; })
+		]).then(function (res) {
+			if (cls !== mine) return;
+			var inv = res[0] || {}, st = res[1] || {};
+			mine.rows = (inv.classes || []).map(function (c) { return { name: String(c.name), boxes: Number(c.boxes) || 0, frames: Number(c.frames) || 0, excluded: !!c.excluded }; });
+			mine.excluded = (inv.excluded || []).map(String);
+			mine.excluded.forEach(function (n) { if (!mine.rows.some(function (r) { return r.name === n; })) mine.rows.push({ name: n, boxes: 0, frames: 0, excluded: true }); });
+			mine.per = st.per_class_map50 && typeof st.per_class_map50 === "object" ? st.per_class_map50 : {};
+			mine.st = st._err ? null : st;
+			mine.stErr = st._err || "";
+			mine.loading = false; clsRender();
+		}, function (e) {
+			if (cls !== mine) return;
+			mine.loading = false; mine.error = e && e.message !== "login" ? (e.message || String(e)) : ""; clsRender();
+		});
+	}
+	function clsVisible() {
+		var q = cls.q.trim().toLowerCase(), list = cls.rows.filter(function (r) {
+			if (q && r.name.toLowerCase().indexOf(q) < 0 && clsLabel(r.name).toLowerCase().indexOf(q) < 0) return false;
+			if (cls.filter === "active" && r.excluded) return false;
+			if (cls.filter === "excluded" && !r.excluded) return false;
+			return true;
+		});
+		var ap = function (r) { var x = clsAp(cls.per[r.name]); return x == null ? Infinity : x; };
+		var byName = function (a, b) { return a.name.localeCompare(b.name); };
+		list.sort(function (a, b) {
+			if (cls.sort === "apAsc") return (ap(a) - ap(b)) || byName(a, b);
+			if (cls.sort === "apDesc") { var x = ap(a), y = ap(b); if (x === Infinity) x = -1; if (y === Infinity) y = -1; return (y - x) || byName(a, b); }
+			if (cls.sort === "boxes") return (b.boxes - a.boxes) || byName(a, b);
+			if (cls.sort === "name") return byName(a, b);
+			return (a.excluded - b.excluded) || byName(a, b);
+		});
+		return list;
+	}
+	function clsRender() {
+		var box = $("#clsBox"); if (!box || !cls) return;
+		var st = cls.st, nEx = cls.rows.filter(function (r) { return r.excluded; }).length;
+		var head = '<h4>Συνδυασμοί / Κλάσεις <small class="hint">(' + cls.rows.length + " σύνολο · " + (cls.rows.length - nEx) + " ενεργοί · " + nEx + " αφαιρεμένοι)</small></h4>" +
+			'<p class="clsSum">' + (st ? "mAP50 μοντέλου: <b>" + (clsAp(st.last_map50) == null ? "—" : clsAp(st.last_map50).toFixed(3)) + "</b> · κύκλος " + esc(st.cycle) + " · κατάσταση " + esc(st.state) :
+				(cls.loading ? "" : '<span class="hint">AP50 μη διαθέσιμο' + (cls.stErr ? " (" + esc(cls.stErr) + ")" : "") + "</span>")) +
+			' <button id="clsReload">Ανανέωση</button></p>';
+		if (cls.loading && !cls.rows.length) { box.innerHTML = head + '<p class="hint">Φόρτωση…</p>'; clsBind(); return; }
+		if (cls.error) { box.innerHTML = head + '<p class="bad">Σφάλμα: ' + esc(cls.error) + "</p>"; clsBind(); return; }
+		var tools = '<p class="clsTools"><input id="clsQ" type="search" placeholder="αναζήτηση brand ή location" value="' + esc(cls.q) + '" size="28"> ' +
+			'<select id="clsFilter"><option value="all">Όλοι</option><option value="active">Ενεργοί</option><option value="excluded">Αφαιρεμένοι</option></select> ' +
+			'<select id="clsSort"><option value="default">Ενεργοί πρώτα, όνομα</option><option value="apAsc">AP50: χαμηλό πρώτα</option><option value="apDesc">AP50: υψηλό πρώτα</option><option value="boxes">Κουτιά: πολλά πρώτα</option><option value="name">Όνομα</option></select> ' +
+			'<button id="clsSelEx">Σήμανση επιλεγμένων για αφαίρεση</button> <button id="clsSelRe">Σήμανση επιλεγμένων για επαναφορά</button></p>';
+		var vis = clsVisible(), allSel = vis.length > 0 && vis.every(function (r) { return cls.sel[r.name]; });
+		var html = '<table id="clsTbl"><tr><th><input type="checkbox" id="clsAll"' + (allSel ? " checked" : "") + ' title="επιλογή όλων των ορατών"></th><th>συνδυασμός (brand | location)</th><th>AP50</th><th>κουτιά</th><th>καρέ</th><th>κατάσταση</th><th></th></tr>';
+		vis.forEach(function (r) {
+			var t = clsTarget(r), changed = t !== !!r.excluded;
+			html += '<tr class="' + (r.excluded ? "clsEx" : "") + (changed ? " clsChg" : "") + '" data-n="' + esc(r.name) + '">' +
+				'<td><input type="checkbox" class="clsSel"' + (cls.sel[r.name] ? " checked" : "") + "></td>" +
+				"<td>" + esc(clsLabel(r.name)) + "</td>" +
+				"<td>" + clsApHtml(cls.per[r.name]) + "</td>" +
+				"<td>" + r.boxes + "</td><td>" + r.frames + "</td>" +
+				"<td>" + (r.excluded ? '<span class="bad">Αφαιρεμένο</span>' : '<span class="ok">Ενεργό</span>') +
+				(changed ? ' <span class="clsPend">→ ' + (t ? "θα αφαιρεθεί" : "θα επανέλθει") + "</span>" : "") + "</td>" +
+				'<td><button class="clsTog' + (t ? "" : " danger") + '" data-n="' + esc(r.name) + '">' + (t ? "Επαναφορά" : "Αφαίρεση") + "</button></td></tr>";
+		});
+		if (!vis.length) html += '<tr><td colspan="7" class="hint">' + (cls.rows.length ? "Κανένας συνδυασμός δεν ταιριάζει." : "Δεν υπάρχουν ακόμα συνδυασμοί σε αυτό το family.") + "</td></tr>";
+		html += "</table>";
+		var pend = clsPendingNames();
+		var toEx = pend.filter(function (n) { return cls.pending[n]; }), toRe = pend.filter(function (n) { return !cls.pending[n]; });
+		var bar = '<div id="clsBar" class="clsBar' + (pend.length ? " on" : "") + '">' +
+			(pend.length ? "<b>Εκκρεμείς αλλαγές:</b> " + toEx.length + " για αφαίρεση" + (toEx.length ? " (" + esc(toEx.map(clsLabel).join(", ")) + ")" : "") +
+				" · " + toRe.length + " για επαναφορά" + (toRe.length ? " (" + esc(toRe.map(clsLabel).join(", ")) + ")" : "")
+				: '<span class="hint">Καμία εκκρεμής αλλαγή. Πάτα «Αφαίρεση»/«Επαναφορά» σε γραμμή ή επίλεξε πολλές.</span>') +
+			' <button id="clsSaveRt"' + (pend.length && !cls.saving ? "" : " disabled") + ">Αποθήκευση &amp; Retrain</button>" +
+			' <button id="clsSave"' + (pend.length && !cls.saving ? "" : " disabled") + ">Αποθήκευση χωρίς retrain</button>" +
+			' <button id="clsCancel"' + (pend.length && !cls.saving ? "" : " disabled") + ">Ακύρωση αλλαγών</button>" +
+			(cls.saving ? ' <span class="hint">Αποθήκευση…</span>' : "") +
+			(cls.msg ? ' <span id="clsMsg" class="' + (cls.msgBad ? "bad" : "ok") + '">' + esc(cls.msg) + "</span>" : "") + "</div>";
+		box.innerHTML = head + tools + html + bar +
+			'<p class="hint">Η αφαίρεση βγάζει τον συνδυασμό από την εκπαίδευση και τις προβλέψεις· οι αποφάσεις ΔΕΝ σβήνονται και η αλλαγή είναι αναστρέψιμη με «Επαναφορά». Το AP50 αφαιρεμένου συνδυασμού χάνεται μέχρι την επόμενη εκπαίδευση μετά την επαναφορά.</p>';
+		$("#clsFilter").value = cls.filter; $("#clsSort").value = cls.sort;
+		clsBind();
+	}
+	function clsSetPending(name, want) {
+		var r = cls.rows.filter(function (x) { return x.name === name; })[0]; if (!r) return;
+		if (!!r.excluded === want) delete cls.pending[name]; else cls.pending[name] = want;
+	}
+	function clsBind() {
+		var box = $("#clsBox"); if (!box) return;
+		var on = function (s, ev, fn) { var el = box.querySelector(s); if (el) el.addEventListener(ev, fn); };
+		on("#clsReload", "click", function () { clsLoad(cls.family); });
+		on("#clsQ", "input", function (e) { cls.q = e.target.value; var p = e.target.selectionStart; clsRender(); var q = $("#clsQ"); q.focus(); try { q.setSelectionRange(p, p); } catch (x) {} });
+		on("#clsFilter", "change", function (e) { cls.filter = e.target.value; clsRender(); });
+		on("#clsSort", "change", function (e) { cls.sort = e.target.value; clsRender(); });
+		on("#clsAll", "change", function (e) { var on2 = e.target.checked; clsVisible().forEach(function (r) { if (on2) cls.sel[r.name] = true; else delete cls.sel[r.name]; }); clsRender(); });
+		Array.prototype.forEach.call(box.querySelectorAll("#clsTbl tr[data-n]"), function (tr) {
+			var n = tr.getAttribute("data-n"), cb = tr.querySelector(".clsSel");
+			cb.addEventListener("change", function () { if (cb.checked) cls.sel[n] = true; else delete cls.sel[n]; clsRender(); });
+		});
+		Array.prototype.forEach.call(box.querySelectorAll(".clsTog"), function (b) {
+			b.addEventListener("click", function () { var n = b.getAttribute("data-n"), r = cls.rows.filter(function (x) { return x.name === n; })[0]; clsSetPending(n, !clsTarget(r)); cls.msg = ""; clsRender(); });
+		});
+		var batch = function (want) {
+			var names = Object.keys(cls.sel);
+			if (!names.length) { alert("Δεν έχεις επιλέξει συνδυασμούς."); return; }
+			names.forEach(function (n) { clsSetPending(n, want); });
+			cls.sel = {}; cls.msg = ""; clsRender();
+		};
+		on("#clsSelEx", "click", function () { batch(true); });
+		on("#clsSelRe", "click", function () { batch(false); });
+		on("#clsCancel", "click", function () { cls.pending = {}; cls.msg = ""; clsRender(); });
+		on("#clsSaveRt", "click", function () { clsSave(true); });
+		on("#clsSave", "click", function () { clsSave(false); });
+	}
+	function clsSave(retrain) {
+		if (!cls || cls.saving) return;
+		var mine = cls, pend = clsPendingNames(); if (!pend.length) return;
+		var toEx = pend.filter(function (n) { return mine.pending[n]; }), toRe = pend.filter(function (n) { return !mine.pending[n]; });
+		var enc = encodeURIComponent(mine.family);
+		// Re-read the CURRENT excluded list right before saving, so exclusions made elsewhere are kept.
+		api("GET", "/admin/families/" + enc + "/classes").then(function (inv) {
+			var cur = (inv.excluded || []).map(String), full = cur.slice();
+			toEx.forEach(function (n) { if (full.indexOf(n) < 0) full.push(n); });
+			full = full.filter(function (n) { return toRe.indexOf(n) < 0; });
+			var kept = cur.filter(function (n) { return full.indexOf(n) >= 0; });
+			var msg = "Family «" + mine.family + "»\n\n" +
+				(toEx.length ? "Αφαίρεση (" + toEx.length + "):\n  " + toEx.map(clsLabel).join("\n  ") + "\n\n" : "") +
+				(toRe.length ? "Επαναφορά (" + toRe.length + "):\n  " + toRe.map(clsLabel).join("\n  ") + "\n\n" : "") +
+				"Θα μείνουν αφαιρεμένοι συνολικά " + full.length + (kept.length ? " (από αυτούς " + kept.length + " ήταν ήδη)" : "") + ".\n" +
+				(retrain ? "Θα ξεκινήσει νέα εκπαίδευση (retrain)." : "ΧΩΡΙΣ retrain: η αλλαγή θα ισχύσει στην επόμενη εκπαίδευση.") + "\n\n" +
+				"Οι αποφάσεις ΔΕΝ σβήνονται και η αλλαγή είναι αναστρέψιμη. Συνέχεια;";
+			if (!confirm(msg)) return null;
+			mine.saving = true; clsRender();
+			return api("PUT", "/admin/families/" + enc + "/excluded-classes", { classes: full, retrain: !!retrain }).then(function (r) {
+				mine.saving = false; mine.pending = {}; mine.sel = {};
+				var tr = r && r.training;
+				mine.msg = "Αποθηκεύτηκε. Αφαιρεμένοι: " + ((r && r.excluded) || full).length + (retrain ? " · retrain: " + (typeof tr === "string" ? tr : tr ? JSON.stringify(tr) : "ζητήθηκε") : " · χωρίς retrain");
+				mine.msgBad = false;
+				return clsLoad(mine.family).then(loadFamilies);
+			}, function (e) { mine.saving = false; mine.msg = "Σφάλμα αποθήκευσης: " + (e.message || e); mine.msgBad = true; clsRender(); });
+		}, function (e) { mine.msg = "Σφάλμα ανάγνωσης τρέχουσας λίστας: " + (e.message || e); mine.msgBad = true; clsRender(); fail(e); });
 	}
 
 	function loadActivity() {
