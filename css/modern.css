@@ -799,7 +799,8 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 #livePredictBar button,
-.liveChip button {
+.liveChip button,
+#liveChipTip button {
 	border: 0;
 	border-radius: 4px;
 	background: #f0b429;
@@ -821,15 +822,73 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	bottom: 0;
 	z-index: 7;
 	pointer-events: none;
+	overflow: hidden;
 }
+.liveLeaders {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+	overflow: visible;
+	z-index: 0;
+}
+.liveLeaderShadow {
+	stroke: rgba(0, 0, 0, 0.55);
+	stroke-width: 3;
+	fill: none;
+	stroke-linecap: round;
+}
+.liveLeader {
+	stroke: #f0b429;
+	stroke-width: 1.5;
+	fill: none;
+	stroke-linecap: round;
+}
+.liveLeaderHot {
+	stroke: #ffffff;
+	stroke-width: 2;
+	fill: none;
+	stroke-linecap: round;
+}
+.liveBoxBadge {
+	position: absolute;
+	z-index: 1;
+	width: 16px;
+	height: 16px;
+	margin-left: -8px;
+	margin-top: -8px;
+	border-radius: 50%;
+	background: #1c2830;
+	color: #fff;
+	border: 1px solid #f0b429;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 14px;
+	text-align: center;
+	pointer-events: none;
+	box-sizing: border-box;
+}
+.liveBoxHilite {
+	position: absolute;
+	z-index: 1;
+	box-sizing: border-box;
+	border: 2px solid #fff;
+	box-shadow: 0 0 0 1px #1c2830;
+	pointer-events: none;
+	display: none;
+}
+.liveBoxHilite.on { display: block; }
 .liveChip {
 	position: absolute;
+	z-index: 2;
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	max-width: calc(100% - 8px);
+	gap: 3px;
+	max-width: 42%;
 	box-sizing: border-box;
-	padding: 2px 4px 2px 8px;
+	padding: 1px 3px 1px 3px;
 	border-radius: 6px;
 	background: #f0b429;
 	color: #1a1408;
@@ -839,12 +898,143 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	pointer-events: auto;
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
+.liveChip.is-hot {
+	z-index: 4;
+	box-shadow: 0 0 0 1px #fff, 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+.liveChip.conf-low,
+#liveChipTip.conf-low {
+	background: #c62828;
+	color: #fff;
+}
+.liveChip.conf-mid,
+#liveChipTip.conf-mid {
+	background: #f0b429;
+	color: #1a1408;
+}
+.liveChip.conf-high,
+#liveChipTip.conf-high {
+	background: #8ed86a;
+	color: #1a1408;
+}
+.liveBoxBadge.conf-low {
+	background: #c62828;
+	color: #fff;
+	border-color: #fff;
+}
+.liveBoxBadge.conf-mid {
+	background: #f0b429;
+	color: #1a1408;
+	border-color: #1a1408;
+}
+.liveBoxBadge.conf-high {
+	background: #8ed86a;
+	color: #1a1408;
+	border-color: #1a1408;
+}
+#liveChipTip.conf-low { border-color: #7f1515; }
+#liveChipTip.conf-mid { border-color: #8a6a12; }
+#liveChipTip.conf-high { border-color: #2e7d32; }
+.liveChipNum {
+	flex: 0 0 auto;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: #1c2830;
+	color: #fff;
+	font-size: 10px;
+	line-height: 16px;
+	text-align: center;
+}
 .liveChipText {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	min-width: 0;
+	max-width: 11em;
 }
-.liveChip button { flex: 0 0 auto; }
+.liveChip button,
+#liveChipTip button { flex: 0 0 auto; }
+.liveChip button.liveChipMini {
+	padding: 0 4px;
+	min-width: 16px;
+	line-height: 16px;
+	background: #fff7dc;
+	color: #1a1408;
+	font-size: 11px;
+}
+#liveChipTip {
+	position: absolute;
+	z-index: 6;
+	display: none;
+	align-items: center;
+	gap: 6px;
+	max-width: calc(100% - 16px);
+	box-sizing: border-box;
+	padding: 3px 6px 3px 8px;
+	border-radius: 6px;
+	background: #f0b429;
+	color: #1a1408;
+	font-size: 12px;
+	font-weight: 700;
+	white-space: nowrap;
+	pointer-events: auto;
+	border: 1px solid #fff;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+#liveChipTip.on { display: flex; }
+#liveChipTip.in-park {
+	white-space: normal;
+	align-items: flex-start;
+}
+#liveChipTip .liveChipTipText {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+}
+#liveChipOverflow {
+	position: absolute;
+	z-index: 3;
+	display: none;
+	flex-direction: column;
+	box-sizing: border-box;
+	pointer-events: auto;
+	background: rgba(28, 40, 48, 0.45);
+	border: 1px solid rgba(240, 180, 41, 0.4);
+	border-radius: 6px;
+	padding: 3px;
+}
+#liveChipOverflow.on { display: flex; }
+.liveChipTipPark {
+	flex: 0 0 64px;
+	height: 64px;
+	min-height: 64px;
+	margin-bottom: 2px;
+	flex-shrink: 0;
+	pointer-events: none;
+}
+#liveChipTip.in-park {
+	max-width: 100%;
+	overflow: auto;
+}
+.liveChipOverflowList {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+.liveChip.is-overflow {
+	position: relative;
+	left: auto;
+	top: auto;
+	max-width: 100%;
+	width: 100%;
+	z-index: 2;
+	box-shadow: none;
+}
 #resizefname {
 	display: inline-flex;
 	align-items: center;
@@ -1115,6 +1305,47 @@ html.theme-dark input#newtpoint { color: #111; caret-color: #111; }
 #tpointstools #locSticky { left: 178px; }
 #tpointstools + div { text-align: left; }
 input#tpointsearch { width: 120px; }
+
+#livePredictBar button[data-act="low"] {
+	background: #c62828;
+	color: #fff;
+}
+#annoMultiSel {
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 6;
+	pointer-events: none;
+	overflow: hidden;
+}
+#annoMultiSel .msBox {
+	position: absolute;
+	box-sizing: border-box;
+	border: 2px solid #00b8ff;
+	background: rgba(0, 184, 255, 0.2);
+	box-shadow: 0 0 0 1px #fff, inset 0 0 0 1px #fff;
+}
+#annoMultiSel .msBand {
+	position: absolute;
+	box-sizing: border-box;
+	border: 1px dashed #fff;
+	background: rgba(0, 184, 255, 0.12);
+	outline: 1px dashed #00b8ff;
+}
+#annoMultiSel .msPill {
+	position: absolute;
+	left: 8px;
+	bottom: 8px;
+	padding: 3px 8px;
+	border-radius: 6px;
+	background: #1c2830;
+	color: #fff;
+	font-size: 12px;
+	font-weight: 600;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
 
 /* resetmode.js: "Χωρίς εκπαίδευση" toggle + "Hard reset" button (title row, same size as Ζωντανά) */
 #noTrainToggle {

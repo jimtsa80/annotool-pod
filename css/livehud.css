@@ -663,3 +663,113 @@
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 .anno-cap.is-null { background: rgba(176, 32, 32, 0.9); }
+
+/* choose / delete / rename combinations */
+#comboSearchRow { position: relative; flex: 0 0 auto; }
+#comboSearchRow #comboSearch { width: calc(100% - 20px); padding-right: 34px; }
+#comboPanel #comboEditBtn {
+	position: absolute;
+	right: 16px;
+	top: 12px;
+	border: 0;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.08);
+	color: #fff;
+	font-family: inherit;
+	font-size: 13px;
+	line-height: 20px;
+	padding: 0 7px;
+	cursor: pointer;
+}
+#comboPanel #comboEditBtn.on { background: #2f9e8f; }
+#comboEditBar,
+#comboEditAsk { display: none; flex: 0 0 auto; margin: 0 10px 6px; font-size: 12px; }
+#comboPanel.is-edit #comboEditBar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: #c5d4da;
+}
+#comboEditBar label { margin: 0; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-weight: normal; }
+#comboPanel #comboEditBar input[type=checkbox],
+#comboPanel input.combo-sel {
+	position: static;
+	opacity: 1;
+	appearance: auto;
+	-webkit-appearance: checkbox;
+	width: 15px;
+	height: 15px;
+	margin: 0;
+	accent-color: #2f9e8f;
+	background: #fff;
+	cursor: pointer;
+}
+#comboPanel input.combo-sel { display: none; flex: 0 0 auto; }
+#comboPanel.is-edit input.combo-sel { display: inline-block; }
+#comboSelCount { flex: 1; color: #9fb4bd; }
+#comboEditBar button,
+#comboEditAsk button {
+	border: 0;
+	border-radius: 999px;
+	font-family: inherit;
+	font-size: 12px;
+	font-weight: bold;
+	line-height: 20px;
+	padding: 0 9px;
+	cursor: pointer;
+	background: rgba(255, 255, 255, 0.1);
+	color: #fff;
+}
+#comboEditBar #comboBulkDel,
+#comboEditAsk .ce-yes { background: #d9534f; }
+#comboEditAsk.rename .ce-yes,
+#comboEditAsk.notice .ce-yes { background: #2f9e8f; }
+#comboEditBar button:disabled { opacity: 0.35; cursor: default; }
+#comboEditAsk.on {
+	display: block;
+	padding: 6px 8px;
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.06);
+	color: #eef3f5;
+	line-height: 1.35;
+}
+#comboEditAsk.delete { background: rgba(217, 83, 79, 0.16); }
+#comboEditAsk.notice { display: flex; align-items: center; gap: 8px; }
+#comboEditAsk.notice .ce-text { flex: 1; }
+#comboEditAsk .ce-row { display: flex; gap: 6px; margin-top: 5px; }
+#comboEditAsk input[type=text] {
+	flex: 1;
+	min-width: 0;
+	height: 24px;
+	border-radius: 5px;
+	border: 1px solid rgba(255, 255, 255, 0.18);
+	background: rgba(0, 0, 0, 0.28);
+	color: #fff;
+	padding: 0 6px;
+	font-family: inherit;
+	font-size: 12px;
+}
+#comboEditAsk .ce-err { color: #ff9b9b; margin-top: 3px; }
+#comboEditAsk .ce-err:empty { display: none; }
+#comboPanel .combo-ren,
+#comboPanel .combo-del {
+	flex: 0 0 auto;
+	border: 0;
+	background: transparent;
+	color: #9fb4bd;
+	font-family: inherit;
+	font-size: 13px;
+	width: 20px;
+	height: 20px;
+	line-height: 20px;
+	padding: 0;
+	margin: 0 0 0 -4px;
+	border-radius: 4px;
+	cursor: pointer;
+	opacity: 0.5;
+}
+#comboPanel .combo-row:hover .combo-ren,
+#comboPanel .combo-row:hover .combo-del { opacity: 1; }
+#comboPanel .combo-ren:hover { color: #7ddec4; background: rgba(125, 222, 196, 0.15); }
+#comboPanel .combo-del:hover { color: #ff8b8b; background: rgba(255, 139, 139, 0.18); }
+.combo-row.is-sel { outline: 1px solid #f0b429; }

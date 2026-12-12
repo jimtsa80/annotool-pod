@@ -31,6 +31,8 @@
 	var readyToastAt = 0;
 	var dismiss = false;
 	var shown = [];
+	var hotId = "";
+	var hotTimer = null;
 	var reviewed = [];
 	var rejected = {};
 	var reviewedSaveTimer = null;
@@ -2166,6 +2168,24 @@
 		if (chips && chips.parentNode) chips.parentNode.removeChild(chips);
 	}
 
+	function confPct(poly) {
+		if (!poly || typeof poly._liveConf !== "number" || !isFinite(poly._liveConf)) return "";
+		var pct = poly._liveConf <= 1 ? Math.round(poly._liveConf * 100) : Math.round(poly._liveConf);
+		return pct + "%";
+	}
+
+	var batchTouched = false;
+
+	function confClass(poly) {
+		var pct;
+		if (!poly || typeof poly._liveConf !== "number" || !isFinite(poly._liveConf)) return "";
+		pct = poly._liveConf <= 1 ? Math.round(poly._liveConf * 100) : Math.round(poly._liveConf);
+		if (pct < 50) return "conf-low";
+		if (pct < 80) return "conf-mid";
+		return "conf-high";
+	}
+
+
 	function chipText(poly) {
 		var ann = poly.annotation || {};
 		var text = (ann.brand || "—") + " · " + (ann.tpoint || "—") + " · " + (ann.hits || 1);
@@ -2176,10 +2196,167 @@
 		return text;
 	}
 
+	function chipShort(poly) {
+		var ann = poly.annotation || {};
+		var brand = ann.brand || "—";
+		var pct = confPct(poly);
+		return pct ? (brand + " " + pct) : brand;
+	}
+
+	function hitRects(a, b, pad) {
+		if (!a || !b) return false;
+		pad = pad || 0;
+		return !(a.left + a.width + pad <= b.left || b.left + b.width + pad <= a.left || a.top + a.height + pad <= b.top || b.top + b.height + pad <= a.top);
+	}
+
+	function clampRect(r, view, margin) {
+		var left = r.left, top = r.top;
+		if (left + r.width > view.right - margin) left = view.right - margin - r.width;
+		if (left < view.left + margin) left = view.left + margin;
+		if (top + r.height > view.bottom - margin) top = view.bottom - margin - r.height;
+		if (top < view.top + margin) top = view.top + margin;
+		return { left: left, top: top, width: r.width, height: r.height };
+	}
+
+	function barRect() {
+		var bar = document.getElementById("livePredictBar");
+		if (!bar) return null;
+		return { left: bar.offsetLeft, top: bar.offsetTop, width: bar.offsetWidth, height: bar.offsetHeight };
+	}
+
+	function blockedBy(r, obstacles, bar, pad) {
+		var i;
+		if (bar && hitRects(r, bar, pad)) return true;
+		for (i = 0; i < obstacles.length; i++) if (hitRects(r, obstacles[i], pad)) return true;
+		return false;
+	}
+
+	function findSlot(cw, ch, prefer, view, obstacles, bar, margin, pad) {
+		var cands = [], i, r, rows, cols, y, x, dy, dx, seen, key;
+		function add(left, top) {
+			r = clampRect({ left: left, top: top, width: cw, height: ch }, view, margin);
+			cands.push(r);
+		}
+		if (prefer) {
+			add(prefer.left, prefer.top);
+			add(prefer.left, prefer.top - ch - 6);
+			add(prefer.left, prefer.top + (prefer.height || 0) + 6);
+			add(prefer.left + (prefer.width || 0) - cw, prefer.top - ch - 6);
+			add(prefer.left + (prefer.width || 0) - cw, prefer.top + (prefer.height || 0) + 6);
+			add(prefer.left + ((prefer.width || 0) - cw) / 2, prefer.top - ch - 6);
+			add(prefer.left + ((prefer.width || 0) - cw) / 2, prefer.top + (prefer.height || 0) + 6);
+			add(prefer.left + (prefer.width || 0) + 6, prefer.top);
+			add(prefer.left - cw - 6, prefer.top);
+			add(prefer.left, prefer.top - 2 * (ch + 6));
+			add(prefer.left, prefer.top + (prefer.height || 0) + 6 + ch + 6);
+			add(prefer.left + (prefer.width || 0) + 6, prefer.top - ch - 6);
+			add(prefer.left - cw - 6, prefer.top - ch - 6);
+			add(prefer.left + (prefer.width || 0) + 6, prefer.top + (prefer.height || 0) + 6);
+			add(prefer.left - cw - 6, prefer.top + (prefer.height || 0) + 6);
+			if (bar) {
+				add(bar.left + bar.width + 8, bar.top);
+				add(bar.left, bar.top + bar.height + 6);
+				add(view.left + margin, bar.top + bar.height + 6);
+			}
+		}
+		rows = [];
+		cols = [];
+		for (y = view.top + margin; y + ch <= view.bottom - margin + 0.5; y += Math.max(4, Math.floor(ch / 2))) rows.push(y);
+		for (x = view.left + margin; x + cw <= view.right - margin + 0.5; x += 8) cols.push(x);
+		if (prefer) {
+			dy = prefer.top;
+			dx = prefer.left;
+			rows.sort(function (a, b) { return Math.abs(a - dy) - Math.abs(b - dy); });
+			cols.sort(function (a, b) { return Math.abs(a - dx) - Math.abs(b - dx); });
+		}
+		for (i = 0; i < rows.length; i++) {
+			for (x = 0; x < cols.length; x++) add(cols[x], rows[i]);
+		}
+		seen = {};
+		for (i = 0; i < cands.length; i++) {
+			r = cands[i];
+			if (r.width > view.right - view.left - 2 * margin + 0.5) continue;
+			if (r.left < view.left + margin - 0.5 || r.top < view.top + margin - 0.5) continue;
+			if (r.left + r.width > view.right - margin + 0.5) continue;
+			if (r.top + r.height > view.bottom - margin + 0.5) continue;
+			key = Math.round(r.left) + "," + Math.round(r.top);
+			if (seen[key]) continue;
+			seen[key] = true;
+			if (!blockedBy(r, obstacles, bar, pad)) return r;
+		}
+		return null;
+	}
+
+	function boardRect(node, board) {
+		var el, left, top, w, h, root;
+		if (!node || !board) return null;
+		w = node.offsetWidth || 0;
+		h = node.offsetHeight || 0;
+		left = node.offsetLeft || 0;
+		top = node.offsetTop || 0;
+		el = node.offsetParent;
+		root = board;
+		while (el && el !== root && el !== document.body) {
+			left += el.offsetLeft || 0;
+			top += el.offsetTop || 0;
+			if (el.scrollTop) top -= el.scrollTop;
+			if (el.scrollLeft) left -= el.scrollLeft;
+			el = el.offsetParent;
+		}
+		return { left: left, top: top, width: w, height: h };
+	}
+
+	function rectRight(r) {
+		if (!r) return 0;
+		if (typeof r.right === "number") return r.right;
+		return r.left + (r.width || 0);
+	}
+
+	function rectBottom(r) {
+		if (!r) return 0;
+		if (typeof r.bottom === "number") return r.bottom;
+		return r.top + (r.height || 0);
+	}
+
+	function intersectRects(a, b) {
+		var L, T, R, B;
+		if (!a || !b) return null;
+		L = Math.max(a.left, b.left);
+		T = Math.max(a.top, b.top);
+		R = Math.min(rectRight(a), rectRight(b));
+		B = Math.min(rectBottom(a), rectBottom(b));
+		if (R <= L || B <= T) return null;
+		return { left: L, top: T, width: R - L, height: B - T };
+	}
+
+	function overflowDockRect(view, bar, margin, dockW, side) {
+		var top = view.top + margin, left, height;
+		if (side === "left") {
+			left = view.left + margin;
+			if (bar && top < bar.top + bar.height + 6) top = bar.top + bar.height + 6;
+		} else {
+			left = view.right - margin - dockW;
+		}
+		height = view.bottom - margin - top;
+		if (height < 48) {
+			top = view.top + margin;
+			height = view.bottom - margin - top;
+		}
+		return { left: left, top: top, width: dockW, height: Math.max(0, height) };
+	}
+
+	function evictCount(slots, box, pad) {
+		var n = 0, i;
+		for (i = 0; i < slots.length; i++) if (hitRects(slots[i], box, pad)) n++;
+		return n;
+	}
+
 	function renderUi() {
 		var board = document.getElementById("box");
-		var bar, label, hint, chips, i, chip, text, yes, no;
+		var bar, label, hint, chips, i, chip, text, yes, no, num, svg, tip, hilite, badge, cls;
 		if (!board) return;
+		hotId = "";
+		if (hotTimer) { clearTimeout(hotTimer); hotTimer = null; }
 		clearUi();
 		bar = document.createElement("div");
 		bar.id = "livePredictBar";
@@ -2188,6 +2365,7 @@
 		bar.appendChild(label);
 		bar.appendChild(actionButton("Όλες", "all"));
 		bar.appendChild(actionButton("Καμία", "none"));
+		if (lowShown().length) bar.appendChild(actionButton("Απόρριψη κόκκινων " + lowShown().length, "low"));
 		hint = document.createElement("span");
 		hint.className = "liveHint";
 		hint.textContent = "σύρε για διόρθωση";
@@ -2198,23 +2376,79 @@
 		board.appendChild(bar);
 		chips = document.createElement("div");
 		chips.id = "livePredictChips";
+		svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		svg.setAttribute("class", "liveLeaders");
+		svg.setAttribute("aria-hidden", "true");
+		chips.appendChild(svg);
+		hilite = document.createElement("div");
+		hilite.className = "liveBoxHilite";
+		chips.appendChild(hilite);
 		for (i = 0; i < shown.length; i++) {
+			badge = document.createElement("div");
+			badge.className = "liveBoxBadge";
+			badge.setAttribute("data-for", shown[i].id);
+			badge.textContent = String(i + 1);
+			cls = confClass(shown[i]);
+			if (cls) badge.className += " " + cls;
+			chips.appendChild(badge);
 			chip = document.createElement("div");
 			chip.className = "liveChip";
+			if (cls) chip.className += " " + cls;
 			chip.setAttribute("data-id", shown[i].id);
+			chip.setAttribute("tabindex", "0");
+			num = document.createElement("span");
+			num.className = "liveChipNum";
+			num.textContent = String(i + 1);
 			text = document.createElement("span");
 			text.className = "liveChipText";
-			text.textContent = chipText(shown[i]);
-			yes = actionButton("Ναι", "yes");
-			no = actionButton("Όχι", "no");
+			text.textContent = chipShort(shown[i]);
+			yes = actionButton("✓", "yes");
+			yes.className = "liveChipMini";
+			yes.setAttribute("title", "Ναι");
+			yes.setAttribute("aria-label", "Ναι");
+			no = actionButton("✗", "no");
+			no.className = "liveChipMini";
+			no.setAttribute("title", "Όχι");
+			no.setAttribute("aria-label", "Όχι");
+			chip.appendChild(num);
 			chip.appendChild(text);
 			chip.appendChild(yes);
 			chip.appendChild(no);
 			chip.addEventListener("mousedown", stop);
 			chip.addEventListener("pointerdown", stop);
-			chip.addEventListener("click", onChipClick);
+			chip.addEventListener("click", onChipAction);
+			chip.addEventListener("mouseenter", onChipEnter);
+			chip.addEventListener("mouseleave", onChipLeave);
+			chip.addEventListener("focusin", onChipEnter);
+			chip.addEventListener("focusout", onChipLeave);
 			chips.appendChild(chip);
 		}
+		tip = document.createElement("div");
+		tip.id = "liveChipTip";
+		tip.innerHTML = '<span class="liveChipTipText"></span>';
+		tip.appendChild(actionButton("Ναι", "yes"));
+		tip.appendChild(actionButton("Όχι", "no"));
+		tip.addEventListener("mousedown", stop);
+		tip.addEventListener("pointerdown", stop);
+		tip.addEventListener("click", onChipAction);
+		tip.addEventListener("mouseenter", onChipEnter);
+		tip.addEventListener("mouseleave", onChipLeave);
+		chips.appendChild(tip);
+		(function () {
+			var dock = document.createElement("div");
+			var park = document.createElement("div");
+			var list = document.createElement("div");
+			dock.id = "liveChipOverflow";
+			park.className = "liveChipTipPark";
+			park.setAttribute("aria-hidden", "true");
+			list.className = "liveChipOverflowList";
+			dock.appendChild(park);
+			dock.appendChild(list);
+			dock.addEventListener("mousedown", stop);
+			dock.addEventListener("pointerdown", stop);
+			dock.addEventListener("wheel", function (e) { e.stopPropagation(); }, true);
+			chips.appendChild(dock);
+		}());
 		board.appendChild(chips);
 		placeChips();
 	}
@@ -2320,19 +2554,83 @@
 		}
 	}
 
+	function lowShown() {
+		var out = [], i;
+		for (i = 0; i < shown.length; i++) if (confClass(shown[i]) === "conf-low") out.push(shown[i]);
+		return out;
+	}
+
+	function batchFinish() {
+		if (!batchTouched) return;
+		batchTouched = false;
+		if (!shown.length) { dismiss = true; clearUi(); }
+		else renderUi();
+	}
+
+	function rejectLow() {
+		var low = lowShown(), i;
+		if (!low.length || typeof removePolygon !== "function") return;
+		batchTouched = false;
+		window.__liveBatchDelete = true;
+		if (typeof brd !== "undefined" && brd && brd.suspendUpdate) brd.suspendUpdate();
+		try {
+			for (i = 0; i < low.length; i++) removePolygon(low[i]);
+		} finally {
+			if (typeof brd !== "undefined" && brd && brd.unsuspendUpdate) brd.unsuspendUpdate();
+			window.__liveBatchDelete = false;
+		}
+		batchFinish();
+	}
+
 	function onBarClick(e) {
 		var act = e.target && e.target.getAttribute && e.target.getAttribute("data-act");
 		if (act === "all") acceptAll();
 		else if (act === "none") rejectAll();
+		else if (act === "low") rejectLow();
 	}
 
-	function onChipClick(e) {
+	function eventHostId(e) {
+		var host = e && e.currentTarget;
+		return host && host.getAttribute ? (host.getAttribute("data-id") || "") : "";
+	}
+
+	function onChipAction(e) {
 		var act = e.target && e.target.getAttribute && e.target.getAttribute("data-act");
-		var chip = e.currentTarget;
-		var poly = chip ? polyById(chip.getAttribute("data-id")) : null;
+		var poly = polyById(eventHostId(e));
 		if (!act || !poly) return;
 		if (act === "yes") acceptPoly(poly);
 		else if (act === "no") rejectPoly(poly);
+	}
+
+	function onChipEnter(e) {
+		var id = eventHostId(e);
+		if (!id) return;
+		if (hotTimer) { clearTimeout(hotTimer); hotTimer = null; }
+		hotId = id;
+		paintHot();
+	}
+
+	function onChipLeave(e) {
+		var id = eventHostId(e);
+		if (hotTimer) clearTimeout(hotTimer);
+		hotTimer = setTimeout(function () {
+			hotTimer = null;
+			if (hotId === id) {
+				hotId = "";
+				paintHot();
+			}
+		}, 140);
+	}
+
+	function activeHotId() {
+		var i;
+		if (hotId && polyById(hotId)) return hotId;
+		if (typeof highlighted !== "undefined" && highlighted && highlighted.length) {
+			for (i = 0; i < shown.length; i++) {
+				if (shown[i] && highlighted.indexOf(shown[i]) >= 0) return shown[i].id;
+			}
+		}
+		return "";
 	}
 
 	function boxScreen(poly) {
@@ -2359,44 +2657,339 @@
 		return { left: left - r.left, top: top - r.top, right: right - r.left, bottom: bottom - r.top };
 	}
 
+	function chipNodeList(chips) {
+		var nodes = [], i, list;
+		if (!chips) return nodes;
+		list = chips.querySelectorAll(".liveChip");
+		for (i = 0; i < list.length; i++) nodes.push(list[i]);
+		return nodes;
+	}
+
+	function sortPlaceOrder(items, view) {
+		items.sort(function (a, b) {
+			var ea = Math.min(a.rect.left - view.left, view.right - (a.rect.left + a.rect.width));
+			var eb = Math.min(b.rect.left - view.left, view.right - (b.rect.left + b.rect.width));
+			if (ea !== eb) return ea - eb;
+			return a.rect.left - b.rect.left;
+		});
+		return items;
+	}
+
+	function drawLeaders(svg, lines, view) {
+		var ns = "http://www.w3.org/2000/svg", i, g, a, b, line, board, w, h;
+		while (svg.firstChild) svg.removeChild(svg.firstChild);
+		board = document.getElementById("box");
+		w = (board && board.clientWidth) || view.right || 1;
+		h = (board && board.clientHeight) || view.bottom || 1;
+		svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+		svg.setAttribute("width", "100%");
+		svg.setAttribute("height", "100%");
+		svg.setAttribute("preserveAspectRatio", "none");
+		for (i = 0; i < lines.length; i++) {
+			g = document.createElementNS(ns, "g");
+			a = document.createElementNS(ns, "line");
+			b = document.createElementNS(ns, "line");
+			line = lines[i];
+			a.setAttribute("x1", line.x1); a.setAttribute("y1", line.y1);
+			a.setAttribute("x2", line.x2); a.setAttribute("y2", line.y2);
+			a.setAttribute("class", "liveLeaderShadow");
+			b.setAttribute("x1", line.x1); b.setAttribute("y1", line.y1);
+			b.setAttribute("x2", line.x2); b.setAttribute("y2", line.y2);
+			b.setAttribute("class", line.hot ? "liveLeaderHot" : "liveLeader");
+			g.appendChild(a);
+			g.appendChild(b);
+			svg.appendChild(g);
+		}
+	}
+
+	function leaderEnds(chip, box) {
+		var cx, cy, px, py, bx, by;
+		if (hitRects(chip, box, -2)) return null;
+		cx = chip.left + chip.width / 2;
+		cy = chip.top + chip.height / 2;
+		bx = Math.min(Math.max(cx, box.left), box.left + box.width);
+		by = Math.min(Math.max(cy, box.top), box.top + box.height);
+		px = cx;
+		py = cy;
+		if (box.left + box.width < chip.left) px = chip.left;
+		else if (box.left > chip.left + chip.width) px = chip.left + chip.width;
+		else px = Math.min(Math.max(bx, chip.left + 4), chip.left + chip.width - 4);
+		if (box.top + box.height < chip.top) py = chip.top;
+		else if (box.top > chip.top + chip.height) py = chip.top + chip.height;
+		else py = Math.min(Math.max(by, chip.top + 4), chip.top + chip.height - 4);
+		return { x1: px, y1: py, x2: bx, y2: by };
+	}
+
+	function paintHot() {
+		var board = document.getElementById("box");
+		var chips = document.getElementById("livePredictChips");
+		var tip, hilite, nodes, i, id, node, poly, rect, text, slot, view, bar, obstacles, r, pad, dock, list, park, lr, pr, wrapW, cls;
+		if (!board || !chips) return;
+		id = activeHotId();
+		nodes = chipNodeList(chips);
+		tip = document.getElementById("liveChipTip");
+		hilite = chips.querySelector(".liveBoxHilite");
+		for (i = 0; i < nodes.length; i++) {
+			node = nodes[i];
+			if (node.getAttribute("data-id") === id) node.classList.add("is-hot");
+			else node.classList.remove("is-hot");
+		}
+		if (!id || !tip) {
+			if (tip) {
+				tip.classList.remove("on", "conf-low", "conf-mid", "conf-high");
+				tip.removeAttribute("data-id");
+			}
+			if (hilite) hilite.classList.remove("on");
+			return;
+		}
+		poly = polyById(id);
+		rect = poly ? boxScreen(poly) : null;
+		if (hilite) {
+			if (rect) {
+				hilite.style.left = Math.round(rect.left) + "px";
+				hilite.style.top = Math.round(rect.top) + "px";
+				hilite.style.width = Math.round(rect.width) + "px";
+				hilite.style.height = Math.round(rect.height) + "px";
+				hilite.classList.add("on");
+			} else hilite.classList.remove("on");
+		}
+		tip.setAttribute("data-id", id);
+		text = tip.querySelector(".liveChipTipText");
+		if (text) text.textContent = chipText(poly);
+		tip.classList.remove("conf-low", "conf-mid", "conf-high");
+		cls = confClass(poly);
+		if (cls) tip.classList.add(cls);
+		tip.classList.add("on");
+		tip.style.visibility = "hidden";
+		tip.style.left = "-4000px";
+		tip.style.top = "0px";
+		tip.style.maxHeight = "";
+		view = visibleBoard(board);
+		bar = barRect();
+		node = null;
+		for (i = 0; i < nodes.length; i++) if (nodes[i].getAttribute("data-id") === id) node = nodes[i];
+		r = node ? (intersectRects(boardRect(node, board), view) || boardRect(node, board)) : { left: 8, top: 8, width: 0, height: 0 };
+		obstacles = visibleChipRects(board, chips, view);
+		dock = document.getElementById("liveChipOverflow");
+		list = dock ? dock.querySelector(".liveChipOverflowList") : null;
+		park = dock ? dock.querySelector(".liveChipTipPark") : null;
+		if (list && dock.classList.contains("on")) {
+			lr = boardRect(list, board);
+			if (lr) obstacles.push(lr);
+		}
+		tip.classList.remove("in-park");
+		tip.style.width = "";
+		function tipFits(slot, pad) {
+			return !!(slot && !blockedBy(slot, obstacles, bar, pad));
+		}
+		slot = findSlot(tip.offsetWidth || 220, tip.offsetHeight || 24, r, view, obstacles, bar, 4, 3);
+		if (!tipFits(slot, 3)) slot = null;
+		if (!slot && tip.offsetWidth > 180) {
+			wrapW = Math.max(160, Math.min(tip.offsetWidth, Math.floor((view.right - view.left) * 0.4)));
+			tip.classList.add("in-park");
+			tip.style.width = wrapW + "px";
+			slot = findSlot(tip.offsetWidth || wrapW, tip.offsetHeight || 24, r, view, obstacles, bar, 4, 3);
+			if (!tipFits(slot, 3)) {
+				tip.classList.remove("in-park");
+				tip.style.width = "";
+				tip.style.maxHeight = "";
+				slot = null;
+			}
+		}
+		if (!slot && park && dock && dock.classList.contains("on")) {
+			pr = boardRect(park, board);
+			if (pr && pr.width >= 8 && pr.height >= 8) {
+				tip.classList.add("in-park");
+				tip.style.width = Math.round(pr.width) + "px";
+				tip.style.maxHeight = Math.round(pr.height) + "px";
+				slot = { left: pr.left, top: pr.top, width: pr.width, height: Math.min(tip.offsetHeight || pr.height, pr.height) };
+			}
+		}
+		if (!slot && bar) {
+			slot = findSlot(tip.offsetWidth || 220, tip.offsetHeight || 24, { left: bar.left + bar.width + 8, top: bar.top, width: 1, height: bar.height }, view, obstacles, bar, 4, 3);
+			if (!tipFits(slot, 3)) slot = null;
+		}
+		if (slot) {
+			tip.style.left = Math.round(slot.left) + "px";
+			tip.style.top = Math.round(slot.top) + "px";
+		} else {
+			tip.classList.remove("on");
+			tip.classList.remove("in-park");
+			tip.style.width = "";
+			tip.style.maxHeight = "";
+		}
+		tip.style.visibility = "visible";
+	}
+
+	function visibleChipRects(board, chips, view) {
+		var nodes = chipNodeList(chips), dock = document.getElementById("liveChipOverflow"), out = [], i, node, clip, r, list;
+		for (i = 0; i < nodes.length; i++) {
+			node = nodes[i];
+			clip = view;
+			if (dock && dock.contains(node) && dock.classList.contains("on")) {
+				list = dock.querySelector(".liveChipOverflowList");
+				clip = intersectRects(boardRect(list || dock, board), view) || view;
+			}
+			r = intersectRects(boardRect(node, board), clip || view);
+			if (r && r.width >= 1 && r.height >= 1) out.push(r);
+		}
+		return out;
+	}
+
+	function showTestPredictions(list, frameW, frameH) {
+		var i, poly, item;
+		clearShownPredictions();
+		dismiss = false;
+		list = list || [];
+		for (i = 0; i < list.length; i++) {
+			item = list[i];
+			poly = placeBox(item, frameW || item.frameW || 0, frameH || item.frameH || 0);
+			if (!poly) continue;
+			poly._liveFrame = (typeof imName !== "undefined") ? imName : "";
+			shown.push(poly);
+		}
+		if (shown.length) {
+			renderUi();
+			startFollow();
+		}
+	}
+
 	function placeChips() {
 		var board = document.getElementById("box");
 		var chips = document.getElementById("livePredictChips");
-		var bar, nodes, i, poly, rect, node, text, cw, ch, gap, margin, view, left, top, barW, barH;
+		var nodes, items, i, poly, rect, node, text, view, bar, margin, pad, placed, slot, svg, lines, ends, badge, id, hot;
+		var dock, list, park, savedScroll, result, dockW, rightBox, leftBox, side, dockBox, overflow, obs, vr, tip;
 		if (!board || !chips) return;
 		view = visibleBoard(board);
 		margin = 4;
-		gap = 6;
-		bar = document.getElementById("livePredictBar");
-		barW = bar ? bar.offsetWidth : 0;
-		barH = bar ? bar.offsetHeight : 0;
-		nodes = chips.children;
+		pad = 3;
+		bar = barRect();
+		dock = document.getElementById("liveChipOverflow");
+		list = dock ? dock.querySelector(".liveChipOverflowList") : null;
+		park = dock ? dock.querySelector(".liveChipTipPark") : null;
+		savedScroll = list ? list.scrollTop : 0;
+		if (list) {
+			nodes = chipNodeList(chips);
+			for (i = 0; i < nodes.length; i++) {
+				if (!dock.contains(nodes[i])) continue;
+				nodes[i].classList.remove("is-overflow");
+				nodes[i].style.width = "";
+				chips.insertBefore(nodes[i], dock);
+			}
+		}
+		if (dock) dock.classList.remove("on");
+		tip = document.getElementById("liveChipTip");
+		if (tip) {
+			tip.classList.remove("in-park");
+			tip.style.width = "";
+			tip.style.maxHeight = "";
+		}
+		nodes = chipNodeList(chips);
+		items = [];
 		for (i = 0; i < nodes.length; i++) {
 			node = nodes[i];
 			poly = polyById(node.getAttribute("data-id"));
 			if (!poly) continue;
 			text = node.querySelector(".liveChipText");
-			if (text) text.textContent = chipText(poly);
+			if (text) text.textContent = chipShort(poly);
 			rect = boxScreen(poly);
 			if (!rect) continue;
-			cw = node.offsetWidth || 160;
-			ch = node.offsetHeight || 28;
-			left = rect.left + rect.width + gap;
-			if (left + cw > view.right - margin) left = rect.left - gap - cw;
-			if (left < view.left + margin) left = rect.left + gap;
-			if (left + cw > view.right - margin) left = view.right - margin - cw;
-			if (left < view.left + margin) left = view.left + margin;
-			top = rect.top;
-			if (top + ch > view.bottom - margin) top = rect.top - gap - ch;
-			if (top < view.top + margin) top = rect.top + Math.max(0, rect.height - ch);
-			if (top + ch > view.bottom - margin) top = view.bottom - margin - ch;
-			if (top < view.top + margin) top = view.top + margin;
-			if (bar && left < 8 + barW && top < 8 + barH && left + cw > 8 && top + ch > 8) {
-				if (8 + barH + gap + ch <= view.bottom - margin) top = 8 + barH + gap;
-			}
-			node.style.left = Math.round(left) + "px";
-			node.style.top = Math.round(top) + "px";
+			items.push({
+				node: node,
+				poly: poly,
+				rect: rect,
+				cw: node.offsetWidth || 120,
+				ch: node.offsetHeight || 22
+			});
 		}
+		sortPlaceOrder(items, view);
+		function tryPlace(extra) {
+			var placed = [], overflow = [], i, slot, obs;
+			for (i = 0; i < items.length; i++) {
+				obs = placed.concat(extra || []);
+				slot = findSlot(items[i].cw, items[i].ch, items[i].rect, view, obs, bar, margin, pad);
+				if (slot) {
+					items[i].slot = slot;
+					items[i].overflow = false;
+					placed.push(slot);
+				} else {
+					items[i].slot = null;
+					items[i].overflow = true;
+					overflow.push(items[i]);
+				}
+			}
+			return { placed: placed, overflow: overflow };
+		}
+		result = tryPlace([]);
+		if (result.overflow.length && dock && list) {
+			dockW = 132;
+			for (i = 0; i < result.overflow.length; i++) {
+				if (result.overflow[i].cw + 8 > dockW) dockW = result.overflow[i].cw + 8;
+			}
+			dockW = Math.min(Math.max(dockW, 132), Math.max(132, Math.floor((view.right - view.left) * 0.34)));
+			rightBox = overflowDockRect(view, bar, margin, dockW, "right");
+			leftBox = overflowDockRect(view, bar, margin, dockW, "left");
+			side = evictCount(result.placed, rightBox, pad) <= evictCount(result.placed, leftBox, pad) ? "right" : "left";
+			dockBox = side === "right" ? rightBox : leftBox;
+			result = tryPlace([dockBox]);
+			overflow = result.overflow;
+			overflow.sort(function (a, b) {
+				var na = parseInt((a.node.querySelector(".liveChipNum") || {}).textContent, 10) || 0;
+				var nb = parseInt((b.node.querySelector(".liveChipNum") || {}).textContent, 10) || 0;
+				return na - nb;
+			});
+			dock.classList.add("on");
+			dock.setAttribute("data-side", side);
+			dock.style.left = Math.round(dockBox.left) + "px";
+			dock.style.top = Math.round(dockBox.top) + "px";
+			dock.style.width = Math.round(dockBox.width) + "px";
+			dock.style.height = Math.round(dockBox.height) + "px";
+			for (i = 0; i < overflow.length; i++) {
+				overflow[i].node.classList.add("is-overflow");
+				overflow[i].node.style.left = "";
+				overflow[i].node.style.top = "";
+				list.appendChild(overflow[i].node);
+			}
+			list.scrollTop = savedScroll;
+		}
+		for (i = 0; i < items.length; i++) {
+			if (items[i].overflow) continue;
+			items[i].node.classList.remove("is-overflow");
+			items[i].node.style.left = Math.round(items[i].slot.left) + "px";
+			items[i].node.style.top = Math.round(items[i].slot.top) + "px";
+		}
+		hot = activeHotId();
+		lines = [];
+		for (i = 0; i < items.length; i++) {
+			if (items[i].overflow) {
+				vr = intersectRects(boardRect(items[i].node, board), dock ? boardRect(dock, board) : view);
+				if (!vr || vr.height < 6) {
+					if (!dock) continue;
+					vr = boardRect(dock, board);
+					if (boardRect(items[i].node, board).top < vr.top) vr = { left: vr.left, top: vr.top, width: vr.width, height: 1 };
+					else vr = { left: vr.left, top: vr.top + vr.height - 1, width: vr.width, height: 1 };
+				}
+				items[i].slot = vr;
+			}
+			ends = items[i].slot ? leaderEnds(items[i].slot, items[i].rect) : null;
+			if (ends) {
+				ends.hot = items[i].poly.id === hot;
+				lines.push(ends);
+			}
+		}
+		svg = chips.querySelector("svg.liveLeaders");
+		if (svg) drawLeaders(svg, lines, view);
+		for (i = 0; i < chips.children.length; i++) {
+			badge = chips.children[i];
+			if (!badge.classList || !badge.classList.contains("liveBoxBadge")) continue;
+			id = badge.getAttribute("data-for");
+			poly = polyById(id);
+			rect = poly ? boxScreen(poly) : null;
+			if (!rect) continue;
+			badge.style.left = Math.round(rect.left) + "px";
+			badge.style.top = Math.round(rect.top) + "px";
+		}
+		paintHot();
 	}
 
 	function startFollow() {
@@ -2732,12 +3325,14 @@
 			if (was) dropShown(poly);
 			var result = orig.apply(this, arguments);
 			if (was && !clearingPredictions) {
-				if (!shown.length) { dismiss = true; clearUi(); }
+				if (window.__liveBatchDelete) batchTouched = true;
+				else if (!shown.length) { dismiss = true; clearUi(); }
 				else renderUi();
 			}
 			return result;
 		};
 		window.removePolygon._syncWrapped = true;
+		window.__liveBatchFinish = batchFinish;
 	}
 
 	function hookRemoveAll() {

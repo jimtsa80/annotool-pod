@@ -496,7 +496,8 @@
 		el._comboKey = row.key;
 		el.innerHTML =
 			'<div class="combo-bar"></div>' +
-			'<div class="combo-main"><span class="combo-name"></span><span class="combo-num"></span></div>' +
+			'<div class="combo-main"><input class="combo-sel" type="checkbox" title="διάλεξε"><span class="combo-name"></span><span class="combo-num"></span>' +
+			'<button type="button" class="combo-ren" title="μετονομασία">\u270E</button><button type="button" class="combo-del" title="σβήσιμο αυτού του συνδυασμού">\u2715</button></div>' +
 			'<div class="combo-meta"><span class="combo-here"></span><span class="combo-rate"></span><span class="combo-sub"></span>' +
 			'<label class="combo-pin-label" title="μένει πάνω στη λίστα των συνδυασμών"><input class="combo-pin" type="checkbox"> κράτα</label>' +
 			'<label class="combo-target-label">στόχος <input class="combo-target" type="number" min="0" step="1"></label></div>';
@@ -527,6 +528,7 @@
 		el.classList.toggle("is-near", row.state === "near");
 		el.classList.toggle("is-ok", row.state === "ok");
 		el.classList.toggle("is-here", row.here > 0);
+		el.classList.toggle("is-sel", !!selected[row.key]);
 		el.classList.toggle("is-watched", row.key === watchedKey);
 		var locked = locksForProject();
 		var held = locked.indexOf(row.key) !== -1;
@@ -757,6 +759,7 @@
 		var map = collect();
 		var rows = sortedRows(map);
 		paintList(rows);
+		paintEdit();
 		paintGlance(map, rows);
 		paintRemaining();
 		paintLockFocus();
@@ -962,6 +965,597 @@
 		setCaptions(!captionsOn);
 	}
 
+	/* ---- choose / delete / rename combinations (select mode, per-row ✎ and ✕) ---- */
+	var editMode = false;
+	var selected = {};
+	var lastSelKey = "";
+	var ask = null;
+	var undoInfo = null;
+	var askBusy = false;
+
+	function cloneJson(v) { return JSON.parse(JSON.stringify(v)); }
+	function trimText(v) { return String(v == null ? "" : v).replace(/^\s+|\s+$/g, ""); }
+	function keyOfAnn(a) { return comboKey(trimText(a && a.brand), trimText(a && a.tpoint)); }
+	function splitKey(k) { var p = String(k).split(SEP); return { brand: p[0] || "", location: p.slice(1).join(SEP) }; }
+	function keyLabel(k) { var c = splitKey(k); return c.brand + " | " + c.location; }
+	function toSet(keys) { var s = {}, i; for (i = 0; i < keys.length; i++) s[keys[i]] = true; return s; }
+	function isLockedAnn(a) { return !!(a && a.locked); }
+
+	function editFrameNames(live) {
+		var images = (typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) || {};
+		var openSet = null, out = [], name;
+		if (typeof imIndices !== "undefined" && imIndices && imIndices.length) openSet = openNameSet();
+		else if (!live) return out;
+		// Same frames the pod's counts use: server keys may be the bare rel while imIndices are "cluster/rel".
+		if (openSet && typeof frameImageEntry === "function") {
+			var seen = [], i, entry, key, already;
+			for (i = 0; i < imIndices.length; i++) {
+				name = imIndices[i];
+				if (!name) continue;
+				if (live && name === imName) continue;
+				entry = frameImageEntry(images, name);
+				if (!entry) continue;
+				if (live && typeof imName !== "undefined" && frameImageEntry(images, imName) === entry) continue;
+				already = false;
+				for (var si = 0; si < seen.length; si++) if (seen[si] === entry) { already = true; break; }
+				if (already) continue;
+				seen.push(entry);
+				if (Object.prototype.hasOwnProperty.call(images, name) && images[name] === entry) { out.push(name); continue; }
+				for (key in images) if (Object.prototype.hasOwnProperty.call(images, key) && images[key] === entry) { out.push(key); break; }
+			}
+			return out;
+		}
+		for (name in images) {
+			if (!Object.prototype.hasOwnProperty.call(images, name) || !images[name]) continue;
+			if (openSet && !openSet[name]) continue;
+			if (live && name === imName) continue;
+			out.push(name);
+		}
+		return out;
+	}
+
+	// Which boxes a set of combos covers: the same frames the counts in the list come from.
+	function planCombos(set) {
+		var live = useLiveBoard();
+		var images = allAnnotations.images || {};
+		var p = { live: live, stored: [], board: [], boxes: 0, locked: 0, frames: 0, perKey: {} };
+		function bump(k, locked) {
+			var e = p.perKey[k] || (p.perKey[k] = { boxes: 0, locked: 0 });
+			if (locked) { e.locked++; p.locked++; } else { e.boxes++; p.boxes++; }
+		}
+		editFrameNames(live).forEach(function (name) {
+			var anns = images[name].annotations || [], hit = 0, i, k;
+			for (i = 0; i < anns.length; i++) {
+				if (!anns[i]) continue;
+				k = keyOfAnn(anns[i]);
+				if (!set[k]) continue;
+				if (isLockedAnn(anns[i])) bump(k, true);
+				else { bump(k, false); hit++; }
+			}
+			if (hit) { p.stored.push(name); p.frames++; }
+		});
+		if (live) {
+			var hereHit = false;
+			eachBoardPolygon(function (o) {
+				var a = o.annotation || {};
+				if (!trimText(a.brand) || !trimText(a.tpoint)) return;
+				var k = keyOfAnn(a);
+				if (!set[k]) return;
+				if (isLockedAnn(a)) bump(k, true);
+				else { bump(k, false); p.board.push(o); hereHit = true; }
+			});
+			if (hereHit) p.frames++;
+		}
+		return p;
+	}
+
+	function storesSnapshot() {
+		return { targets: cloneJson(targetsForProject()), locks: locksForProject().slice(), views: viewsForProject() };
+	}
+
+	function storesRestore(s) {
+		replaceTargets(s.targets);
+		setLocks(s.locks);
+		setViews(s.views);
+	}
+
+	function storeHasKey(set) {
+		var t = targetsForProject(), l = locksForProject(), v = viewsForProject(), k;
+		for (k in set) {
+			if (!set.hasOwnProperty(k)) continue;
+			if (t[k] != null || l.indexOf(k) !== -1 || v.indexOf(k) !== -1) return true;
+		}
+		return false;
+	}
+
+	function persistEdit(live) {
+		// same chain a manual change takes: board -> allAnnotations -> localStorage -> live/server sync
+		if (live && typeof storeAnnotationImg === "function") {
+			try { storeAnnotationImg(); } catch (e) {}
+		}
+		try {
+			if (typeof prefs !== "undefined" && prefs) allAnnotations.prefs = prefs;
+			localStorage.allAnnotations = JSON.stringify(allAnnotations);
+		} catch (e2) {}
+		if (window.AnnoSync) {
+			try { if (AnnoSync.rememberProject) AnnoSync.rememberProject(); } catch (e3) {}
+			try { if (AnnoSync.noteChange) AnnoSync.noteChange(); } catch (e4) {}
+		}
+		openSetCache = { list: null, set: null };
+		remainState = { list: null, sig: null, storedBare: 0 };
+		refresh();
+	}
+
+	function snapshotFrames(p, undo) {
+		var images = allAnnotations.images || {};
+		p.stored.forEach(function (name) { undo.frames[name] = cloneJson(images[name]); });
+		if (p.board.length && typeof imName !== "undefined" && imName) {
+			undo.boardFrame = imName;
+			var bkey = imName;
+			if (!(images[bkey]) && typeof frameImageEntry === "function") {
+				var bent = frameImageEntry(images, imName), bk;
+				if (bent) for (bk in images) if (Object.prototype.hasOwnProperty.call(images, bk) && images[bk] === bent) { bkey = bk; break; }
+			}
+			undo.boardKey = bkey;
+			undo.frames[bkey] = images[bkey] ? cloneJson(images[bkey]) : null;
+		}
+	}
+
+	function newUndo(kind, label) {
+		return {
+			kind: kind, label: label, project: projectKey(), at: (typeof imName !== "undefined" ? imName : ""),
+			frames: {}, boardFrame: "", boardBoxes: [], boardChanged: [], boardKey: "", stores: storesSnapshot()
+		};
+	}
+
+	function dropFromStores(keys) {
+		var t = cloneJson(targetsForProject()), l = locksForProject().slice(), v = viewsForProject(), i, at;
+		for (i = 0; i < keys.length; i++) {
+			delete t[keys[i]];
+			at = l.indexOf(keys[i]); if (at >= 0) l.splice(at, 1);
+			at = v.indexOf(keys[i]); if (at >= 0) v.splice(at, 1);
+		}
+		replaceTargets(t);
+		setLocks(l);
+		setViews(v);
+	}
+
+	function deleteCombos(keys) {
+		var set = toSet(keys), live = useLiveBoard(), p, undo, images, gone = 0;
+		if (live && typeof storeAnnotationImg === "function") { try { storeAnnotationImg(); } catch (e) {} }
+		p = planCombos(set);
+		if (!p.boxes && !storeHasKey(set)) return { boxes: 0, frames: 0, locked: p.locked };
+		undo = newUndo("delete", keys.length === 1 ? keyLabel(keys[0]) : (keys.length + " συνδυασμοί"));
+		snapshotFrames(p, undo);
+		images = allAnnotations.images;
+		p.stored.forEach(function (name) {
+			var e = images[name], kept = (e.annotations || []).filter(function (a) { return !(a && set[keyOfAnn(a)] && !isLockedAnn(a)); });
+			if (kept.length) e.annotations = kept;
+			else delete images[name];
+		});
+		if (p.board.length) {
+			p.board.forEach(function (o) {
+				var sd = null, a = o.annotation || {};
+				try { sd = getPolyStartDiag(o); } catch (e) { sd = null; }
+				if (sd) undo.boardBoxes.push({ start: sd.start.slice(), diag: sd.diag.slice(), ann: cloneJson({ group: a.group, brand: a.brand, tpoint: a.tpoint, hits: a.hits, timestamp: a.timestamp || "", fromSuggest: !!(a.fromSuggest || o._liveFromSuggest) }) });
+			});
+			window.__liveBatchDelete = true;
+			brd.suspendUpdate();
+			try {
+				p.board.forEach(function (o) {
+					if (brd.objectsList.indexOf(o) < 0) return;
+					removePolygon(o);
+					gone++;
+				});
+			} finally {
+				brd.unsuspendUpdate();
+				window.__liveBatchDelete = false;
+			}
+			if (typeof window.__liveBatchFinish === "function") window.__liveBatchFinish();
+			try { if (typeof resetGUIAnnoInfo === "function") resetGUIAnnoInfo(); } catch (e5) {}
+		}
+		var fullyGone = keys.filter(function (k) { return !(p.perKey[k] && p.perKey[k].locked); });
+		dropFromStores(fullyGone);
+		persistEdit(live);
+		keys.forEach(function (k) { delete selected[k]; });
+		undoInfo = undo;
+		return { boxes: p.boxes, frames: p.frames, locked: p.locked };
+	}
+
+	function brandChoices() {
+		var out = [], seen = {}, c, conns = (typeof prefs !== "undefined" && prefs && prefs.conns) || {};
+		for (c in conns) {
+			if (!conns.hasOwnProperty(c) || !conns[c] || !conns[c].brand || seen[conns[c].brand]) continue;
+			seen[conns[c].brand] = 1;
+			out.push(conns[c].brand);
+		}
+		return out;
+	}
+
+	function connsOfBrand(brand) {
+		var out = [], c, conns = (typeof prefs !== "undefined" && prefs && prefs.conns) || {};
+		for (c in conns) if (conns.hasOwnProperty(c) && conns[c] && conns[c].brand === brand) out.push(conns[c]);
+		return out;
+	}
+
+	function pickGroup(brand, preferred) {
+		var list = connsOfBrand(brand), i;
+		for (i = 0; i < list.length; i++) if (list[i].group === preferred) return list[i].group;
+		return list.length ? list[0].group : preferred;
+	}
+
+	function locationsOfBrand(brand) {
+		var out = [], seen = {}, list = connsOfBrand(brand), i, j, t;
+		for (i = 0; i < list.length; i++) {
+			for (j = 0; j < (list[i].tpoints || []).length; j++) {
+				t = trimText(list[i].tpoints[j]);
+				if (t && !seen[t]) { seen[t] = 1; out.push(t); }
+			}
+		}
+		return out;
+	}
+
+	function ensureLocation(group, brand, loc) {
+		if (typeof prefs === "undefined" || !prefs || !prefs.conns) return;
+		var id = group + "__" + brand, conn = prefs.conns[id], i, key;
+		if (!conn) return;
+		if (!conn.tpoints) conn.tpoints = [];
+		for (i = 0; i < conn.tpoints.length; i++) if (trimText(conn.tpoints[i]) === loc) return;
+		conn.tpoints.push(loc);
+		if (!prefs.tpoints) prefs.tpoints = [];
+		if (prefs.tpoints.indexOf(loc) === -1) prefs.tpoints.push(loc);
+		if (!prefs.userAdds) prefs.userAdds = {};
+		key = id;
+		if (!prefs.userAdds[key]) prefs.userAdds[key] = { group: conn.group, brand: conn.brand, tpoints: [] };
+		if (!prefs.userAdds[key].tpoints) prefs.userAdds[key].tpoints = [];
+		prefs.userAdds[key].tpoints.push(loc);
+	}
+
+	function refreshSideLists() {
+		try {
+			var id = $("#brands ul li.selected").first().attr("id");
+			if (!id || typeof fillTouchpoints !== "function") return;
+			var sel = $.trim($("#tpoints ul li.selected").first().text());
+			fillTouchpoints(id);
+			if (typeof tpointsInit === "function") tpointsInit();
+			if (sel) $("#tpoints ul li").filter(function () { return $.trim($(this).text()) === sel; }).first().addClass("selected");
+			if (typeof paintStickyMarks === "function") paintStickyMarks();
+		} catch (e) {}
+	}
+
+	function newKeyFor(key, brandIn, locIn) {
+		var c = splitKey(key);
+		return comboKey(brandIn || c.brand, locIn || c.location);
+	}
+
+	function checkRename(keys, brandIn, locIn) {
+		if (!brandIn && !locIn) return "γράψε νέο brand ή νέο location";
+		if (brandIn && !connsOfBrand(brandIn).length) return "το brand «" + brandIn + "» δεν υπάρχει στη λίστα";
+		var changes = keys.filter(function (k) { return newKeyFor(k, brandIn, locIn) !== k; });
+		if (!changes.length) return "δεν αλλάζει τίποτα";
+		return "";
+	}
+
+	function renameCombos(keys, brandIn, locIn) {
+		var set = toSet(keys), live = useLiveBoard(), p, undo, images, moved = 0;
+		if (live && typeof storeAnnotationImg === "function") { try { storeAnnotationImg(); } catch (e) {} }
+		p = planCombos(set);
+		if (!p.boxes) return { boxes: 0, frames: 0, locked: p.locked };
+		undo = newUndo("rename", "");
+		snapshotFrames(p, undo);
+		images = allAnnotations.images;
+		function apply(a) {
+			var group = brandIn ? pickGroup(brandIn, a.group) : a.group;
+			var brand = brandIn || trimText(a.brand);
+			var loc = locIn || trimText(a.tpoint);
+			ensureLocation(group, brand, loc);
+			a.group = group; a.brand = brand; a.tpoint = loc;
+		}
+		p.stored.forEach(function (name) {
+			var anns = images[name].annotations || [], i;
+			for (i = 0; i < anns.length; i++) {
+				if (!anns[i] || !set[keyOfAnn(anns[i])] || isLockedAnn(anns[i])) continue;
+				if (newKeyFor(keyOfAnn(anns[i]), brandIn, locIn) === keyOfAnn(anns[i])) continue;
+				apply(anns[i]); moved++;
+			}
+		});
+		p.board.forEach(function (o) {
+			var a = o.annotation, k = keyOfAnn(a);
+			if (newKeyFor(k, brandIn, locIn) === k) return;
+			undo.boardChanged.push({ poly: o, group: a.group, brand: a.brand, tpoint: a.tpoint });
+			apply(a); moved++;
+		});
+		if (p.board.length && typeof brd !== "undefined" && brd && brd.update) brd.update();
+		// targets / pins / views follow the new name when nothing locked stays behind under the old one
+		var t = cloneJson(targetsForProject()), l = locksForProject().slice(), v = viewsForProject();
+		keys.forEach(function (k) {
+			var nk = newKeyFor(k, brandIn, locIn), at, at2;
+			if (nk === k || (p.perKey[k] && p.perKey[k].locked)) return;
+			if (t[k] != null) { if (t[nk] == null) t[nk] = t[k]; delete t[k]; }
+			at = l.indexOf(k);
+			if (at >= 0) { if (l.indexOf(nk) === -1) l[at] = nk; else l.splice(at, 1); }
+			at2 = v.indexOf(k);
+			if (at2 >= 0) { if (v.indexOf(nk) === -1) v[at2] = nk; else v.splice(at2, 1); }
+		});
+		replaceTargets(t); setLocks(l); setViews(v);
+		refreshSideLists();
+		persistEdit(live);
+		selected = {};
+		undoInfo = undo;
+		undo.label = keys.length === 1 ? (keyLabel(keys[0]) + " → " + keyLabel(newKeyFor(keys[0], brandIn, locIn))) : (keys.length + " συνδυασμοί μετονομάστηκαν");
+		return { boxes: moved, frames: p.frames, locked: p.locked };
+	}
+
+	function undoEdit() {
+		var u = undoInfo, live, boardLive, name, images, i, b, poly;
+		if (!u) return;
+		undoInfo = null;
+		if (u.project !== projectKey() || (typeof imName !== "undefined" && imName !== u.at)) { paintAsk(); return; }
+		live = useLiveBoard();
+		boardLive = live && u.boardFrame && imName === u.boardFrame;
+		images = allAnnotations.images;
+		for (name in u.frames) {
+			if (!u.frames.hasOwnProperty(name)) continue;
+			if (boardLive && name === (u.boardKey || u.boardFrame)) continue;
+			if (u.frames[name]) images[name] = cloneJson(u.frames[name]);
+			else delete images[name];
+		}
+		if (boardLive) {
+			if (u.kind === "delete") {
+				brd.suspendUpdate();
+				for (i = 0; i < u.boardBoxes.length; i++) {
+					b = u.boardBoxes[i];
+					poly = createPolygon(b.start.slice(), b.diag.slice());
+					poly.annotation = { group: b.ann.group, brand: b.ann.brand, tpoint: typeof tpointText === "function" ? tpointText(b.ann.tpoint) : b.ann.tpoint, hits: b.ann.hits, timestamp: b.ann.timestamp || "", locked: false };
+					if (b.ann.fromSuggest) { poly.annotation.fromSuggest = true; poly._liveFromSuggest = true; }
+				}
+				brd.unsuspendUpdate();
+			} else {
+				for (i = 0; i < u.boardChanged.length; i++) {
+					b = u.boardChanged[i];
+					if (brd.objectsList.indexOf(b.poly) < 0 || !b.poly.annotation) continue;
+					b.poly.annotation.group = b.group; b.poly.annotation.brand = b.brand; b.poly.annotation.tpoint = b.tpoint;
+				}
+				if (brd.update) brd.update();
+			}
+		}
+		storesRestore(u.stores);
+		persistEdit(live);
+		noticeText = "Η αλλαγή αναιρέθηκε.";
+		paintAsk();
+	}
+
+	/* ---- the small confirm / rename / result area under the search box ---- */
+	var noticeText = "";
+
+	function askEl() { return document.getElementById("comboEditAsk"); }
+
+	function mk(tag, cls, text) {
+		var el = document.createElement(tag);
+		if (cls) el.className = cls;
+		if (text != null) el.textContent = text;
+		return el;
+	}
+
+	function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+
+	function describePlan(keys) {
+		var p = planCombos(toSet(keys));
+		return { p: p, text: plural(p.boxes, "τετράγωνο", "τετράγωνα") + " σε " + plural(p.frames, "εικόνα", "εικόνες") + (p.locked ? (", " + p.locked + " κλειδωμένα μένουν") : "") };
+	}
+
+	function openAsk(kind, keys) {
+		if (!keys.length) return;
+		noticeText = "";
+		ask = { kind: kind, keys: keys.slice() };
+		paintAsk(true);
+	}
+
+	function closeAsk() {
+		ask = null;
+		noticeText = "";
+		paintAsk();
+	}
+
+	function paintAsk(focus) {
+		var box = askEl();
+		if (!box) return;
+		while (box.firstChild) box.removeChild(box.firstChild);
+		box.className = "";
+		if (ask) {
+			var d = describePlan(ask.keys);
+			var names = ask.keys.length === 1 ? ("«" + keyLabel(ask.keys[0]) + "»") : (ask.keys.length + " συνδυασμούς");
+			box.className = "on " + ask.kind;
+			if (ask.kind === "delete") {
+				box.appendChild(mk("div", "ce-text", "Να σβηστούν " + names + ": " + d.text + (d.p.boxes ? "." : " (μόνο ο στόχος/το τικ).")));
+				var yes = mk("button", "ce-yes", "Σβήσιμο");
+				yes.type = "button"; yes.setAttribute("data-act", "do-delete");
+				var no = mk("button", "ce-no", "Άκυρο");
+				no.type = "button"; no.setAttribute("data-act", "cancel");
+				var row = mk("div", "ce-row"); row.appendChild(yes); row.appendChild(no);
+				box.appendChild(row);
+			} else {
+				box.appendChild(mk("div", "ce-text", "Μετονομασία " + names + " (" + d.text + "). Άφησε κενό ό,τι δεν αλλάζει."));
+				var single = ask.keys.length === 1 ? splitKey(ask.keys[0]) : null;
+				var bi = mk("input", "ce-brand"); bi.type = "text"; bi.setAttribute("list", "comboBrandList"); bi.placeholder = single ? "brand" : "brand (όπως είναι)"; bi.autocomplete = "off";
+				var li = mk("input", "ce-loc"); li.type = "text"; li.setAttribute("list", "comboLocList"); li.placeholder = single ? "location" : "location (όπως είναι)"; li.autocomplete = "off";
+				if (single) { bi.value = single.brand; li.value = single.location; }
+				var bl = mk("datalist"); bl.id = "comboBrandList";
+				brandChoices().forEach(function (b) { var o = mk("option"); o.value = b; bl.appendChild(o); });
+				var ll = mk("datalist"); ll.id = "comboLocList";
+				var fillLocs = function () {
+					while (ll.firstChild) ll.removeChild(ll.firstChild);
+					var br = $.trim(bi.value);
+					var brands = br ? [br] : ask.keys.map(function (k) { return splitKey(k).brand; });
+					var seen = {};
+					brands.forEach(function (b) { locationsOfBrand(b).forEach(function (t) { if (seen[t]) return; seen[t] = 1; var o = mk("option"); o.value = t; ll.appendChild(o); }); });
+				};
+				fillLocs();
+				bi.addEventListener("input", fillLocs);
+				bi.addEventListener("change", fillLocs);
+				var ok = mk("button", "ce-yes", "Μετονομασία");
+				ok.type = "button"; ok.setAttribute("data-act", "do-rename");
+				var cancel = mk("button", "ce-no", "Άκυρο");
+				cancel.type = "button"; cancel.setAttribute("data-act", "cancel");
+				var err = mk("div", "ce-err");
+				var r1 = mk("div", "ce-row");
+				r1.appendChild(bi); r1.appendChild(li);
+				var r2 = mk("div", "ce-row"); r2.appendChild(ok); r2.appendChild(cancel);
+				box.appendChild(r1); box.appendChild(err); box.appendChild(r2); box.appendChild(bl); box.appendChild(ll);
+				var onKey = function (e) {
+					e.stopPropagation();
+					if (e.key === "Enter") { e.preventDefault(); ok.click(); }
+					else if (e.key === "Escape") { e.preventDefault(); closeAsk(); }
+				};
+				bi.addEventListener("keydown", onKey);
+				li.addEventListener("keydown", onKey);
+				if (focus) setTimeout(function () { try { (single ? li : bi).focus(); (single ? li : bi).select(); } catch (e) {} }, 0);
+			}
+		} else if (noticeText || undoInfo) {
+			box.className = "on notice";
+			box.appendChild(mk("div", "ce-text", noticeText));
+			if (undoInfo) {
+				var un = mk("button", "ce-yes", "Αναίρεση");
+				un.type = "button"; un.setAttribute("data-act", "undo");
+				box.appendChild(un);
+			}
+			var x = mk("button", "ce-no", "×");
+			x.type = "button"; x.setAttribute("data-act", "dismiss"); x.title = "κλείσιμο";
+			box.appendChild(x);
+		}
+	}
+
+	function doDeleteAsk() {
+		if (!ask || ask.kind !== "delete" || askBusy) return;
+		askBusy = true;
+		var keys = ask.keys, res;
+		try { res = deleteCombos(keys); } finally { askBusy = false; }
+		ask = null;
+		noticeText = res.boxes ? ("Σβήστηκαν " + plural(res.boxes, "τετράγωνο", "τετράγωνα") + " από " + plural(res.frames, "εικόνα", "εικόνες") + (res.locked ? (" · " + res.locked + " κλειδωμένα έμειναν") : "") + ".") : (res.locked ? (res.locked + " κλειδωμένα έμειναν· δεν σβήστηκε τίποτα.") : "Δεν υπήρχε κάτι να σβηστεί.");
+		paintAsk();
+	}
+
+	function doRenameAsk() {
+		if (!ask || ask.kind !== "rename" || askBusy) return;
+		var box = askEl(), brandIn = $.trim(box.querySelector(".ce-brand").value), locIn = $.trim(box.querySelector(".ce-loc").value);
+		var single = ask.keys.length === 1 ? splitKey(ask.keys[0]) : null;
+		if (single) { if (brandIn === single.brand) brandIn = ""; if (locIn === single.location) locIn = ""; }
+		var problem = checkRename(ask.keys, brandIn, locIn);
+		if (problem) { box.querySelector(".ce-err").textContent = problem; return; }
+		askBusy = true;
+		var keys = ask.keys, res;
+		try { res = renameCombos(keys, brandIn, locIn); } finally { askBusy = false; }
+		ask = null;
+		noticeText = res.boxes ? ("Μετονομάστηκαν " + plural(res.boxes, "τετράγωνο", "τετράγωνα") + " σε " + plural(res.frames, "εικόνα", "εικόνες") + (res.locked ? (" · " + res.locked + " κλειδωμένα έμειναν") : "") + ".") : (res.locked ? (res.locked + " κλειδωμένα έμειναν· δεν άλλαξε τίποτα.") : "Δεν υπήρχε κάτι να αλλάξει.");
+		paintAsk();
+	}
+
+	function visibleKeys() {
+		var list = document.getElementById("comboList"), out = [], i, el;
+		if (!list) return out;
+		for (i = 0; i < list.children.length; i++) {
+			el = list.children[i];
+			if (el._comboKey && el.style.display !== "none") out.push(el._comboKey);
+		}
+		return out;
+	}
+
+	function selectedKeys() {
+		var vis = visibleKeys(), out = [], i;
+		for (i = 0; i < vis.length; i++) if (selected[vis[i]]) out.push(vis[i]);
+		return out;
+	}
+
+	function setEditMode(on) {
+		editMode = !!on;
+		if (!editMode) selected = {};
+		lastSelKey = "";
+		paintEdit();
+	}
+
+	function pickRow(key, on, range) {
+		var vis = visibleKeys(), a, b, i;
+		if (range && lastSelKey && lastSelKey !== key) {
+			a = vis.indexOf(lastSelKey); b = vis.indexOf(key);
+			if (a >= 0 && b >= 0) {
+				for (i = Math.min(a, b); i <= Math.max(a, b); i++) selected[vis[i]] = true;
+				lastSelKey = key;
+				paintEdit();
+				return;
+			}
+		}
+		if (on) selected[key] = true; else delete selected[key];
+		lastSelKey = key;
+		paintEdit();
+	}
+
+	function paintEdit() {
+		var panel = document.getElementById("comboPanel");
+		if (!panel) return;
+		var k, keys;
+		panel.classList.toggle("is-edit", editMode);
+		var btn = document.getElementById("comboEditBtn");
+		if (btn) btn.classList.toggle("on", editMode);
+		for (k in selected) if (selected.hasOwnProperty(k) && !rowEls[k]) delete selected[k];
+		for (k in rowEls) if (rowEls.hasOwnProperty(k)) {
+			rowEls[k].classList.toggle("is-sel", !!selected[k]);
+			var cb = rowEls[k].querySelector(".combo-sel");
+			if (cb) cb.checked = !!selected[k];
+		}
+		if (undoInfo && (undoInfo.project !== projectKey() || (typeof imName !== "undefined" && imName !== undoInfo.at))) {
+			undoInfo = null;
+			if (!ask) { noticeText = ""; paintAsk(); }
+		}
+		if (!editMode) return;
+		keys = selectedKeys();
+		var vis = visibleKeys();
+		var cnt = document.getElementById("comboSelCount");
+		if (cnt) cnt.textContent = keys.length ? (keys.length + " επιλεγμένα") : "διάλεξε συνδυασμούς";
+		var all = document.getElementById("comboSelAll");
+		if (all) { all.checked = vis.length > 0 && keys.length === vis.length; all.indeterminate = keys.length > 0 && keys.length < vis.length; }
+		var del = document.getElementById("comboBulkDel"), ren = document.getElementById("comboBulkRen");
+		if (del) del.disabled = !keys.length;
+		if (ren) ren.disabled = !keys.length;
+	}
+
+	function bindEdit() {
+		$("#comboEditBtn").on("click", function () { setEditMode(!editMode); this.blur(); });
+		$("#comboSelAll").on("change", function () {
+			var vis = visibleKeys(), i;
+			if (this.checked) for (i = 0; i < vis.length; i++) selected[vis[i]] = true;
+			else for (i = 0; i < vis.length; i++) delete selected[vis[i]];
+			paintEdit();
+		});
+		$("#comboBulkDel").on("click", function () { openAsk("delete", selectedKeys()); this.blur(); });
+		$("#comboBulkRen").on("click", function () { openAsk("rename", selectedKeys()); this.blur(); });
+		$("#comboList").on("click", ".combo-sel", function (e) {
+			e.stopPropagation();
+			var row = $(this).closest(".combo-row")[0];
+			if (row && row._comboKey) pickRow(row._comboKey, this.checked, e.shiftKey);
+		});
+		$("#comboList").on("click", ".combo-del", function (e) {
+			e.stopPropagation();
+			var row = $(this).closest(".combo-row")[0];
+			if (row && row._comboKey) openAsk("delete", [row._comboKey]);
+			this.blur();
+		});
+		$("#comboList").on("click", ".combo-ren", function (e) {
+			e.stopPropagation();
+			var row = $(this).closest(".combo-row")[0];
+			if (row && row._comboKey) openAsk("rename", [row._comboKey]);
+			this.blur();
+		});
+		$("#comboEditAsk").on("click", "button", function (e) {
+			e.stopPropagation();
+			var act = this.getAttribute("data-act");
+			if (act === "do-delete") doDeleteAsk();
+			else if (act === "do-rename") doRenameAsk();
+			else if (act === "cancel" || act === "dismiss") closeAsk();
+			else if (act === "undo") undoEdit();
+			this.blur();
+		});
+	}
+
 	function bind() {
 		$("#comboGlanceOpen, #btn_combos").on("click", function () {
 			togglePanel();
@@ -1055,6 +1649,11 @@
 		});
 		$("#comboList").on("click", ".combo-row", function (e) {
 			if ($(e.target).closest("input, label, button").length) return;
+			if ((e.ctrlKey || e.metaKey || e.shiftKey) && this._comboKey) {
+				if (!editMode) setEditMode(true);
+				pickRow(this._comboKey, !selected[this._comboKey], e.shiftKey);
+				return;
+			}
 			manualWatch = true;
 			watchedKey = this._comboKey || "";
 			refresh();
@@ -1138,6 +1737,7 @@
 			buttons[i].classList.toggle("on", buttons[i].getAttribute("data-metric") === metric);
 		}
 		bind();
+		bindEdit();
 		try {
 			if (localStorage.getItem(EXPOSURE_BOUND_KEY)) pendingExposureClear = "1";
 			localStorage.removeItem(EXPOSURE_KEY);

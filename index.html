@@ -20,9 +20,9 @@
 	<link rel="stylesheet" href="css/libs/buttons.dataTables.min.css" />
 	<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Didact+Gothic&amp;subset=greek">
 	<link rel="stylesheet" href="css/webannotool.min.css?v=3" rel="stylesheet">
-	<link rel="stylesheet" href="css/livehud.css?v=18">
+	<link rel="stylesheet" href="css/livehud.css?v=19">
 	<link rel="stylesheet" href="css/video.css" id="workspace-css">
-	<link rel="stylesheet" href="css/modern.css?v=41">
+	<link rel="stylesheet" href="css/modern.css?v=42">
 <link rel="stylesheet" href="css/server.css?v=7">
 	
 
@@ -415,7 +415,7 @@
 	<script type="text/javascript" src="js/libs/mousetrap/mousetrap-pause.js"></script>
     <script type="text/javascript" src="js/libs/mousetrap/mousetrap-bind-dictionary.min.js"></script>	
 	<script type="text/javascript" src="js/perflog.js?v=1"></script>
-	<script type="text/javascript" src="js/webannotool.js?v=43"></script>
+	<script type="text/javascript" src="js/webannotool.js?v=44"></script>
 	<script type="text/javascript" src="js/keyboard.js?v=12"></script>
 	<script type="text/javascript" src="js/imports.js?v=14"></script>
 	<script type="text/javascript" src="js/exports.js?v=13"></script>
@@ -436,7 +436,9 @@
 			<input id="comboTargetFile" type="file" accept=".json,application/json">
 			<button type="button" id="comboPanelClose" title="κλείσιμο">×</button>
 		</div>
-		<input id="comboSearch" type="text" placeholder="αναζήτηση brand ή location (π.χ. Car14)" autocomplete="off">
+		<div id="comboSearchRow"><input id="comboSearch" type="text" placeholder="αναζήτηση brand ή location (π.χ. Car14)" autocomplete="off"><button type="button" id="comboEditBtn" title="διάλεξε συνδυασμούς για σβήσιμο ή μετονομασία (ή Ctrl/Shift+κλικ σε γραμμή)">&#9745;</button></div>
+		<div id="comboEditBar"><label><input type="checkbox" id="comboSelAll"> όλα</label><span id="comboSelCount"></span><button type="button" id="comboBulkRen" disabled>Μετονομασία</button><button type="button" id="comboBulkDel" disabled>Σβήσιμο</button></div>
+		<div id="comboEditAsk"></div>
 		<div id="comboTargetHint"></div>
 		<div id="comboPinHint">Το <b>κράτα</b> τα αφήνει πάνω στη λίστα. Δεν αλλάζει ποιες εικόνες βλέπεις.</div>
 		<div id="comboList"></div>
@@ -460,10 +462,10 @@
 		try { return localStorage.getItem("annotool.noTraining") === "1"; } catch (e) { return false; }
 	};
 	</script>
-	<script type="text/javascript" src="js/livehud.js?v=27"></script>
+	<script type="text/javascript" src="js/livehud.js?v=28"></script>
 	<script type="text/javascript" src="js/suggest.js?v=20"></script>
 	<script type="text/javascript" src="js/serversync.js?v=16"></script>
-	<script type="text/javascript" src="js/livesync.js?v=30"></script>
+	<script type="text/javascript" src="js/livesync.js?v=31"></script>
 	<script type="text/javascript" src="js/resetmode.js?v=1"></script>
 	<script type="text/javascript" src="js/anno.js?v=4"></script>
 	<script>

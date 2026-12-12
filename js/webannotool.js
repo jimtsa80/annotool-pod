@@ -2505,7 +2505,62 @@ document.addEventListener("mousemove", function (e) {
     presetPointer = e;
     movePresetGrab(e);
 }, true);
+// Right-click on the canvas: on a box = copy it (like Ctrl+C), on empty canvas = paste (like Ctrl+V).
+var RIGHT_CLICK_SKIP = "#livePredictChips, #livePredictBar";
+function boxAtPointer(e) {
+    var usr, id, o, sd, x, y, best = null, bestArea = Infinity, area;
+    try { usr = brd.getUsrCoordsOfMouse(e); } catch (err) { return null; }
+    if (!usr) return null;
+    for (id in brd.objects) {
+        o = brd.objects[id];
+        if (!o || o.elType !== "polygon" || !o.annotation || o.getAttribute("visible") === false) continue;
+        try { sd = getPolyStartDiag(o); } catch (err) { continue; }
+        x = [Math.min(sd.start[0], sd.diag[0]), Math.max(sd.start[0], sd.diag[0])];
+        y = [Math.min(sd.start[1], sd.diag[1]), Math.max(sd.start[1], sd.diag[1])];
+        if (usr[0] < x[0] || usr[0] > x[1] || usr[1] < y[0] || usr[1] > y[1]) continue;
+        area = (x[1] - x[0]) * (y[1] - y[0]);
+        if (area <= bestArea) { best = o; bestArea = area; }
+    }
+    return best;
+}
+function mouseCopyPaste(e) {
+    var poly, p = allAnnotations.presets && allAnnotations.presets["alt+f12"];
+    if (!brd || !brd.renderer) return;
+    poly = boxAtPointer(e);
+    if (poly) {
+        if (poly._liveSuggest) return;
+        if (highlighted.indexOf(poly) < 0) {
+            dehighlightAllObj();
+            highlighted.push(brd, poly);
+        }
+        storePreset("alt+f12");
+    } else if (p && p.length) {
+        presetPointer = e;
+        pastePreset("alt+f12");
+    } else {
+        new Noty({ type: "error", theme: "mint", layout: "bottomRight", text: "κανένα αντίγραφο· δεξί κλικ πάνω σε τετράγωνο για αντιγραφή", progressBar: false, timeout: 1500 }).show();
+    }
+}
+function rightClickTarget(e) {
+    var board = document.getElementById("box");
+    if (e.button !== 2 || !board || !board.contains(e.target)) return false;
+    return !(e.target.closest && e.target.closest(RIGHT_CLICK_SKIP));
+}
+document.addEventListener("pointerdown", function (e) {
+    if (rightClickTarget(e)) e.stopPropagation();
+}, true);
+document.addEventListener("contextmenu", function (e) {
+    if (rightClickTarget({ button: 2, target: e.target })) e.preventDefault();
+}, true);
 document.addEventListener("mousedown", function (e) {
+    if (rightClickTarget(e)) {
+        var wasGrab = !!presetGrab;
+        e.preventDefault();
+        e.stopPropagation();
+        endPresetGrab();
+        if (!wasGrab) mouseCopyPaste(e);
+        return;
+    }
     if (!presetGrab) return;
     var board = document.getElementById("box");
     var inside = board && (e.target === board || board.contains(e.target));
@@ -2646,3 +2701,233 @@ window.addEventListener("resize", function () {
 });
 
 
+
+// Multi-select on the canvas: Shift+drag = rubber band, Shift+click = toggle, Delete/Backspace = delete all selected, Esc = clear.
+var MS = { sel: [], gesture: null, layer: null, boxes: null, band: null, pill: null, raf: 0, sig: "", ptr: false, swallowClick: false };
+var MS_SKIP = RIGHT_CLICK_SKIP + ", #annoMultiSel";
+function msBoard() { return document.getElementById("box"); }
+function msValid(p) {
+    return !!(p && typeof brd !== "undefined" && brd && brd.objects && p.id && brd.objects[p.id] === p && p.getAttribute && p.getAttribute("visible") !== false);
+}
+function msPrune() {
+    var next = [], i;
+    for (i = 0; i < MS.sel.length; i++) if (msValid(MS.sel[i])) next.push(MS.sel[i]);
+    if (next.length !== MS.sel.length) MS.sel = next;
+}
+function msScreenRect(p) {
+    var sd = getPolyStartDiag(p);
+    var c1 = new JXG.Coords(JXG.COORDS_BY_USER, sd.start, brd);
+    var c2 = new JXG.Coords(JXG.COORDS_BY_USER, sd.diag, brd);
+    var x1 = c1.scrCoords[1], y1 = c1.scrCoords[2], x2 = c2.scrCoords[1], y2 = c2.scrCoords[2];
+    return { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
+}
+function msKick() {
+    if (!MS.raf) MS.raf = requestAnimationFrame(msTick);
+}
+function msTick() {
+    MS.raf = 0;
+    msPaint();
+    if (MS.sel.length || MS.gesture) MS.raf = requestAnimationFrame(msTick);
+}
+function msEnsureLayer(board) {
+    if (MS.layer && MS.layer.parentNode === board) return;
+    MS.layer = document.createElement("div");
+    MS.layer.id = "annoMultiSel";
+    MS.boxes = document.createElement("div");
+    MS.band = document.createElement("div");
+    MS.band.className = "msBand";
+    MS.band.style.display = "none";
+    MS.pill = document.createElement("div");
+    MS.pill.className = "msPill";
+    MS.pill.style.display = "none";
+    MS.layer.appendChild(MS.boxes);
+    MS.layer.appendChild(MS.band);
+    MS.layer.appendChild(MS.pill);
+    board.appendChild(MS.layer);
+    MS.sig = "";
+}
+function msBandRect() {
+    var board = msBoard(), g = MS.gesture, bb, x0, y0, x1, y1;
+    if (!board || !g || !g.moved) return null;
+    bb = board.getBoundingClientRect();
+    x0 = g.x0 - bb.left; y0 = g.y0 - bb.top; x1 = g.x1 - bb.left; y1 = g.y1 - bb.top;
+    return { left: Math.min(x0, x1), top: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
+}
+function msPaint() {
+    var board = msBoard(), rects = [], i, r, sig, band, html = "";
+    msPrune();
+    if (!board || (!MS.sel.length && !MS.gesture)) {
+        if (MS.layer && MS.layer.parentNode) MS.layer.parentNode.removeChild(MS.layer);
+        MS.layer = null;
+        MS.sig = "";
+        return;
+    }
+    msEnsureLayer(board);
+    for (i = 0; i < MS.sel.length; i++) {
+        try { r = msScreenRect(MS.sel[i]); } catch (err) { continue; }
+        rects.push(r);
+    }
+    band = msBandRect();
+    sig = rects.map(function (q) { return [q.left, q.top, q.width, q.height].map(Math.round).join(","); }).join(";") + "|" + (band ? [band.left, band.top, band.width, band.height].map(Math.round).join(",") : "") + "|" + MS.sel.length;
+    if (sig === MS.sig) return;
+    MS.sig = sig;
+    for (i = 0; i < rects.length; i++) {
+        r = rects[i];
+        html += '<div class="msBox" style="left:' + Math.round(r.left) + "px;top:" + Math.round(r.top) + "px;width:" + Math.round(r.width) + "px;height:" + Math.round(r.height) + 'px"></div>';
+    }
+    MS.boxes.innerHTML = html;
+    if (band) {
+        MS.band.style.display = "block";
+        MS.band.style.left = Math.round(band.left) + "px";
+        MS.band.style.top = Math.round(band.top) + "px";
+        MS.band.style.width = Math.round(band.width) + "px";
+        MS.band.style.height = Math.round(band.height) + "px";
+    } else MS.band.style.display = "none";
+    if (MS.sel.length) {
+        MS.pill.textContent = MS.sel.length + " επιλεγμένα · Del διαγραφή · Esc ακύρωση";
+        MS.pill.style.display = "block";
+    } else MS.pill.style.display = "none";
+}
+function msClear() {
+    if (!MS.sel.length) return;
+    MS.sel = [];
+    msKick();
+}
+function msToggle(p) {
+    var at = MS.sel.indexOf(p);
+    if (at >= 0) MS.sel.splice(at, 1);
+    else MS.sel.push(p);
+    MS.sig = "";
+    msKick();
+}
+function msAddInRect(rect) {
+    var id, o, r, cx, cy;
+    for (id in brd.objects) {
+        o = brd.objects[id];
+        if (!o || o.elType !== "polygon" || !o.annotation || !msValid(o) || MS.sel.indexOf(o) >= 0) continue;
+        try { r = msScreenRect(o); } catch (err) { continue; }
+        cx = r.left + r.width / 2;
+        cy = r.top + r.height / 2;
+        if (cx >= rect.left && cx <= rect.left + rect.width && cy >= rect.top && cy <= rect.top + rect.height) MS.sel.push(o);
+    }
+    MS.sig = "";
+}
+function msToast(text) {
+    try { new Noty({ type: "success", theme: "mint", layout: "bottomRight", text: text, progressBar: false, timeout: 1500 }).show(); } catch (err) {}
+}
+function msDeleteSelected() {
+    var list = [], locked = 0, i, p, gone = 0;
+    msPrune();
+    for (i = 0; i < MS.sel.length; i++) {
+        if (typeof boxIsLocked === "function" && boxIsLocked(MS.sel[i])) locked++;
+        else list.push(MS.sel[i]);
+    }
+    if (!list.length) {
+        if (locked) msToast(locked + " κλειδωμένα· δεν διαγράφηκαν");
+        return;
+    }
+    window.__liveBatchDelete = true;
+    brd.suspendUpdate();
+    try {
+        for (i = 0; i < list.length; i++) {
+            p = list[i];
+            if (!msValid(p)) continue;
+            removePolygon(p);
+            gone++;
+        }
+    } finally {
+        brd.unsuspendUpdate();
+        window.__liveBatchDelete = false;
+    }
+    if (typeof window.__liveBatchFinish === "function") window.__liveBatchFinish();
+    MS.sel = locked ? MS.sel.filter(msValid) : [];
+    MS.sig = "";
+    try { if (typeof resetGUIAnnoInfo === "function") resetGUIAnnoInfo(); } catch (err) {}
+    try { if (typeof storeAnnotationImg === "function") storeAnnotationImg(); } catch (err) {}
+    msKick();
+    msToast("Διαγράφηκαν " + gone + (locked ? " (" + locked + " κλειδωμένα έμειναν)" : ""));
+}
+function msEditable(el) {
+    var tag = el && el.tagName ? el.tagName.toLowerCase() : "";
+    return tag === "input" || tag === "textarea" || tag === "select" || !!(el && el.isContentEditable);
+}
+function msStartTarget(e) {
+    var board = msBoard();
+    if (e.button !== 0 || !e.shiftKey || (typeof presetGrab !== "undefined" && presetGrab) || !board || !board.contains(e.target)) return false;
+    return !(e.target.closest && e.target.closest(MS_SKIP));
+}
+function msEndGesture(e, cancel) {
+    var g = MS.gesture, rect;
+    MS.gesture = null;
+    setTimeout(function () { MS.swallowClick = false; }, 0);
+    if (!g || cancel) { MS.sig = ""; msKick(); return; }
+    if (g.moved) {
+        rect = (function () {
+            var bb = msBoard().getBoundingClientRect();
+            var x0 = g.x0 - bb.left, y0 = g.y0 - bb.top, x1 = g.x1 - bb.left, y1 = g.y1 - bb.top;
+            return { left: Math.min(x0, x1), top: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
+        })();
+        msAddInRect(rect);
+    } else {
+        var hit = boxAtPointer(e);
+        if (hit) msToggle(hit);
+    }
+    MS.sig = "";
+    msKick();
+}
+document.addEventListener("pointerdown", function (e) {
+    if (msStartTarget(e)) { MS.ptr = true; e.stopPropagation(); }
+}, true);
+document.addEventListener("pointerup", function (e) {
+    if (MS.ptr) { MS.ptr = false; e.stopPropagation(); }
+}, true);
+document.addEventListener("mousedown", function (e) {
+    var board = msBoard();
+    if (msStartTarget(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        MS.gesture = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, moved: false };
+        MS.swallowClick = true;
+        msKick();
+        return;
+    }
+    if (e.button === 0 && MS.sel.length && !(typeof presetGrab !== "undefined" && presetGrab) && board && board.contains(e.target) && !(e.target.closest && e.target.closest(MS_SKIP)) && !boxAtPointer(e)) msClear();
+}, true);
+document.addEventListener("mousemove", function (e) {
+    var g = MS.gesture;
+    if (!g) return;
+    if (!e.buttons) { msEndGesture(e, true); return; }
+    g.x1 = e.clientX;
+    g.y1 = e.clientY;
+    if (!g.moved && Math.abs(g.x1 - g.x0) + Math.abs(g.y1 - g.y0) > 4) g.moved = true;
+    e.preventDefault();
+    e.stopPropagation();
+}, true);
+document.addEventListener("mouseup", function (e) {
+    if (!MS.gesture) return;
+    e.preventDefault();
+    e.stopPropagation();
+    msEndGesture(e, false);
+}, true);
+document.addEventListener("click", function (e) {
+    if (!MS.swallowClick) return;
+    MS.swallowClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+}, true);
+document.addEventListener("keydown", function (e) {
+    var key = e.key;
+    if (e.ctrlKey || e.altKey || e.metaKey || msEditable(e.target)) return;
+    if (key === "Escape" || key === "Esc") {
+        if (MS.gesture) msEndGesture(e, true);
+        msClear();
+        return;
+    }
+    if ((key === "Delete" || key === "Backspace" || key === "Del") && (MS.sel.length)) {
+        msPrune();
+        if (!MS.sel.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        msDeleteSelected();
+    }
+}, true);
