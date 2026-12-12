@@ -413,7 +413,152 @@
 		}).catch(fail);
 	});
 
-	var loaders = { users: loadUsers, families: function () { return loadUsers().then(loadFamilies); }, activity: loadActivity, jobs: loadJobs, storage: loadStorage };
+	/* ---- Υγεία Χρηστών (GET /admin/perf-summary) — μόνο όσο η καρτέλα είναι ανοιχτή ---- */
+	var healthTimer = null, healthWanted = false, healthInflight = false;
+	function healthStatusLabel(st) {
+		if (st === "ok") return "ΟΚ";
+		if (st === "warn") return "Προσοχή";
+		if (st === "bad") return "Κολλάει";
+		return st || "—";
+	}
+	function healthBadge(st) {
+		var cls = st === "ok" ? "badge-ok" : st === "warn" ? "badge-warn" : st === "bad" ? "badge-bad" : "badge-warn";
+		return '<span class="badge ' + cls + '">' + esc(healthStatusLabel(st)) + "</span>";
+	}
+	function healthCauseClass(cause) {
+		if (cause === "browser" || cause === "network" || cause === "server" || cause === "ok") return "cause-" + cause;
+		return "cause-ok";
+	}
+	function healthFmtSec(sec) {
+		if (sec == null || sec === "" || !isFinite(Number(sec))) return "—";
+		sec = Math.max(0, Math.round(Number(sec)));
+		if (sec < 60) return sec + "s πριν";
+		if (sec < 3600) return Math.round(sec / 60) + "′ πριν";
+		return Math.round(sec / 3600) + "h πριν";
+	}
+	function healthFmtMs(v) {
+		if (v == null || v === "" || !isFinite(Number(v))) return "—";
+		v = Number(v);
+		return (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10) + " ms";
+	}
+	function healthFmtNum(v, digits) {
+		if (v == null || v === "" || !isFinite(Number(v))) return "—";
+		v = Number(v);
+		if (digits == null) return String(Math.round(v));
+		return (Math.round(v * Math.pow(10, digits)) / Math.pow(10, digits)).toFixed(digits);
+	}
+	function healthBrowserCell(u) {
+		var b = u.browser || {};
+		var freezes = (b.longtasks_count != null ? b.longtasks_count : "—") + " / " + healthFmtMs(b.max_longtask_ms);
+		var drag = healthFmtMs(b.max_drag_ms);
+		var heap = b.heap_mb != null ? healthFmtNum(b.heap_mb, 1) + " MB" : "—";
+		var og = (b.objects != null ? b.objects : "—") + " / " + (b.groups != null ? b.groups : "—");
+		return '<span class="num">freezes ' + esc(freezes) + "<br>drag " + esc(drag) + "<br>heap " + esc(heap) + "<br>obj/grp " + esc(og) + "</span>";
+	}
+	function healthNetCell(u) {
+		var n = u.network || {};
+		return '<span class="num">client p95 ' + esc(healthFmtMs(n.client_fetch_p95_ms)) +
+			"<br>server p95 " + esc(healthFmtMs(n.server_req_p95_ms)) +
+			"<br>reqs " + esc(n.req_count != null ? n.req_count : "—") + "</span>";
+	}
+	function renderHealth(d) {
+		var srvEl = $("#healthServer"), tbl = $("#healthTbl"), msg = $("#healthMsg");
+		if (!d) {
+			srvEl.innerHTML = "";
+			tbl.innerHTML = "";
+			return;
+		}
+		var s = d.server || {};
+		srvEl.innerHTML =
+			healthBadge(s.status) +
+			'<span class="metric">server <b>v' + esc(s.version || "?") + "</b></span>" +
+			'<span class="metric">loop lag p95 <b>' + esc(healthFmtMs(s.loop_lag_ms_p95)) + "</b></span>" +
+			'<span class="metric">req p95 <b>' + esc(healthFmtMs(s.req_p95_ms)) + "</b></span>" +
+			'<span class="metric">inflight <b>' + esc(s.inflight != null ? s.inflight : "—") + "</b></span>" +
+			'<span class="metric">RSS <b>' + esc(s.rss_mb != null ? healthFmtNum(s.rss_mb, 1) + " MB" : "—") + "</b></span>" +
+			'<span class="hint">παράθυρο ' + esc(d.window_sec || "?") + "s · " + esc(d.generated_at ? fmt(d.generated_at) : "") + "</span>";
+		var users = d.users || [];
+		table(tbl, [
+			["Χρήστης", function (u) {
+				return "<b>" + esc(u.user || "?") + "</b><br><span class=\"hint\">" + esc(healthFmtSec(u.last_seen_sec)) +
+					(u.client_version ? " · client " + esc(u.client_version) : "") + "</span>";
+			}],
+			["Κατάσταση", function (u) {
+				return healthBadge(u.status) + ' <span class="cause ' + healthCauseClass(u.cause) + '">' +
+					esc(u.cause_label || u.cause || "") + "</span>";
+			}],
+			["Browser / PC", healthBrowserCell],
+			["Δίκτυο vs Server", healthNetCell],
+			["Οδηγία", function (u) {
+				var tip = u.tip || "";
+				if (u.status === "ok" && !tip) return '<span class="healthTip empty">—</span>';
+				return '<span class="healthTip' + (tip ? "" : " empty") + '">' + esc(tip || "—") + "</span>";
+			}]
+		], users);
+		if (!users.length) tbl.innerHTML += '<tr><td colspan="5" class="hint">Δεν υπάρχουν ενεργοί χρήστες στο παράθυρο.</td></tr>';
+		msg.textContent = "ενημερώθηκε " + new Date().toLocaleTimeString("el-GR");
+	}
+	function stopHealthTimer() {
+		if (healthTimer) { clearInterval(healthTimer); healthTimer = null; }
+	}
+	function healthAutoEnabled() {
+		var cb = $("#healthAuto");
+		return !!(cb && cb.checked);
+	}
+	function syncHealthTimer() {
+		stopHealthTimer();
+		if (!healthWanted || tab !== "health" || tabHidden() || !healthAutoEnabled()) return;
+		healthTimer = setInterval(function () {
+			if (!healthWanted || tab !== "health" || tabHidden() || !healthAutoEnabled()) { stopHealthTimer(); return; }
+			loadHealth(true).catch(function () {});
+		}, 15000);
+	}
+	function loadHealth(silent) {
+		if (healthInflight) return Promise.resolve(null);
+		healthInflight = true;
+		healthWanted = true;
+		var msg = $("#healthMsg");
+		if (!silent) msg.textContent = "φόρτωση…";
+		var path = "/admin/perf-summary?window_sec=600";
+		var h = { Authorization: "Bearer " + (ls(TOKEN_KEY) || "") };
+		return fetch(base() + path, { method: "GET", headers: h, cache: "no-store" }).then(function (r) {
+			if (r.status === 401 || r.status === 403) {
+				showLogin(r.status === 403 ? "χρειάζεται λογαριασμός admin" : "");
+				throw new Error("login");
+			}
+			if (r.status === 404 || r.status === 405 || r.status === 501) {
+				$("#healthServer").innerHTML = '<span class="badge badge-warn">μη διαθέσιμο</span>' +
+					'<span class="hint">Απαιτείται server <b>0.7.8+</b> με <code>GET /admin/perf-summary</code>.</span>';
+				$("#healthTbl").innerHTML = "";
+				msg.textContent = "endpoint δεν υπάρχει ακόμα σε αυτόν τον server";
+				return null;
+			}
+			return r.text().then(function (t) {
+				var d; try { d = JSON.parse(t); } catch (e) { d = null; }
+				if (!r.ok) throw new Error((d && d.detail) || t || ("HTTP " + r.status));
+				renderHealth(d);
+				return d;
+			});
+		}).catch(function (e) {
+			if (e && e.message === "login") throw e;
+			if (!silent) msg.textContent = "σφάλμα: " + (e && e.message ? e.message : e);
+			throw e;
+		}).finally(function () {
+			healthInflight = false;
+			syncHealthTimer();
+		});
+	}
+	$("#healthReload").addEventListener("click", function () { loadHealth(false).catch(fail); });
+	$("#healthAuto").addEventListener("change", function () { syncHealthTimer(); });
+
+	var loaders = {
+		users: loadUsers,
+		families: function () { return loadUsers().then(loadFamilies); },
+		health: function () { return loadHealth(false); },
+		activity: loadActivity,
+		jobs: loadJobs,
+		storage: loadStorage
+	};
 	var tab = "users", jobsTimer = null;
 	var IDLE_MS = 10 * 60 * 1000, lastActivity = Date.now(), quietOn = false;
 	function tabHidden() { return typeof document.hidden === "boolean" ? document.hidden : document.visibilityState === "hidden"; }
@@ -423,22 +568,35 @@
 		lastActivity = Date.now();
 		quietOn = tabHidden();
 		if (was && !quietOn && tab === "jobs") loadJobs().catch(function () {});
+		if (was && !quietOn && tab === "health") { loadHealth(true).catch(function () {}); syncHealthTimer(); }
 	}
 	document.addEventListener("visibilitychange", function () {
-		if (tabHidden()) { quietOn = true; return; }
+		if (tabHidden()) {
+			quietOn = true;
+			stopHealthTimer();
+			return;
+		}
 		lastActivity = Date.now();
 		quietOn = false;
 		if (tab === "jobs") loadJobs().catch(function () {});
+		if (tab === "health") { loadHealth(true).catch(function () {}); syncHealthTimer(); }
 	});
 	document.addEventListener("pointerdown", noteActivity, true);
 	document.addEventListener("keydown", noteActivity, true);
 	document.addEventListener("click", noteActivity, true);
 	Array.prototype.forEach.call(document.querySelectorAll("nav button"), function (b) {
 		b.addEventListener("click", function () {
+			var prev = tab;
 			tab = b.getAttribute("data-tab");
 			Array.prototype.forEach.call(document.querySelectorAll("nav button"), function (x) { x.classList.toggle("on", x === b); });
 			Array.prototype.forEach.call(document.querySelectorAll("[data-pane]"), function (p) { p.hidden = p.getAttribute("data-pane") !== tab; });
+			if (prev === "health" && tab !== "health") {
+				healthWanted = false;
+				stopHealthTimer();
+			}
 			loaders[tab]().catch(fail);
+			if (tab === "health") syncHealthTimer();
+			else stopHealthTimer();
 		});
 	});
 
@@ -454,7 +612,7 @@
 			clearInterval(jobsTimer);
 			jobsTimer = setInterval(function () {
 				var q = quiet();
-				if (q) { quietOn = true; return; }
+				if (q) { quietOn = true; stopHealthTimer(); return; }
 				if (tab === "jobs") loadJobs().catch(function () {});
 			}, 4000);
 		}, function (e) { if (e.message !== "login") { $("#srv").textContent = "server μη διαθέσιμος: " + base(); showLogin(); } });
@@ -466,5 +624,16 @@
 		noteActivity: noteActivity,
 		lastActivity: function (t) { if (arguments.length) lastActivity = t; return lastActivity; },
 		isOn: function () { return quietOn || quiet(); }
+	};
+	window.AnnoAdminPerf = {
+		statusLabel: healthStatusLabel,
+		badge: healthBadge,
+		fmtSec: healthFmtSec,
+		fmtMs: healthFmtMs,
+		fmtNum: healthFmtNum,
+		browserCell: healthBrowserCell,
+		netCell: healthNetCell,
+		render: renderHealth,
+		causeClass: healthCauseClass
 	};
 })();

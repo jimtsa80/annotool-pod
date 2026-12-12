@@ -245,6 +245,82 @@ function extract(src, startRe, endRe) {
 	t("after 404, queue stays empty", sandbox.AnnoPerf._shipQueue.length === 0);
 }
 
+/* ---- always-on fetch RTT window → health.fetch_p95_ms ---- */
+{
+	const src = read("js/perflog.js");
+	const localStore = {
+		"annotool.server.mode": "server",
+		"annotool.server.url": "https://example-pod.proxy.runpod.net",
+		"annotool.server.token": "tok",
+		"annotool.server.user": JSON.stringify({ username: "ada" })
+	};
+	let now = 1000;
+	const fetches = [];
+	const sandbox = {
+		console,
+		performance: {
+			now: () => now,
+			memory: { usedJSHeapSize: 50 * 1024 * 1024 }
+		},
+		Date,
+		Math,
+		JSON,
+		Object,
+		Array,
+		String,
+		Number,
+		Boolean,
+		Error,
+		TypeError,
+		isFinite,
+		location: { search: "", hostname: "localhost", origin: "http://localhost", pathname: "/", href: "http://localhost/" },
+		navigator: { userAgent: "test" },
+		document: { readyState: "complete", addEventListener: () => {}, body: { appendChild() {}, removeChild() {} }, createElement: () => ({ click() {}, href: "", download: "" }) },
+		window: {},
+		localStorage: {
+			getItem: (k) => (Object.prototype.hasOwnProperty.call(localStore, k) ? localStore[k] : null),
+			setItem: (k, v) => { localStore[k] = String(v); },
+			removeItem: (k) => { delete localStore[k]; }
+		},
+		fetch: (url, init) => {
+			fetches.push({ url, init });
+			return Promise.resolve({ status: 200, ok: true });
+		},
+		setTimeout: () => 1,
+		clearTimeout: () => {},
+		setInterval: () => 1,
+		PerformanceObserver: undefined,
+		URL: { createObjectURL: () => "blob:x", revokeObjectURL: () => {} },
+		Blob: function () {},
+		brd: { objectsList: [1, 2, 3], groups: { a: 1 } },
+		allAnnotations: { images: { "0001": { annotations: [{}] }, "0002": { annotations: [] } } },
+		imIndices: ["a", "b", "c", "d"]
+	};
+	sandbox.window = sandbox;
+	vm.createContext(sandbox);
+	vm.runInContext(src, sandbox);
+
+	t("AnnoPerf.fetchP95 available when perf off", typeof sandbox.AnnoPerf.fetchP95 === "function");
+	const samples = [40, 50, 60, 70, 80, 200, 90, 55];
+	for (const ms of samples) {
+		const start = now;
+		const p = sandbox.fetch("https://example-pod.proxy.runpod.net/families/x/status", { method: "GET" });
+		now = start + ms;
+		await p;
+	}
+	t("RTT samples recorded", sandbox.AnnoPerf._fetchMs.length === samples.length);
+	const beforeClientPerf = sandbox.AnnoPerf._fetchMs.length;
+	await sandbox.fetch("https://example-pod.proxy.runpod.net/client-perf", { method: "POST", body: "{}" });
+	t("client-perf excluded from RTT window", sandbox.AnnoPerf._fetchMs.length === beforeClientPerf);
+	const meta = sandbox.AnnoPerf.health();
+	t("health includes fetch_p95_ms", meta.fetch_p95_ms != null && meta.fetch_p95_ms >= 80);
+	t("health uses im_indices", meta.im_indices === 4);
+	t("health heap_mb present", meta.heap_mb != null && meta.heap_mb >= 40);
+	t("health objects/groups", meta.objects === 3 && meta.groups === 1);
+	t("health annotated count", meta.annotated === 1);
+	t("AnnoPerf.fetchP95 matches", sandbox.AnnoPerf.fetchP95() === meta.fetch_p95_ms);
+}
+
 /* ---- perflog syntax + ?perf=1 still records locally ---- */
 {
 	const src = read("js/perflog.js");
@@ -286,10 +362,159 @@ function extract(src, startRe, endRe) {
 	t("summary has drag_move kind", !!sum["drag:drag_move"] || !!sum.drag_move || Object.keys(sum).some((k) => k.indexOf("drag") >= 0));
 }
 
+/* ---- admin Υγεία Χρηστών formatting / rendering ---- */
+{
+	const src = read("js/admin.js");
+	t("admin health tab loader present", /perf-summary\?window_sec=600/.test(src));
+	t("admin stops health poll when hidden", /stopHealthTimer/.test(src) && /visibilitychange/.test(src));
+	t("admin handles missing perf-summary (404)", /r\.status === 404/.test(src) && /0\.7\.8\+/.test(src));
+
+	const html = read("admin.html");
+	t("admin.html has Υγεία Χρηστών tab", /data-tab="health"/.test(html) && /Υγεία Χρηστών/.test(html));
+	t("admin.html has best-practices tips", /Οδηγίες για annotators/.test(html) && /Hardware Acceleration/.test(html));
+	t("admin cache bust bumped", /admin\.js\?v=9/.test(html) && /admin\.css\?v=5/.test(html));
+
+	const localStore = {
+		"annotool.server.url": "https://example-pod.proxy.runpod.net",
+		"annotool.server.token": "tok",
+		"annotool.server.user": JSON.stringify({ username: "dimitris", role: "admin" })
+	};
+	const fetches = [];
+	const sandbox = {
+		console,
+		Date,
+		Math,
+		JSON,
+		Object,
+		Array,
+		String,
+		Number,
+		Boolean,
+		isFinite,
+		parseInt,
+		encodeURIComponent,
+		Promise,
+		location: { hostname: "localhost", search: "", href: "http://localhost/admin.html" },
+		document: null,
+		window: {},
+		localStorage: {
+			getItem: (k) => (Object.prototype.hasOwnProperty.call(localStore, k) ? localStore[k] : null),
+			setItem: (k, v) => { localStore[k] = String(v); },
+			removeItem: (k) => { delete localStore[k]; }
+		},
+		fetch: (url, init) => {
+			fetches.push({ url, init });
+			if (String(url).endsWith("/auth/me")) {
+				return Promise.resolve({
+					ok: true, status: 200,
+					text: async () => JSON.stringify({ username: "dimitris", role: "admin" })
+				});
+			}
+			if (String(url).includes("/admin/users")) {
+				return Promise.resolve({ ok: true, status: 200, text: async () => "[]" });
+			}
+			if (String(url).includes("/admin/perf-summary")) {
+				return Promise.resolve({
+					ok: true, status: 200,
+					text: async () => JSON.stringify({
+						window_sec: 600,
+						generated_at: "2026-12-12T18:50:00Z",
+						server: { version: "0.7.8", loop_lag_ms_p95: 1.2, req_p95_ms: 42, inflight: 0, rss_mb: 310.5, status: "ok" },
+						users: [{
+							user: "anna", status: "warn", cause: "network", cause_label: "Δίκτυο",
+							tip: "Έλεγξε Wi-Fi / VPN", last_seen_sec: 14, client_version: "46",
+							browser: { longtasks_count: 1, max_longtask_ms: 220, slow_timers_count: 0, max_timer_ms: 0, max_drag_ms: 18, heap_mb: 145.2, objects: 42, groups: 1, annotated: 310, im_indices: 1200, ann_kb: 420 },
+							network: { client_fetch_p95_ms: 420, server_req_p95_ms: 28, req_count: 64 }
+						}]
+					})
+				});
+			}
+			return Promise.resolve({ ok: true, status: 200, text: async () => "{}" });
+		},
+		setTimeout: () => 1,
+		clearTimeout: () => {},
+		setInterval: () => 1,
+		clearInterval: () => {},
+		alert: () => {},
+		confirm: () => false,
+		prompt: () => null
+	};
+	const dom = {
+		hidden: false,
+		visibilityState: "visible",
+		body: {},
+		_els: {},
+		querySelector(sel) {
+			if (!this._els[sel]) {
+				const el = {
+					hidden: false,
+					textContent: "",
+					innerHTML: "",
+					value: "",
+					checked: sel === "#healthAuto",
+					classList: { toggle() {}, add() {}, remove() {} },
+					style: {},
+					addEventListener() {},
+					querySelector() { return null; },
+					querySelectorAll() { return []; },
+					reset() {}
+				};
+				if (sel === "#url") el.value = "https://example-pod.proxy.runpod.net";
+				this._els[sel] = el;
+			}
+			return this._els[sel];
+		},
+		querySelectorAll(sel) {
+			if (sel === "nav button") {
+				return ["users", "families", "health", "activity", "jobs", "storage"].map((tab) => ({
+					getAttribute: (a) => (a === "data-tab" ? tab : null),
+					classList: { toggle() {} },
+					addEventListener() {}
+				}));
+			}
+			if (sel === "[data-pane]") return [];
+			return [];
+		},
+		addEventListener() {},
+		createElement() { return { style: {}, appendChild() {}, innerHTML: "" }; }
+	};
+	sandbox.document = dom;
+	sandbox.window = sandbox;
+	vm.createContext(sandbox);
+	vm.runInContext(src, sandbox);
+
+	t("AnnoAdminPerf helpers exported", !!sandbox.AnnoAdminPerf && typeof sandbox.AnnoAdminPerf.fmtSec === "function");
+	t("fmtSec formats seconds", sandbox.AnnoAdminPerf.fmtSec(14) === "14s πριν");
+	t("statusLabel warn → Προσοχή", sandbox.AnnoAdminPerf.statusLabel("warn") === "Προσοχή");
+	t("statusLabel bad → Κολλάει", sandbox.AnnoAdminPerf.statusLabel("bad") === "Κολλάει");
+	t("badge includes badge-ok", /badge-ok/.test(sandbox.AnnoAdminPerf.badge("ok")));
+	const net = sandbox.AnnoAdminPerf.netCell({
+		network: { client_fetch_p95_ms: 420, server_req_p95_ms: 28, req_count: 64 }
+	});
+	t("net cell shows client vs server p95", /420/.test(net) && /28/.test(net) && /64/.test(net));
+
+	sandbox.AnnoAdminPerf.render({
+		window_sec: 600,
+		generated_at: "2026-12-12T18:50:00Z",
+		server: { version: "0.7.8", loop_lag_ms_p95: 1.2, req_p95_ms: 42, inflight: 0, rss_mb: 310.5, status: "ok" },
+		users: [{
+			user: "anna", status: "warn", cause: "network", cause_label: "Δίκτυο",
+			tip: "Έλεγξε Wi-Fi / VPN", last_seen_sec: 14, client_version: "46",
+			browser: { longtasks_count: 1, max_longtask_ms: 220, max_drag_ms: 18, heap_mb: 145.2, objects: 42, groups: 1 },
+			network: { client_fetch_p95_ms: 420, server_req_p95_ms: 28, req_count: 64 }
+		}]
+	});
+	const srvHtml = dom.querySelector("#healthServer").innerHTML;
+	const tblHtml = dom.querySelector("#healthTbl").innerHTML;
+	t("render shows server version", /0\.7\.8/.test(srvHtml));
+	t("render shows anna + tip", /anna/.test(tblHtml) && /Wi-Fi/.test(tblHtml));
+	t("render shows cause label", /Δίκτυο/.test(tblHtml));
+}
+
 /* ---- cache bust bumped ---- */
 {
 	const html = read("index.html");
-	t("perflog cache bust bumped", /perflog\.js\?v=2/.test(html));
+	t("perflog cache bust bumped", /perflog\.js\?v=3/.test(html));
 	t("webannotool cache bust bumped", /webannotool\.js\?v=45/.test(html));
 	t("livehud cache bust bumped", /livehud\.js\?v=29/.test(html));
 	t("livesync cache bust bumped", /livesync\.js\?v=32/.test(html));
