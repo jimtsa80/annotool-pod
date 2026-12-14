@@ -124,6 +124,7 @@
 	}
 
 	function useHitsMetric() {
+		return;	// hits are no longer shown in the UI
 		if (metric === "hits") return;
 		metric = "hits";
 		try { localStorage.setItem(METRIC_KEY, "hits"); } catch (e) {}
@@ -468,7 +469,7 @@
 		row.state = state;
 		row.pct = pct;
 		row.hint = hint;
-		row.other = metric === "hits" ? (fmt(row.boxes) + " τετράγωνα") : ("hits " + fmt(row.hits));
+		row.other = metric === "hits" ? (fmt(row.boxes) + " τετράγωνα") : "";
 		return row;
 	}
 
@@ -512,7 +513,7 @@
 	function updateRow(el, row) {
 		el.querySelector(".combo-name").textContent = row.brand + " | " + row.location;
 		el.querySelector(".combo-num").textContent = row.target ? (fmt(row.value) + " / " + fmt(row.target)) : fmt(row.value);
-		var sub = row.hint ? (row.hint + " · " + row.other) : row.other;
+		var sub = row.hint ? (row.other ? row.hint + " · " + row.other : row.hint) : row.other;
 		el.querySelector(".combo-sub").textContent = sub;
 		var rateEl = el.querySelector(".combo-rate");
 		if (rateEl) {
@@ -683,7 +684,7 @@
 			for (var i = 0; i < rows.length; i++) { boxes += rows[i].boxes; hits += rows[i].hits; }
 			numEl.textContent = rows.length ? fmt(metric === "hits" ? hits : boxes) : "";
 			hintEl.textContent = rows.length
-				? ((lockedCount ? ("κρατημένα " + lockedCount + " · ") : "") + (metric === "hits" ? (fmt(boxes) + " τετράγωνα") : ("hits " + fmt(hits))))
+				? ((lockedCount ? ("κρατημένα " + lockedCount + " · ") : "") + (metric === "hits" ? (fmt(boxes) + " τετράγωνα") : ""))
 				: (lockedCount ? ("κρατημένα " + lockedCount) : "");
 			bar.className = "";
 			return;
@@ -693,7 +694,7 @@
 		numEl.textContent = row.target ? (fmt(row.value) + " / " + fmt(row.target)) : fmt(row.value);
 		var unit = metric === "hits" ? "hits" : "τετράγωνα";
 		var hereBit = row.here ? (" · εδώ " + row.here) : "";
-		hintEl.textContent = (lockedCount ? ("κρατημένα " + lockedCount + " · ") : "") + (row.hint ? row.hint + " · " : "") + unit + " · " + row.other + hereBit;
+		hintEl.textContent = (lockedCount ? ("κρατημένα " + lockedCount + " · ") : "") + (row.hint ? row.hint + " · " : "") + unit + (row.other ? " · " + row.other : "") + hereBit;
 		if (row.target) {
 			bar.className = "on";
 			bar.querySelector("i").style.width = row.pct + "%";
@@ -797,7 +798,7 @@
 	}
 
 	function setMetric(next) {
-		metric = next === "hits" ? "hits" : "boxes";
+		metric = "boxes";
 		try { localStorage.setItem(METRIC_KEY, metric); } catch (e) {}
 		var buttons = document.querySelectorAll("#comboMetric button");
 		for (var i = 0; i < buttons.length; i++) {
@@ -907,7 +908,7 @@
 		var location = (ann.tpoint || "").trim();
 		var hits = parseInt(ann.hits, 10) || 0;
 		if (!brand && !location) return { text: "NULL", empty: true };
-		return { text: (brand || "—") + "|" + (location || "—") + "|" + hits, empty: false };
+		return { text: (brand || "—") + "|" + (location || "—"), empty: false };
 	}
 
 	function ensureCaptionLayer() {
@@ -1747,7 +1748,7 @@
 	function init() {
 		var savedMetric = "";
 		try { savedMetric = localStorage.getItem(METRIC_KEY) || ""; } catch (e) {}
-		metric = savedMetric === "hits" ? "hits" : "boxes";
+		metric = "boxes";	// hits are no longer shown in the UI
 		try { sortBySize = localStorage.getItem(SORT_KEY) === "size"; } catch (e) {}
 		var sortBtn = document.getElementById("comboSortSize");
 		if (sortBtn) sortBtn.classList.toggle("on", sortBySize);

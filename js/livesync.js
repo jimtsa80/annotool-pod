@@ -2202,7 +2202,7 @@
 
 	function chipText(poly) {
 		var ann = poly.annotation || {};
-		var text = (ann.brand || "—") + " · " + (ann.tpoint || "—") + " · " + (ann.hits || 1);
+		var text = (ann.brand || "—") + " · " + (ann.tpoint || "—");
 		if (typeof poly._liveConf === "number") {
 			var pct = poly._liveConf <= 1 ? Math.round(poly._liveConf * 100) : Math.round(poly._liveConf);
 			text += " · " + pct + "%";

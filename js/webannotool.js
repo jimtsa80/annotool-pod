@@ -928,7 +928,7 @@ activeCluster = "",
 				this.infobox.rendNode.style.backgroundColor = "red", 
 				this.infobox.rendNode.style.padding = "2px") : 
 				(
-					a = a + " :: " + b + " :: " + d, 
+					a = a + " :: " + b, 
 					// a = group + " :: " + a + " :: " + b + " :: " + d, 
 					this.infobox.setText('<span style="color:black;font-size:14px;">' + a + "</span>"), 
 					this.infobox.rendNode.style.backgroundColor = "#eee", 
