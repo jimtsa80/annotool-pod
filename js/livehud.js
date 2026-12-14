@@ -295,8 +295,32 @@
 	}
 
 	function notifyTrainLocks() {
-		if (!window.AnnoSync) return;
-		try { if (AnnoSync.noteChange) AnnoSync.noteChange(); } catch (e) {}
+		if (window.AnnoSync) {
+			try { if (AnnoSync.noteChange) AnnoSync.noteChange(); } catch (e) {}
+		}
+		// Server mode: serversync.js sends the list to the server (per-user padlock, server 0.7.15+)
+		if (window.AnnoServerTrainLocks && AnnoServerTrainLocks.changed) {
+			try { AnnoServerTrainLocks.changed(trainExcluded()); } catch (e2) {}
+		}
+	}
+
+	function sameClasses(a, b) {
+		var x = (a || []).map(classOfKey).sort(), y = (b || []).map(classOfKey).sort();
+		return x.join("\n") === y.join("\n");
+	}
+
+	// list from the server (/state or GET excluded-classes): brand|location names -> this project's locks
+	function applyServerTrainExcluded(list) {
+		if (!Array.isArray(list) || !isLocalMode()) return false;
+		var keys = [], i, key;
+		for (i = 0; i < list.length; i++) {
+			key = keyOfClass(list[i]);
+			if (key && keys.indexOf(key) === -1) keys.push(key);
+		}
+		if (hasTrainLockEntry() && sameClasses(keys, trainLocksForProject())) return false;
+		setTrainLocks(keys, true);
+		refresh();
+		return true;
 	}
 
 	function setTrainLocks(list, quiet) {
@@ -1943,6 +1967,8 @@
 		requestRetrain: requestRetrain,
 		retrainRequest: retrainRequestForProject,
 		adoptTrainExcluded: adoptTrainExcluded,
+		applyServerTrainExcluded: applyServerTrainExcluded,
+		hasTrainLockEntry: hasTrainLockEntry,
 		clearExposurePlan: clearExposurePlan,
 		openPanel: function () { setPanel(true); },
 		setCaptions: setCaptions,
