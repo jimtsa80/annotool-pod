@@ -2107,7 +2107,7 @@
 			group: ann.group || "",
 			brand: ann.brand || "",
 			tpoint: (typeof tpointText === "function") ? tpointText(ann.tpoint || "") : (ann.tpoint || ""),
-			hits: (typeof instanceHits === "function") ? instanceHits(ann) : (parseInt(ann.hits, 10) >= 1 ? parseInt(ann.hits, 10) : 1)
+			hits: 1
 		};
 		poly._liveSuggest = true;
 		poly._liveConf = (typeof annotationConfidence === "function") ? annotationConfidence(ann) : null;

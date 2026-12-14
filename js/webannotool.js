@@ -142,7 +142,7 @@ function applySelectedBrandLocation() {
 		a[e].annotation.group = group;
 		a[e].annotation.brand = brand;
 		a[e].annotation.tpoint = c;
-		a[e].annotation.hits = (same && keepHits >= 1) ? keepHits : autoAnnoHits(brand, c);
+		a[e].annotation.hits = 1;
 		if (wasEmpty) nullAnnoFlag--;
 		dehighlightAllObj();
 	}
@@ -767,7 +767,7 @@ function carryStickyBoxes(fromName) {
 			group: ann.group || "",
 			brand: ann.brand || "",
 			tpoint: tpointText(ann.tpoint),
-			hits: ann.hits,
+			hits: 1,
 			timestamp: now
 		};
 		made.push(poly);
@@ -1527,7 +1527,7 @@ function snapshotEndPresetFromBoard() {
         d.annotation.group = e.group;
         d.annotation.brand = e.brand;
         d.annotation.tpoint = e.tpoint;
-        d.annotation.hits = e.hits;
+        d.annotation.hits = 1;
         if (e.locked) d.annotation.locked = true;
         x.push(d);
     }
@@ -2297,7 +2297,7 @@ function createPreset(x) {
 			d.annotation.group = e.group;
 			d.annotation.brand = e.brand;
 			d.annotation.tpoint = e.tpoint;
-			d.annotation.hits = e.hits;
+			d.annotation.hits = 1;
 			a.push(d)
 			new Noty({ type: 'success', theme: 'mint', layout: 'bottomRight',  text: 'η μνήμη αποθηκεύτηκε στο <b>: '+x+'</b>',  progressBar: false, timeout: 1000 }).show()
 		}
@@ -2377,7 +2377,7 @@ function storeD(a) {
 			d.annotation.group = e.group;
 			d.annotation.brand = e.brand;
 			d.annotation.tpoint = e.tpoint;
-			d.annotation.hits = e.hits;
+			d.annotation.hits = 1;
 			if (e.locked) d.annotation.locked = true;	// R-locked: pasted at the same spot, still locked
 			x.push(d)
     }
@@ -2400,7 +2400,7 @@ function pastePreset(a) {
         e.annotation.group = d.group;
         e.annotation.brand = d.brand;
         e.annotation.tpoint = tpointText(d.tpoint);
-        e.annotation.hits = d.hits;
+        e.annotation.hits = 1;
         e.annotation.timestamp = new Date().toISOString();
         if (d.locked) {
             e.annotation.locked = true;
@@ -2430,7 +2430,7 @@ function pasteLastPreset(a) {
 		e.annotation.group = d.group;
         e.annotation.brand = d.brand;
         e.annotation.tpoint = tpointText(d.tpoint);
-        e.annotation.hits = d.hits;
+        e.annotation.hits = 1;
         e.annotation.timestamp = new Date().toISOString();
         if (d.locked) {
             e.annotation.locked = true;

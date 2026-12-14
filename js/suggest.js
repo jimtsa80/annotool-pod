@@ -902,7 +902,7 @@
 			group: group,
 			brand: brand,
 			tpoint: tpoint,
-			hits: keepHits >= 1 ? keepHits : usualHits(brand, tpoint),
+			hits: 1,
 			editing: true
 		};
 		typed = "";
@@ -934,8 +934,7 @@
 		poly.annotation.group = quick.group;
 		poly.annotation.brand = quick.brand;
 		poly.annotation.tpoint = quick.tpoint;
-		if (same && keepHits >= 1) poly.annotation.hits = keepHits;
-		else poly.annotation.hits = quick.hits || usualHits(quick.brand, quick.tpoint) || 1;
+		poly.annotation.hits = 1;	// any label set/change gives hits=1
 		if (!poly.annotation.timestamp) poly.annotation.timestamp = new Date().toISOString();
 		if (wasEmpty && typeof nullAnnoFlag !== "undefined") nullAnnoFlag--;
 		selectCombo(quick.group, quick.brand, quick.tpoint);

@@ -242,10 +242,7 @@ $(window).bind('mousewheel', function(e){
 	) {
 		e.preventDefault();
 		function polyHits(poly, brand, tpoint) {
-			var h = parseInt(poly && poly.annotation && poly.annotation.hits, 10);
-			if (h >= 1) return h;
-			if (typeof autoAnnoHits === "function") return autoAnnoHits(brand, tpoint);
-			return 1;
+			return 1;	// any label set/change gives hits=1; hits are counted at export
 		}
 		if ( e.originalEvent.wheelDelta > 0 ) {
 			a = highlighted;
