@@ -20,7 +20,7 @@
 	<link rel="stylesheet" href="css/libs/buttons.dataTables.min.css" />
 	<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Didact+Gothic&amp;subset=greek">
 	<link rel="stylesheet" href="css/webannotool.min.css?v=3" rel="stylesheet">
-	<link rel="stylesheet" href="css/livehud.css?v=19">
+	<link rel="stylesheet" href="css/livehud.css?v=20">
 	<link rel="stylesheet" href="css/video.css" id="workspace-css">
 	<link rel="stylesheet" href="css/modern.css?v=42">
 <link rel="stylesheet" href="css/server.css?v=7">
@@ -441,6 +441,7 @@
 		<div id="comboEditAsk"></div>
 		<div id="comboTargetHint"></div>
 		<div id="comboPinHint">Το <b>κράτα</b> τα αφήνει πάνω στη λίστα. Δεν αλλάζει ποιες εικόνες βλέπεις.</div>
+		<div id="comboTrainHint"></div>
 		<div id="comboList"></div>
 		<div id="comboEmpty">Ακόμα δεν υπάρχει κανένας συνδυασμός.</div>
 		<div id="comboPanelFoot">Οι εικόνες διαλέγονται από το πλαίσιο πάνω: ψάξε, τσέκαρε όσους θες, ή πάτα όλες οι εικόνες. Ο στόχος μένει αποθηκευμένος σε αυτό το project.</div>
@@ -451,6 +452,7 @@
 			<button type="button" id="mapPanelClose" title="κλείσιμο">×</button>
 		</div>
 		<div id="mapPanelWhen"></div>
+		<div id="mapDropAsk" role="alertdialog" aria-live="polite"></div>
 		<div id="mapList"></div>
 		<div id="mapEmpty">Ο trainer δεν έχει στείλει ακόμα mAP50.</div>
 		<div id="mapPanelFoot">πράσινο από 0.98 · κίτρινο 0.80–0.98 · κόκκινο κάτω από 0.80</div>
@@ -462,10 +464,10 @@
 		try { return localStorage.getItem("annotool.noTraining") === "1"; } catch (e) { return false; }
 	};
 	</script>
-	<script type="text/javascript" src="js/livehud.js?v=30"></script>
+	<script type="text/javascript" src="js/livehud.js?v=31"></script>
 	<script type="text/javascript" src="js/suggest.js?v=23"></script>
 	<script type="text/javascript" src="js/serversync.js?v=16"></script>
-	<script type="text/javascript" src="js/livesync.js?v=34"></script>
+	<script type="text/javascript" src="js/livesync.js?v=35"></script>
 	<script type="text/javascript" src="js/resetmode.js?v=1"></script>
 	<script type="text/javascript" src="js/anno.js?v=4"></script>
 	<script>
