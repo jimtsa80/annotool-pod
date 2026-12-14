@@ -260,6 +260,8 @@
 	}
 
 	function usualHits(brand, tpoint) {
+		// New boxes always start with hits=1; hits are counted at export.
+		return 1;
 		var counts = {};
 		function add(ann) {
 			if (!ann) return;
