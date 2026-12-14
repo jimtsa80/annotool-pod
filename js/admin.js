@@ -419,15 +419,83 @@
 		if (st === "ok") return "ΟΚ";
 		if (st === "warn") return "Προσοχή";
 		if (st === "bad") return "Κολλάει";
+		if (st === "idle") return "Αδρανής";
 		return st || "—";
 	}
 	function healthBadge(st) {
-		var cls = st === "ok" ? "badge-ok" : st === "warn" ? "badge-warn" : st === "bad" ? "badge-bad" : "badge-warn";
+		var cls = st === "ok" ? "badge-ok" : st === "warn" ? "badge-warn" : st === "bad" ? "badge-bad" : st === "idle" ? "badge-idle" : "badge-warn";
 		return '<span class="badge ' + cls + '">' + esc(healthStatusLabel(st)) + "</span>";
 	}
 	function healthCauseClass(cause) {
-		if (cause === "browser" || cause === "network" || cause === "server" || cause === "ok") return "cause-" + cause;
+		if (cause === "browser" || cause === "network" || cause === "server" || cause === "ok" || cause === "idle") return "cause-" + cause;
 		return "cause-ok";
+	}
+	/* Per-user status (same rules as server 0.7.13 perfstats.classify, used as-is for older servers).
+	   A row is judged ONLY by that user's numbers; loop lag is server-wide and shown once in the top bar.
+	   user server p95: warn >= 400, bad >= 1000 ms
+	   network: warn client p95 >= 700 and (client − server) >= 500; bad client p95 >= 1500 and gap >= 1000 ms
+	   browser: longtask >= 250/600 ms or >= 3/10 count, drag >= 80/200 ms, heap >= 700/1200 MB
+	   no annotator requests in the window → «Αδρανής» (unless browser problem or badly slow fetches)
+	   loop lag p95: warn >= 50, bad >= 150 ms (top bar only) */
+	var HEALTH_TIPS = {
+		browser: "Κόλλημα στον browser του χρήστη — προτείνετε F5 refresh, κλείσιμο άλλων tabs, ρεύμα (όχι Battery Saver) και Hardware Acceleration.",
+		network: "Αργή σύνδεση χρήστη (ο server απαντά γρήγορα) — έλεγχος Wi-Fi/καλωδίου ή VPN.",
+		server: "Επιβάρυνση στον server — έλεγχος pod/CPU ή ταυτόχρονων βαριών ενεργειών.",
+		ok: "", idle: ""
+	};
+	var HEALTH_CAUSE_LABELS = { ok: "ΟΚ", browser: "Browser / PC", network: "Δίκτυο", server: "Server", idle: "Αδρανής" };
+	function healthNum(v) {
+		return v == null || v === "" || !isFinite(Number(v)) ? null : Number(v);
+	}
+	function healthGap(u) {
+		var n = (u && u.network) || {};
+		var g = healthNum(n.gap_ms);
+		if (g != null) return g;
+		var c = healthNum(n.client_fetch_p95_ms);
+		if (c == null) return null;
+		return Math.max(0, c - (healthNum(n.server_req_p95_ms) || 0));
+	}
+	function healthLagStatus(s) {
+		s = s || {};
+		if (s.loop_lag_status === "ok" || s.loop_lag_status === "warn" || s.loop_lag_status === "bad") return s.loop_lag_status;
+		var l = healthNum(s.loop_lag_ms_p95) || 0;
+		return l >= 150 ? "bad" : l >= 50 ? "warn" : "ok";
+	}
+	function healthClassify(u) {
+		var b = (u && u.browser) || {}, n = (u && u.network) || {};
+		var lt = healthNum(b.max_longtask_ms) || 0, ltc = healthNum(b.longtasks_count) || 0, drag = healthNum(b.max_drag_ms) || 0;
+		var heap = healthNum(b.heap_mb), fetch = healthNum(n.client_fetch_p95_ms), sreq = healthNum(n.server_req_p95_ms);
+		var reqs = healthNum(n.req_count) || 0, gap = healthGap(u);
+		var bad = {
+			server: sreq != null && sreq >= 1000,
+			browser: lt >= 600 || ltc >= 10 || drag >= 200 || (heap != null && heap >= 1200),
+			network: fetch != null && fetch >= 1500 && gap >= 1000
+		};
+		var warn = {
+			server: sreq != null && sreq >= 400,
+			browser: lt >= 250 || ltc >= 3 || drag >= 80 || (heap != null && heap >= 700),
+			network: fetch != null && fetch >= 700 && gap >= 500 && reqs > 0
+		};
+		var order = ["server", "browser", "network"], i;
+		for (i = 0; i < 3; i++) if (bad[order[i]]) return { status: "bad", cause: order[i] };
+		for (i = 0; i < 3; i++) if (warn[order[i]]) return { status: "warn", cause: order[i] };
+		return reqs > 0 ? { status: "ok", cause: "ok" } : { status: "idle", cause: "idle" };
+	}
+	function healthUserView(u, s) {
+		u = u || {};
+		var v;
+		if (s && s.status_model === "per-user-v2" && u.status) {
+			v = { status: u.status, cause: u.cause || "ok", label: u.cause_label || HEALTH_CAUSE_LABELS[u.cause] || "", tip: u.tip || "" };
+		} else {
+			/* server < 0.7.13 stamps its own server-wide status on every row: re-derive from this user's numbers */
+			v = healthClassify(u);
+			v.label = HEALTH_CAUSE_LABELS[v.cause] || "";
+			v.tip = HEALTH_TIPS[v.cause] || "";
+			var lag = healthNum(s && s.loop_lag_ms_p95) || 0, gap = healthGap(u);
+			if (v.cause === "network" && gap != null && lag >= 50)
+				v.tip += " Μέρος της διαφοράς client−server (" + Math.round(gap) + " ms) μπορεί να είναι αναμονή στον server (loop lag p95 " + Math.round(lag) + " ms).";
+		}
+		return v;
 	}
 	function healthFmtSec(sec) {
 		if (sec == null || sec === "" || !isFinite(Number(sec))) return "—";
@@ -467,8 +535,10 @@
 	function healthNetCell(u) {
 		var n = u.network || {};
 		var maxLine = healthSlowestLine("max:", u.slowest_path, u.slowest_ms, "slowestUser");
+		var gap = healthGap(u);
 		return '<span class="num">client p95 ' + esc(healthFmtMs(n.client_fetch_p95_ms)) +
 			"<br>server p95 " + esc(healthFmtMs(n.server_req_p95_ms)) +
+			(gap != null ? '<br><span class="gap" title="client p95 − server p95: δίκτυο, proxy, κατέβασμα απάντησης και αναμονή στο loop του server">κενό ' + esc(healthFmtMs(gap)) + "</span>" : "") +
 			(maxLine ? "<br>" + maxLine : "") +
 			"<br>reqs " + esc(n.req_count != null ? n.req_count : "—") + "</span>";
 	}
@@ -481,30 +551,42 @@
 		}
 		var s = d.server || {};
 		var slowSrv = healthSlowestLine("slowest:", s.slowest_path, s.slowest_ms, "metric slowest");
+		var lagSt = healthLagStatus(s);
 		srvEl.innerHTML =
 			healthBadge(s.status) +
 			'<span class="metric">server <b>v' + esc(s.version || "?") + "</b></span>" +
-			'<span class="metric">loop lag p95 <b>' + esc(healthFmtMs(s.loop_lag_ms_p95)) + "</b></span>" +
+			'<span class="metric lag lag-' + lagSt + '" title="κοινό για όλους τους χρήστες: πόσο αργεί ο server να πιάσει νέο request (ΟΚ &lt; 50 ms, Προσοχή &lt; 150 ms)">loop lag p95 <b>' +
+				esc(healthFmtMs(s.loop_lag_ms_p95)) + "</b></span>" +
 			'<span class="metric">req p95 <b>' + esc(healthFmtMs(s.req_p95_ms)) + "</b></span>" +
 			(slowSrv || "") +
 			'<span class="metric">inflight <b>' + esc(s.inflight != null ? s.inflight : "—") + "</b></span>" +
 			'<span class="metric">RSS <b>' + esc(s.rss_mb != null ? healthFmtNum(s.rss_mb, 1) + " MB" : "—") + "</b></span>" +
-			'<span class="hint">παράθυρο ' + esc(d.window_sec || "?") + "s · " + esc(d.generated_at ? fmt(d.generated_at) : "") + "</span>";
-		var users = d.users || [];
+			'<span class="hint">παράθυρο ' + esc(d.window_sec || "?") + "s · " + esc(d.generated_at ? fmt(d.generated_at) : "") + "</span>" +
+			'<span class="hint healthLegend">Η κατάσταση κάθε χρήστη βγαίνει μόνο από τα δικά του νούμερα· το loop lag είναι κοινό και φαίνεται μόνο εδώ (μετράει μέσα στο «κενό» client−server).</span>';
+		var rank = { bad: 0, warn: 1, ok: 2, idle: 3 };
+		var users = (d.users || []).map(function (u, i) { return { u: u, v: healthUserView(u, s), i: i }; });
+		users.sort(function (a, b) {
+			var ra = rank[a.v.status] != null ? rank[a.v.status] : 1, rb = rank[b.v.status] != null ? rank[b.v.status] : 1;
+			return ra - rb || a.i - b.i;
+		});
+		users = users.map(function (x) { x.u._view = x.v; return x.u; });
 		table(tbl, [
 			["Χρήστης", function (u) {
 				return "<b>" + esc(u.user || "?") + "</b><br><span class=\"hint\">" + esc(healthFmtSec(u.last_seen_sec)) +
 					(u.client_version ? " · client " + esc(u.client_version) : "") + "</span>";
 			}],
 			["Κατάσταση", function (u) {
-				return healthBadge(u.status) + ' <span class="cause ' + healthCauseClass(u.cause) + '">' +
-					esc(u.cause_label || u.cause || "") + "</span>";
+				var v = u._view || healthUserView(u, s);
+				if (v.status === "idle") return healthBadge("idle");
+				return healthBadge(v.status) + ' <span class="cause ' + healthCauseClass(v.cause) + '">' +
+					esc(v.label || v.cause || "") + "</span>";
 			}],
 			["Browser / PC", healthBrowserCell],
 			["Δίκτυο vs Server", healthNetCell],
 			["Οδηγία", function (u) {
-				var tip = u.tip || "";
-				if (u.status === "ok" && !tip) return '<span class="healthTip empty">—</span>';
+				var v = u._view || healthUserView(u, s);
+				var tip = v.tip || "";
+				if ((v.status === "ok" || v.status === "idle") && !tip) return '<span class="healthTip empty">—</span>';
 				return '<span class="healthTip' + (tip ? "" : " empty") + '">' + esc(tip || "—") + "</span>";
 			}]
 		], users);
@@ -648,6 +730,10 @@
 		netCell: healthNetCell,
 		slowestLine: healthSlowestLine,
 		render: renderHealth,
-		causeClass: healthCauseClass
+		causeClass: healthCauseClass,
+		classify: healthClassify,
+		userView: healthUserView,
+		gap: healthGap,
+		lagStatus: healthLagStatus
 	};
 })();

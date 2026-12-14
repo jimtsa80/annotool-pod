@@ -372,7 +372,7 @@ function extract(src, startRe, endRe) {
 	const html = read("admin.html");
 	t("admin.html has Υγεία Χρηστών tab", /data-tab="health"/.test(html) && /Υγεία Χρηστών/.test(html));
 	t("admin.html has best-practices tips", /Οδηγίες για annotators/.test(html) && /Hardware Acceleration/.test(html));
-	t("admin cache bust bumped", /admin\.js\?v=10/.test(html) && /admin\.css\?v=6/.test(html));
+	t("admin cache bust bumped", /admin\.js\?v=11/.test(html) && /admin\.css\?v=7/.test(html));
 
 	const localStore = {
 		"annotool.server.url": "https://example-pod.proxy.runpod.net",
@@ -512,7 +512,7 @@ function extract(src, startRe, endRe) {
 	sandbox.AnnoAdminPerf.render({
 		window_sec: 600,
 		generated_at: "2026-12-12T18:50:00Z",
-		server: { version: "0.7.8", loop_lag_ms_p95: 1.2, req_p95_ms: 42, inflight: 0, rss_mb: 310.5, status: "ok" },
+		server: { version: "0.7.13", loop_lag_ms_p95: 1.2, req_p95_ms: 42, inflight: 0, rss_mb: 310.5, status: "ok", status_model: "per-user-v2" },
 		users: [{
 			user: "anna", status: "warn", cause: "network", cause_label: "Δίκτυο",
 			tip: "Έλεγξε Wi-Fi / VPN", last_seen_sec: 14, client_version: "46",
@@ -522,7 +522,7 @@ function extract(src, startRe, endRe) {
 	});
 	const srvHtml = dom.querySelector("#healthServer").innerHTML;
 	const tblHtml = dom.querySelector("#healthTbl").innerHTML;
-	t("render shows server version", /0\.7\.8/.test(srvHtml));
+	t("render shows server version", /0\.7\.13/.test(srvHtml));
 	t("render omits server slowest when missing", !/slowest:/.test(srvHtml));
 	t("render shows anna + tip", /anna/.test(tblHtml) && /Wi-Fi/.test(tblHtml));
 	t("render shows cause label", /Δίκτυο/.test(tblHtml));
@@ -547,6 +547,33 @@ function extract(src, startRe, endRe) {
 	t("render shows server slowest next to req p95", /req p95[\s\S]*slowest:[\s\S]*NZ-Rugby/.test(srvSlowHtml));
 	t("render server slowest has title", /title="GET \/families\/NZ-Rugby\/status"/.test(srvSlowHtml));
 	t("render user row shows max slowest", /max:/.test(tblSlowHtml) && /380 ms/.test(tblSlowHtml));
+
+	/* ---- per-user status: the 2026-12-14 12:19 snapshot from a 0.7.12 server (status stamped on every row) ---- */
+	const P = sandbox.AnnoAdminPerf;
+	const stamp = { status: "bad", cause: "server", cause_label: "Server", tip: "Επιβάρυνση στον server — έλεγχος pod/CPU ή ταυτόχρονων βαριών ενεργειών." };
+	const mk = (user, cli, srv, reqs, extra) => Object.assign({ user, last_seen_sec: 1, client_version: "46",
+		browser: { longtasks_count: 2, max_longtask_ms: 646, max_drag_ms: 0, heap_mb: 20 },
+		network: { client_fetch_p95_ms: cli, server_req_p95_ms: srv, req_count: reqs } }, stamp, extra || {});
+	const old = { version: "0.7.12", loop_lag_ms_p95: 169, req_p95_ms: 48.5, inflight: 0, rss_mb: 1042.7, status: "bad" };
+	const fanis = mk("fanis", 978, 180, 200, { browser: { longtasks_count: 2, max_longtask_ms: 100, max_drag_ms: 0, heap_mb: 20 } });
+	const george = mk("george", 276, null, 0, { browser: { longtasks_count: 0, max_longtask_ms: 0, max_drag_ms: 0, heap_mb: 6 } });
+	const vf = P.userView(fanis, old), vg = P.userView(george, old);
+	t("old server: fast user not labelled server", vf.cause !== "server");
+	t("old server: fanis = warn network (gap 798 ms)", vf.status === "warn" && vf.cause === "network" && P.gap(fanis) === 798);
+	t("old server: network tip notes loop lag share", /loop lag p95 169 ms/.test(vf.tip));
+	t("old server: reqs 0 → Αδρανής", vg.status === "idle" && P.statusLabel("idle") === "Αδρανής" && /badge-idle/.test(P.badge("idle")));
+	t("old server: own slow server p95 still server", P.userView(mk("x", 1300, 1200, 50), old).cause === "server");
+	t("old server: browser problem kept", P.userView(mk("y", 300, 50, 50), old).cause === "browser");
+	t("lag status derived from p95 when missing", P.lagStatus(old) === "bad" && P.lagStatus({ loop_lag_ms_p95: 60 }) === "warn" && P.lagStatus({ loop_lag_ms_p95: 10 }) === "ok");
+	const v2 = Object.assign({}, old, { status_model: "per-user-v2", loop_lag_status: "bad" });
+	t("v2 server: row status used as sent", P.userView(Object.assign({}, fanis, { status: "ok", cause: "ok", cause_label: "ΟΚ", tip: "" }), v2).status === "ok");
+	P.render({ window_sec: 600, generated_at: "2026-12-14T10:19:03Z", server: old, users: [george, fanis] });
+	const oldTbl = dom.querySelector("#healthTbl").innerHTML, oldSrv = dom.querySelector("#healthServer").innerHTML;
+	t("render: no row says server for the snapshot", !/cause-server/.test(oldTbl));
+	t("render: george shows Αδρανής", /Αδρανής/.test(oldTbl));
+	t("render: idle sorted after active", oldTbl.indexOf("fanis") < oldTbl.indexOf("george"));
+	t("render: gap shown", /κενό 798 ms/.test(oldTbl));
+	t("render: loop lag coloured separately", /lag-bad/.test(oldSrv) && /healthLegend/.test(oldSrv));
 }
 
 /* ---- cache bust bumped ---- */
@@ -557,6 +584,9 @@ function extract(src, startRe, endRe) {
 	t("livehud cache bust bumped", /livehud\.js\?v=29/.test(html));
 	t("livesync cache bust bumped", /livesync\.js\?v=32/.test(html));
 	t("suggest cache bust bumped", /suggest\.js\?v=21/.test(html));
+	const admin = read("admin.html");
+	t("admin.js cache bust bumped", /js\/admin\.js\?v=11/.test(admin));
+	t("admin.css cache bust bumped", /css\/admin\.css\?v=7/.test(admin));
 }
 
 console.log("\n" + ok + " assertions passed");

@@ -53,11 +53,18 @@ code { background: #eef2f5; padding: 0 3px; }
 .badge-ok { background: #d6efe6; color: #0c6b5c; }
 .badge-warn { background: #fdf0c8; color: #7a5a00; }
 .badge-bad { background: #f8d7d3; color: #9b2c20; }
+.badge-idle { background: #eceff2; color: #667; }
 .cause { font-weight: 600; }
 .cause-browser { color: #9b2c20; }
 .cause-network { color: #7a5a00; }
 .cause-server { color: #1f7eb0; }
 .cause-ok { color: #0c6b5c; }
+.cause-idle { color: #889; }
+.healthBar .lag-ok b { color: #0c6b5c; }
+.healthBar .lag-warn b { color: #7a5a00; }
+.healthBar .lag-bad b { color: #9b2c20; }
+.healthBar .healthLegend { flex-basis: 100%; }
+#healthTbl .gap { color: #556; }
 .healthTip { max-width: 280px; color: #5a3a00; background: #fff8e6; padding: 2px 6px; border-radius: 3px; }
 .healthTip.empty { background: transparent; color: #99a; }
 .healthTips summary { cursor: pointer; font-weight: 600; }
