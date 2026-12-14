@@ -275,9 +275,9 @@
 	// unlocked: a project with no entry trains everything. null = never set in this browser.
 	var trainLockMemory = {};
 
+	// Training padlock is available in Local and Server mode; hidden only with "Χωρίς εκπαίδευση".
 	function isLocalMode() {
-		if (window.AnnoNoTraining && window.AnnoNoTraining()) return false;
-		return !(window.AnnoServerMode && window.AnnoServerMode());
+		return !(window.AnnoNoTraining && window.AnnoNoTraining());
 	}
 
 	function trainLocksForProject() {
