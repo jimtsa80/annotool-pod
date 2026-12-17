@@ -88,17 +88,26 @@
 		<h3>Κατανομή</h3>
 		<table id="storBreak"></table>
 		<h3>Ανά project</h3>
+		<p id="storProjCtl">
+			<label>Family: <select id="storFamilyFilter"><option value="">Όλες οι families</option></select></label>
+			<button type="button" id="storSelAll">Όλα</button>
+			<button type="button" id="storSelNone">Κανένα</button>
+			<button type="button" id="storSelReclaim">Μόνο με ανακτήσιμα</button>
+			<span id="storSelCount"></span>
+		</p>
 		<table id="storProj"></table>
 		<p>
 			<label><input type="checkbox" id="storRej" checked> απορριφθέντα μοντέλα</label>
-			<label><input type="checkbox" id="storOrphan" checked> ορφανά blobs</label>
+			<label><input type="checkbox" id="storRuns" checked> training runs (work/runs)</label>
+			<label><input type="checkbox" id="storOrphan"> ορφανά blobs (αργό σκανάρισμα)</label>
 		</p>
 		<p>
+			<button id="storQuickClean">Γρήγορος καθαρισμός</button>
 			<button id="storPreview">Προεπισκόπηση καθαρισμού</button>
 			<button id="storClean" class="danger">Καθαρισμός</button>
 			<span id="storMsg"></span>
 		</p>
-		<p class="hint">Σβήνει μόνο εικόνες που δεν έχουν ελεγχθεί (και δεν χρησιμοποιούνται από reviewed καρέ ή το seed pool), ορφανά αρχεία, και απορριφθέντα .pt. Τα best.pt / prev.pt / seed.pt και οι reviewed εικόνες μένουν.</p>
+		<p class="hint">Σβήνει μόνο εικόνες που δεν έχουν ελεγχθεί (και δεν χρησιμοποιούνται από reviewed καρέ ή το seed pool), ορφανά αρχεία, και απορριφθέντα .pt και τα training runs (work/runs). Ο «Γρήγορος καθαρισμός» σβήνει μόνο απορριφθέντα μοντέλα και training runs, χωρίς εικόνες projects. Τα best.pt / prev.pt / seed.pt και οι reviewed εικόνες μένουν.</p>
 	</section>
 </main>
 <script src="js/admin.js?v=11"></script>

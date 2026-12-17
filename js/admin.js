@@ -334,82 +334,159 @@
 		api("POST", "/families/" + encodeURIComponent(b.getAttribute("data-stop")) + "/stop").then(loadJobs, fail);
 	});
 
+	var storData = null;
+	var storSel = {};  // pid -> checked; default unchecked (safer, faster)
+
+	function storScanned() { return !storData || storData.blobs_scanned !== false; }
+	function storVisibleRows() {
+		return Array.prototype.filter.call($("#storProj").querySelectorAll("tr"), function (tr) {
+			return tr.querySelector("input[data-pid]") && !tr.hidden;
+		});
+	}
+	function updateStorSelCount() {
+		var boxes = $("#storProj").querySelectorAll("input[data-pid]"), n = 0, frames = 0;
+		var byId = {};
+		((storData && storData.projects) || []).forEach(function (p) { byId[String(p.id)] = p; });
+		Array.prototype.forEach.call(boxes, function (i) {
+			if (!i.checked) return;
+			n++;
+			var p = byId[i.getAttribute("data-pid")];
+			if (p) frames += Number(p.reclaimable_count) || 0;
+		});
+		$("#storSelCount").textContent = "Επιλεγμένα: " + n + " projects (" + frames + " ανακτήσιμα καρέ)";
+		var reclaim = ((storData && storData.projects) || []).filter(function (p) { return p.reclaimable_count > 0; }).length;
+		$("#storSelReclaim").textContent = "Μόνο με ανακτήσιμα (" + reclaim + ")";
+	}
 	function selectedProjectIds() {
-		var all = $("#storProj") ? $("#storProj").querySelectorAll("input[data-pid]") : [];
 		var ids = [];
-		Array.prototype.forEach.call(all, function (i) { if (i.checked) ids.push(Number(i.getAttribute("data-pid"))); });
-		if (!all.length) return "all";
-		if (ids.length === all.length) return "all";
+		Array.prototype.forEach.call($("#storProj").querySelectorAll("input[data-pid]"), function (i) {
+			if (i.checked) ids.push(Number(i.getAttribute("data-pid")));
+		});
 		return ids;
 	}
 	function cleanupBody(dry) {
-		var projects = selectedProjectIds();
+		var ids = selectedProjectIds();
 		return {
-			projects: projects.length === 0 ? null : projects,
+			projects: ids.length ? ids : null,
 			rejected_weights: $("#storRej").checked,
+			training_runs: $("#storRuns").checked,
 			orphan_blobs: $("#storOrphan").checked,
 			dry_run: !!dry
 		};
 	}
 	function cleanupSummary(r) {
+		var runs = r.training_runs_deleted || 0;
 		return fmtBytes(r.freed_bytes) + " (" + (r.blobs_deleted || 0) + " εικόνες, " +
 			(r.rejected_weights_deleted || 0) + " απορριφθέντα μοντέλα, " +
+			runs + " training runs" +
+			((r.training_runs_skipped_busy || []).length ? ", " + r.training_runs_skipped_busy.length + " runs σε εκπαίδευση παραλείφθηκαν" : "") + ", " +
 			(r.orphans_deleted || 0) + " ορφανά)";
+	}
+	function renderStorProjects() {
+		var d = storData || {}, scanned = storScanned();
+		var fam = $("#storFamilyFilter").value;
+		var rows = (d.projects || []).slice().sort(function (a, b) {
+			return (b.reclaimable_count || 0) - (a.reclaimable_count || 0) || (b.frames || 0) - (a.frames || 0);
+		});
+		table($("#storProj"), [
+			["", function (p) {
+				return '<input type="checkbox" data-pid="' + esc(p.id) + '"' + (storSel[String(p.id)] ? " checked" : "") + ">";
+			}],
+			["family", "family"],
+			["project", "name"],
+			["καρέ", "frames"],
+			["reviewed", "reviewed"],
+			["εικόνες", function (p) { return scanned ? esc(fmtBytes(p.blob_bytes)) : "—"; }],
+			["ανακτήσιμα", function (p) {
+				if (!scanned) return esc(p.reclaimable_count || 0) + " καρέ";
+				return esc(fmtBytes(p.reclaimable_bytes)) + (p.reclaimable_count ? " (" + esc(p.reclaimable_count) + ")" : "");
+			}]
+		], rows);
+		var trs = $("#storProj").querySelectorAll("tr");
+		rows.forEach(function (p, k) {
+			var tr = trs[k + 1];
+			if (tr) tr.hidden = !!fam && p.family !== fam;
+		});
+		updateStorSelCount();
 	}
 	function loadStorage() {
 		return api("GET", "/admin/storage").then(function (d) {
+			storData = d;
 			var disk = d.disk || {}, used = disk.used || 0, total = disk.total || 1;
 			var pct = Math.min(100, Math.max(0, used / total * 100));
 			$("#storDisk").innerHTML = "<p>Χρησιμοποιούνται <b>" + esc(fmtBytes(used)) + "</b> από " +
 				esc(fmtBytes(total)) + " · ελεύθερα " + esc(fmtBytes(disk.free)) +
 				" (" + esc(pct.toFixed(1)) + "%)</p>" +
 				'<div class="bar"><span' + (pct >= 80 ? ' class="warn"' : "") + ' style="width:' + pct.toFixed(1) + '%"></span></div>';
-			var br = d.breakdown || {}, rows = [
-				{ k: "Εικόνες (blobs)", v: br.blobs },
+			var br = d.breakdown || {}, scanned = storScanned(), fast = "— (γρήγορη προβολή)";
+			var rows = [
+				{ k: "Εικόνες (blobs)", v: br.blobs, fast: !scanned },
 				{ k: "Ενεργά μοντέλα (best/prev/seed)", v: br.weights },
 				{ k: "Απορριφθέντα μοντέλα", v: br.rejected_weights },
+				{ k: "Training runs (work/runs)", v: br.training_runs },
 				{ k: "Βάση", v: br.db },
-				{ k: "Άλλα (runs, predictions, …)", v: br.other }
+				{ k: "Άλλα (predictions, …)", v: br.other, fastOther: !scanned }
 			];
 			table($("#storBreak"), [
 				["είδος", "k"],
 				["αρχεία", function (r) { return esc((r.v && r.v.count) || 0); }],
-				["μέγεθος", function (r) { return esc(fmtBytes(r.v && r.v.bytes)); }]
+				["μέγεθος", function (r) { return r.fast ? fast : esc(fmtBytes(r.v && r.v.bytes)); }]
 			], rows);
-			var prev = {};
-			Array.prototype.forEach.call(document.querySelectorAll("#storProj input[data-pid]"), function (i) {
-				prev[i.getAttribute("data-pid")] = i.checked;
-			});
-			var hadPrev = Object.keys(prev).length > 0;
-			table($("#storProj"), [
-				["", function (p) {
-					var on = !hadPrev || prev[String(p.id)] !== false;
-					return '<input type="checkbox" data-pid="' + esc(p.id) + '"' + (on ? " checked" : "") + ">";
-				}],
-				["family", "family"],
-				["project", "name"],
-				["καρέ", "frames"],
-				["reviewed", "reviewed"],
-				["εικόνες", function (p) { return esc(fmtBytes(p.blob_bytes)); }],
-				["ανακτήσιμα", function (p) { return esc(fmtBytes(p.reclaimable_bytes)) + (p.reclaimable_count ? " (" + esc(p.reclaimable_count) + ")" : ""); }]
-			], d.projects || []);
+			var sel = $("#storFamilyFilter"), cur = sel.value;
+			var fams = [];
+			(d.projects || []).forEach(function (p) { if (p.family && fams.indexOf(p.family) < 0) fams.push(p.family); });
+			fams.sort(function (a, b) { return a.localeCompare(b, "el"); });
+			sel.innerHTML = '<option value="">Όλες οι families</option>' + fams.map(function (f) {
+				return '<option value="' + esc(f) + '">' + esc(f) + "</option>";
+			}).join("");
+			sel.value = fams.indexOf(cur) >= 0 ? cur : "";
+			renderStorProjects();
 			$("#storMsg").textContent = "";
 		});
 	}
-	function runCleanup(dry) {
-		var body = cleanupBody(dry);
+	function runCleanup(dry, body) {
+		body = body || cleanupBody(dry);
 		return api("POST", "/admin/storage/cleanup", body).then(function (r) {
 			$("#storMsg").textContent = (dry ? "Προεπισκόπηση: θα ελευθερωθούν " : "Καθαρίστηκαν ") + cleanupSummary(r);
 			return r;
 		});
 	}
 	$("#storReload").addEventListener("click", function () { loadStorage().catch(fail); });
+	$("#storProj").addEventListener("change", function (e) {
+		var i = e.target;
+		if (!i || !i.getAttribute || !i.getAttribute("data-pid")) return;
+		storSel[i.getAttribute("data-pid")] = i.checked;
+		updateStorSelCount();
+	});
+	$("#storFamilyFilter").addEventListener("change", renderStorProjects);
+	function storSelectVisible(mode) {
+		storVisibleRows().forEach(function (tr) {
+			var i = tr.querySelector("input[data-pid]"), pid = i.getAttribute("data-pid");
+			var p = ((storData && storData.projects) || []).filter(function (x) { return String(x.id) === pid; })[0];
+			var on = mode === "all" ? true : mode === "none" ? false : !!(p && p.reclaimable_count > 0);
+			i.checked = on;
+			storSel[pid] = on;
+		});
+		updateStorSelCount();
+	}
+	$("#storSelAll").addEventListener("click", function () { storSelectVisible("all"); });
+	$("#storSelNone").addEventListener("click", function () { storSelectVisible("none"); });
+	$("#storSelReclaim").addEventListener("click", function () { storSelectVisible("reclaim"); });
 	$("#storPreview").addEventListener("click", function () { runCleanup(true).catch(fail); });
 	$("#storClean").addEventListener("click", function () {
 		runCleanup(true).then(function (r) {
 			if (!r.freed_bytes) { alert("Δεν υπάρχει τίποτα για καθαρισμό."); return; }
 			if (!confirm("Θα ελευθερωθούν " + cleanupSummary(r) + ". Συνέχεια;")) return;
 			return runCleanup(false).then(function () { return loadStorage(); });
+		}).catch(fail);
+	});
+	$("#storQuickClean").addEventListener("click", function () {
+		var body = { projects: null, rejected_weights: true, training_runs: true, orphan_blobs: false, dry_run: true };
+		runCleanup(true, body).then(function (r) {
+			if (!r.freed_bytes) { alert("Δεν υπάρχει τίποτα για γρήγορο καθαρισμό."); return; }
+			if (!confirm("Γρήγορος καθαρισμός (απορριφθέντα μοντέλα + training runs, χωρίς εικόνες projects). Θα ελευθερωθούν " + cleanupSummary(r) + ". Συνέχεια;")) return;
+			body.dry_run = false;
+			return runCleanup(false, body).then(function () { return loadStorage(); });
 		}).catch(fail);
 	});
 
