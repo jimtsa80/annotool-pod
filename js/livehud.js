@@ -63,14 +63,29 @@
 		catch (e) { return {}; }
 	}
 
+	var targetsMem = {};
+
+	function copyMap(obj) {
+		var out = {}, k;
+		if (!obj || typeof obj !== "object") return out;
+		for (k in obj) if (Object.prototype.hasOwnProperty.call(obj, k)) out[k] = obj[k];
+		return out;
+	}
+
 	function targetsForProject() {
-		var all = loadJson(TARGETS_KEY);
-		return all[projectKey()] || {};
+		var pk = projectKey();
+		if (!Object.prototype.hasOwnProperty.call(targetsMem, pk)) {
+			var all = loadJson(TARGETS_KEY);
+			targetsMem[pk] = copyMap(all[pk]);
+		}
+		return targetsMem[pk];
 	}
 
 	function replaceTargets(map) {
+		var pk = projectKey();
+		targetsMem[pk] = copyMap(map);
 		var all = loadJson(TARGETS_KEY);
-		all[projectKey()] = map || {};
+		all[pk] = targetsMem[pk];
 		try { localStorage.setItem(TARGETS_KEY, JSON.stringify(all)); }
 		catch (e) {}
 	}
@@ -152,7 +167,10 @@
 		var all = loadJson(TARGETS_KEY);
 		var keys = relatedProjectKeys();
 		var i;
-		for (i = 0; i < keys.length; i++) delete all[keys[i]];
+		for (i = 0; i < keys.length; i++) {
+			delete all[keys[i]];
+			delete targetsMem[keys[i]];
+		}
 		try { localStorage.setItem(TARGETS_KEY, JSON.stringify(all)); }
 		catch (e) {}
 	}
@@ -236,11 +254,13 @@
 	}
 
 	function setTarget(key, value) {
-		var all = loadJson(TARGETS_KEY);
 		var pk = projectKey();
-		if (!all[pk]) all[pk] = {};
-		if (value === "" || value === null || isNaN(value)) delete all[pk][key];
-		else all[pk][key] = value;
+		var cur = targetsForProject();
+		if (value === "" || value === null || isNaN(value)) delete cur[key];
+		else cur[key] = value;
+		targetsMem[pk] = cur;
+		var all = loadJson(TARGETS_KEY);
+		all[pk] = cur;
 		try { localStorage.setItem(TARGETS_KEY, JSON.stringify(all)); }
 		catch (e) {}
 	}
@@ -1694,11 +1714,24 @@
 			refresh();
 			this.blur();
 		});
-		$("#comboList").on("change", ".combo-target", function () {
-			var key = $(this).closest(".combo-row")[0]._comboKey;
+		$("#comboList").on("input", ".combo-target", function () {
+			var row = $(this).closest(".combo-row")[0];
+			if (!row || !row._comboKey) return;
 			var raw = $.trim(this.value);
-			setTarget(key, raw === "" ? "" : (parseInt(raw, 10) || 0));
+			setTarget(row._comboKey, raw === "" ? "" : (parseInt(raw, 10) || 0));
+		});
+		$("#comboList").on("change", ".combo-target", function () {
+			var row = $(this).closest(".combo-row")[0];
+			if (!row || !row._comboKey) return;
+			var raw = $.trim(this.value);
+			setTarget(row._comboKey, raw === "" ? "" : (parseInt(raw, 10) || 0));
 			refresh();
+		});
+		$("#comboList").on("keydown", ".combo-target", function (e) {
+			if (e.key === "Enter" || e.keyCode === 13) {
+				e.preventDefault();
+				this.blur();
+			}
 		});
 		$("#comboPanel").on("mousewheel DOMMouseScroll wheel", function (e) {
 			e.stopPropagation();
