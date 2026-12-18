@@ -265,17 +265,24 @@
 		catch (e) {}
 	}
 
+	var locksMem = {};
+
 	function locksForProject() {
-		var all = loadJson(LOCK_KEY);
-		var list = all[projectKey()];
-		return Array.isArray(list) ? list : [];
+		var pk = projectKey();
+		if (!Object.prototype.hasOwnProperty.call(locksMem, pk)) {
+			var stored = loadJson(LOCK_KEY)[pk];
+			locksMem[pk] = Array.isArray(stored) ? stored.slice() : [];
+		}
+		return locksMem[pk].slice();
 	}
 
 	function setLocks(list) {
-		var all = loadJson(LOCK_KEY);
 		var pk = projectKey();
-		if (!list || !list.length) delete all[pk];
-		else all[pk] = list;
+		var clean = Array.isArray(list) ? list.slice() : [];
+		locksMem[pk] = clean;
+		var all = loadJson(LOCK_KEY);
+		if (!clean.length) delete all[pk];
+		else all[pk] = clean;
 		try { localStorage.setItem(LOCK_KEY, JSON.stringify(all)); }
 		catch (e) {}
 	}
@@ -298,17 +305,24 @@
 		return out;
 	}
 
+	var viewsMem = {};
+
 	function viewsForProject() {
-		var all = loadJson(VIEW_KEY);
-		var list = all[projectKey()];
-		return Array.isArray(list) ? list : [];
+		var pk = projectKey();
+		if (!Object.prototype.hasOwnProperty.call(viewsMem, pk)) {
+			var stored = loadJson(VIEW_KEY)[pk];
+			viewsMem[pk] = Array.isArray(stored) ? stored.slice() : [];
+		}
+		return viewsMem[pk].slice();
 	}
 
 	function setViews(list) {
-		var all = loadJson(VIEW_KEY);
 		var pk = projectKey();
-		if (!list || !list.length) delete all[pk];
-		else all[pk] = list;
+		var clean = Array.isArray(list) ? list.slice() : [];
+		viewsMem[pk] = clean;
+		var all = loadJson(VIEW_KEY);
+		if (!clean.length) delete all[pk];
+		else all[pk] = clean;
 		try { localStorage.setItem(VIEW_KEY, JSON.stringify(all)); }
 		catch (e) {}
 	}
