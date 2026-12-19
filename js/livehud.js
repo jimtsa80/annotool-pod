@@ -9,6 +9,8 @@
 	var OPEN_KEY = "annotool.comboPanelOpen";
 	var POS_KEY = "annotool.comboPanelPos";
 	var SORT_KEY = "annotool.comboSort";
+	var TRAIN_LOCK_KEY = "annotool.comboTrainLocks";
+	var RETRAIN_KEY = "annotool.retrainRequest";
 
 	var metric = "boxes";
 	var query = "";
@@ -295,6 +297,146 @@
 		setLocks(list);
 	}
 
+	// Training lock (padlock). A locked combo stays out of the training; its boxes are
+	// never touched (still on the board, in the exports and in the project). Default is
+	// unlocked: a project with no entry trains everything. null = never set in this browser.
+	var trainLockMemory = {};
+
+	// Training padlock is available in Local and Server mode; hidden only with "Χωρίς εκπαίδευση".
+	function isLocalMode() {
+		return !(window.AnnoNoTraining && window.AnnoNoTraining());
+	}
+
+	function trainLocksForProject() {
+		var pk = projectKey();
+		if (!Object.prototype.hasOwnProperty.call(trainLockMemory, pk)) {
+			var stored = loadJson(TRAIN_LOCK_KEY)[pk];
+			trainLockMemory[pk] = Array.isArray(stored) ? stored.slice() : null;
+		}
+		return (trainLockMemory[pk] || []).slice();
+	}
+
+	function hasTrainLockEntry() {
+		trainLocksForProject();
+		return trainLockMemory[projectKey()] !== null;
+	}
+
+	function notifyTrainLocks() {
+		if (window.AnnoSync) {
+			try { if (AnnoSync.noteChange) AnnoSync.noteChange(); } catch (e) {}
+		}
+		// Server mode: serversync.js sends the list to the server (per-user padlock, server 0.7.15+)
+		if (window.AnnoServerTrainLocks && AnnoServerTrainLocks.changed) {
+			try { AnnoServerTrainLocks.changed(trainExcluded()); } catch (e2) {}
+		}
+	}
+
+	function sameClasses(a, b) {
+		var x = (a || []).map(classOfKey).sort(), y = (b || []).map(classOfKey).sort();
+		return x.join("\n") === y.join("\n");
+	}
+
+	// list from the server (/state or GET excluded-classes): brand|location names -> this project's locks
+	function applyServerTrainExcluded(list) {
+		if (!Array.isArray(list) || !isLocalMode()) return false;
+		var keys = [], i, key;
+		for (i = 0; i < list.length; i++) {
+			key = keyOfClass(list[i]);
+			if (key && keys.indexOf(key) === -1) keys.push(key);
+		}
+		if (hasTrainLockEntry() && sameClasses(keys, trainLocksForProject())) return false;
+		setTrainLocks(keys, true);
+		refresh();
+		return true;
+	}
+
+	function setTrainLocks(list, quiet) {
+		var pk = projectKey();
+		trainLockMemory[pk] = (list || []).slice();
+		try {
+			var all = loadJson(TRAIN_LOCK_KEY);
+			all[pk] = trainLockMemory[pk].slice();
+			localStorage.setItem(TRAIN_LOCK_KEY, JSON.stringify(all));
+		}
+		catch (e) {}
+		if (!quiet) notifyTrainLocks();
+	}
+
+	function classOfKey(key) {
+		var parts = String(key).split(SEP);
+		return (parts[0] || "").trim() + "|" + parts.slice(1).join(SEP).trim();
+	}
+
+	function keyOfClass(name) {
+		var text = String(name || ""), at = text.indexOf("|");
+		if (at < 0) return "";
+		return comboKey(text.slice(0, at).trim(), text.slice(at + 1).trim());
+	}
+
+	function trainExcluded() {
+		if (!isLocalMode()) return [];
+		return trainLocksForProject().map(classOfKey);
+	}
+
+	function toggleTrainLock(key) {
+		var list = trainLocksForProject();
+		var at = list.indexOf(key);
+		if (at >= 0) list.splice(at, 1);
+		else list.push(key);
+		setTrainLocks(list);
+	}
+
+	function setTrainLocked(name, on) {
+		var key = keyOfClass(name);
+		if (!key) return false;
+		var list = trainLocksForProject();
+		var at = list.indexOf(key);
+		if (on && at < 0) list.push(key);
+		else if (!on && at >= 0) list.splice(at, 1);
+		else return false;
+		setTrainLocks(list);
+		refresh();
+		return true;
+	}
+
+	function requestRetrain() {
+		var all = loadJson(RETRAIN_KEY);
+		all[projectKey()] = String(Date.now()) + "-" + Math.random().toString(36).slice(2, 8);
+		try { localStorage.setItem(RETRAIN_KEY, JSON.stringify(all)); }
+		catch (e) {}
+		notifyTrainLocks();
+		return all[projectKey()];
+	}
+
+	function retrainRequestForProject() {
+		var value = loadJson(RETRAIN_KEY)[projectKey()];
+		return value ? String(value) : "";
+	}
+
+	// a fresh browser picks the locks up from annotool_live.json, but never overrides its own choice
+	function adoptTrainExcluded(list, nonce) {
+		if (!Array.isArray(list) || hasTrainLockEntry()) return;
+		var keys = [], i, key;
+		for (i = 0; i < list.length; i++) {
+			key = keyOfClass(list[i]);
+			if (key && keys.indexOf(key) === -1) keys.push(key);
+		}
+		setTrainLocks(keys, true);
+		if (nonce && !retrainRequestForProject()) {
+			var all = loadJson(RETRAIN_KEY);
+			all[projectKey()] = String(nonce);
+			try { localStorage.setItem(RETRAIN_KEY, JSON.stringify(all)); }
+			catch (e) {}
+		}
+	}
+
+	function trainLockSvg(on) {
+		return '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+			'<rect x="5" y="11" width="14" height="10" rx="2"></rect>' +
+			(on ? '<path d="M8 11V7a4 4 0 0 1 8 0v4"></path>' : '<path d="M8 11V7a4 4 0 0 1 7.6-1.8"></path>') +
+			'</svg>';
+	}
+
 	function viewCombos() {
 		var list = viewsForProject();
 		var out = [], i, parts;
@@ -537,7 +679,7 @@
 		el.innerHTML =
 			'<div class="combo-bar"></div>' +
 			'<div class="combo-main"><input class="combo-sel" type="checkbox" title="διάλεξε"><span class="combo-name"></span><span class="combo-num"></span>' +
-			'<button type="button" class="combo-ren" title="μετονομασία">\u270E</button><button type="button" class="combo-del" title="σβήσιμο αυτού του συνδυασμού">\u2715</button></div>' +
+			'<button type="button" class="combo-trainlock" aria-pressed="false"></button><button type="button" class="combo-ren" title="μετονομασία">\u270E</button><button type="button" class="combo-del" title="σβήσιμο αυτού του συνδυασμού">\u2715</button></div>' +
 			'<div class="combo-meta"><span class="combo-here"></span><span class="combo-rate"></span><span class="combo-sub"></span>' +
 			'<label class="combo-pin-label" title="μένει πάνω στη λίστα των συνδυασμών"><input class="combo-pin" type="checkbox"> κράτα</label>' +
 			'<label class="combo-target-label">στόχος <input class="combo-target" type="number" min="0" step="1"></label></div>';
@@ -575,6 +717,23 @@
 		el.classList.toggle("is-locked", held);
 		var pin = el.querySelector(".combo-pin");
 		if (pin && document.activeElement !== pin) pin.checked = held;
+		var tl = el.querySelector(".combo-trainlock");
+		if (tl) {
+			var local = isLocalMode();
+			var tHeld = local && trainLocksForProject().indexOf(row.key) !== -1;
+			var tMark = local ? (tHeld ? "1" : "0") : "-";
+			el.classList.toggle("is-trainlocked", tHeld);
+			if (tl.getAttribute("data-state") !== tMark) {
+				tl.setAttribute("data-state", tMark);
+				tl.style.display = local ? "" : "none";
+				tl.innerHTML = trainLockSvg(tHeld);
+				tl.setAttribute("aria-pressed", tHeld ? "true" : "false");
+				tl.title = tHeld
+					? "κλειδωμένος: δεν μπαίνει στο training (τα κουτιά μένουν) · πάτα για ξεκλείδωμα"
+					: "μπαίνει στο training · πάτα για λουκέτο (εκτός training, τα κουτιά μένουν)";
+				tl.setAttribute("aria-label", tl.title);
+			}
+		}
 		var q = query.trim();
 		var matchesQuery = comboSearchMatches(row.brand, row.location, q);
 		el.style.display = (held || matchesQuery) ? "" : "none";
@@ -614,6 +773,13 @@
 		if (count) {
 			var lockedCount = locksForProject().length;
 			count.textContent = lockedCount ? (lockedCount + " κρατημένα") : (rows.length ? (rows.length + "") : "");
+		}
+		var trainHint = document.getElementById("comboTrainHint");
+		if (trainHint) {
+			var tLocal = isLocalMode(), tCount = trainLocksForProject().length;
+			trainHint.style.display = tLocal ? "block" : "none";
+			trainHint.textContent = "Λουκέτο: ο κλειδωμένος συνδυασμός δεν μπαίνει στο training. Τα κουτιά του μένουν και βγαίνουν κανονικά στο export." +
+				(tCount ? (" Κλειδωμένοι: " + tCount + ".") : "");
 		}
 		var clearBtn = document.getElementById("comboLockClear");
 		if (clearBtn) clearBtn.classList.toggle("on", locksForProject().length > 0);
@@ -1104,20 +1270,21 @@
 	}
 
 	function storesSnapshot() {
-		return { targets: cloneJson(targetsForProject()), locks: locksForProject().slice(), views: viewsForProject() };
+		return { targets: cloneJson(targetsForProject()), locks: locksForProject().slice(), views: viewsForProject(), trainLocks: hasTrainLockEntry() ? trainLocksForProject() : null };
 	}
 
 	function storesRestore(s) {
 		replaceTargets(s.targets);
 		setLocks(s.locks);
 		setViews(s.views);
+		if (s.trainLocks) setTrainLocks(s.trainLocks);
 	}
 
 	function storeHasKey(set) {
-		var t = targetsForProject(), l = locksForProject(), v = viewsForProject(), k;
+		var t = targetsForProject(), l = locksForProject(), v = viewsForProject(), tl = trainLocksForProject(), k;
 		for (k in set) {
 			if (!set.hasOwnProperty(k)) continue;
-			if (t[k] != null || l.indexOf(k) !== -1 || v.indexOf(k) !== -1) return true;
+			if (t[k] != null || l.indexOf(k) !== -1 || v.indexOf(k) !== -1 || tl.indexOf(k) !== -1) return true;
 		}
 		return false;
 	}
@@ -1163,15 +1330,17 @@
 	}
 
 	function dropFromStores(keys) {
-		var t = cloneJson(targetsForProject()), l = locksForProject().slice(), v = viewsForProject(), i, at;
+		var t = cloneJson(targetsForProject()), l = locksForProject().slice(), v = viewsForProject(), tl = trainLocksForProject(), i, at;
 		for (i = 0; i < keys.length; i++) {
 			delete t[keys[i]];
 			at = l.indexOf(keys[i]); if (at >= 0) l.splice(at, 1);
 			at = v.indexOf(keys[i]); if (at >= 0) v.splice(at, 1);
+			at = tl.indexOf(keys[i]); if (at >= 0) tl.splice(at, 1);
 		}
 		replaceTargets(t);
 		setLocks(l);
 		setViews(v);
+		if (hasTrainLockEntry()) setTrainLocks(tl);
 	}
 
 	function deleteCombos(keys) {
@@ -1321,7 +1490,7 @@
 		});
 		if (p.board.length && typeof brd !== "undefined" && brd && brd.update) brd.update();
 		// targets / pins / views follow the new name when nothing locked stays behind under the old one
-		var t = cloneJson(targetsForProject()), l = locksForProject().slice(), v = viewsForProject();
+		var t = cloneJson(targetsForProject()), l = locksForProject().slice(), v = viewsForProject(), tl = trainLocksForProject();
 		keys.forEach(function (k) {
 			var nk = newKeyFor(k, brandIn, locIn), at, at2;
 			if (nk === k || (p.perKey[k] && p.perKey[k].locked)) return;
@@ -1330,8 +1499,11 @@
 			if (at >= 0) { if (l.indexOf(nk) === -1) l[at] = nk; else l.splice(at, 1); }
 			at2 = v.indexOf(k);
 			if (at2 >= 0) { if (v.indexOf(nk) === -1) v[at2] = nk; else v.splice(at2, 1); }
+			var at3 = tl.indexOf(k);
+			if (at3 >= 0) { if (tl.indexOf(nk) === -1) tl[at3] = nk; else tl.splice(at3, 1); }
 		});
 		replaceTargets(t); setLocks(l); setViews(v);
+		if (hasTrainLockEntry()) setTrainLocks(tl);
 		refreshSideLists();
 		persistEdit(live);
 		selected = {};
@@ -1716,6 +1888,15 @@
 			watchedKey = this._comboKey || "";
 			refresh();
 		});
+		$("#comboList").on("click", ".combo-trainlock", function (e) {
+			e.stopPropagation();
+			var row = $(this).closest(".combo-row")[0];
+			if (row && row._comboKey && isLocalMode()) {
+				toggleTrainLock(row._comboKey);
+				refresh();
+			}
+			this.blur();
+		});
 		$("#comboList").on("change", ".combo-pin", function (e) {
 			e.stopPropagation();
 			var row = $(this).closest(".combo-row")[0];
@@ -1831,6 +2012,14 @@
 
 	window.AnnoLive = {
 		refresh: refresh,
+		isLocalMode: isLocalMode,
+		trainExcluded: trainExcluded,
+		setTrainLocked: setTrainLocked,
+		requestRetrain: requestRetrain,
+		retrainRequest: retrainRequestForProject,
+		adoptTrainExcluded: adoptTrainExcluded,
+		applyServerTrainExcluded: applyServerTrainExcluded,
+		hasTrainLockEntry: hasTrainLockEntry,
 		clearExposurePlan: clearExposurePlan,
 		openPanel: function () { setPanel(true); },
 		setCaptions: setCaptions,

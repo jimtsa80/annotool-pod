@@ -1156,7 +1156,7 @@
 			key = normClass(brand + "|" + location);
 			if (seen[key]) return;
 			seen[key] = true;
-			out.push({ label: brand + " | " + location, key: key });
+			out.push({ label: brand + " | " + location, key: key, raw: brand + "|" + location });
 		}
 		images = (typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) || {};
 		for (name in images) {
@@ -1177,7 +1177,7 @@
 		return out;
 	}
 
-	function mapRows(doc) {
+	function mapRowsBase(doc) {
 		var scores = classMapRows(doc);
 		var byName = {}, i, row, known, key, hit, rows = [];
 		for (i = 0; i < scores.length; i++) byName[normClass(scores[i].name)] = scores[i];
@@ -1186,6 +1186,7 @@
 			hit = byName[known[i].key];
 			rows.push({
 				label: known[i].label,
+				cls: known[i].raw,
 				score: hit ? hit.score : null,
 				instances: hit ? hit.instances : null,
 				frames: hit ? hit.frames : null
@@ -1198,6 +1199,7 @@
 			if (!byName[key]) continue;
 			rows.push({
 				label: prettyClass(scores[i].name),
+				cls: String(scores[i].name),
 				score: scores[i].score,
 				instances: scores[i].instances,
 				frames: scores[i].frames
@@ -1212,8 +1214,30 @@
 		return rows;
 	}
 
+	function mapLocalMode() {
+		return !!(window.AnnoLive && AnnoLive.isLocalMode && AnnoLive.isLocalMode());
+	}
+
+	// rows + the training padlock state; locked combos with no box left still get their row so they can be unlocked
+	function mapRows(doc) {
+		var rows = mapRowsBase(doc);
+		var locked = (window.AnnoLive && AnnoLive.trainExcluded) ? AnnoLive.trainExcluded() : [];
+		var set = {}, seen = {}, i;
+		for (i = 0; i < locked.length; i++) set[normClass(locked[i])] = locked[i];
+		for (i = 0; i < rows.length; i++) {
+			rows[i].excluded = !!(rows[i].cls && set[normClass(rows[i].cls)]);
+			if (rows[i].cls) seen[normClass(rows[i].cls)] = true;
+		}
+		for (i = 0; i < locked.length; i++) {
+			if (seen[normClass(locked[i])]) continue;
+			rows.push({ label: prettyClass(locked[i]), cls: locked[i], score: null, instances: null, frames: null, excluded: true });
+		}
+		return rows;
+	}
+
 	function countLabel(row) {
 		var bits = [];
+		if (row.excluded) return "εκτός training";
 		if (row.instances != null) bits.push(row.instances + " δείγματα");
 		if (row.frames != null) bits.push(row.frames + " καρέ");
 		return bits.join(" · ");
@@ -1235,12 +1259,13 @@
 		var empty = document.getElementById("mapEmpty");
 		var whenEl = document.getElementById("mapPanelWhen");
 		var countEl = document.getElementById("mapPanelCount");
-		var rows, when, sig, i, row, el, name, score, meta;
+		var rows, when, sig, i, row, el, name, score, meta, local, btn;
 		if (!list) return;
 		rows = mapRows(doc);
 		when = mapWhen(doc);
-		sig = (connected ? "1" : "0") + "\n" + when + "\n" + rows.map(function (r) {
-			return r.label + "\t" + r.score + "\t" + r.instances + "\t" + r.frames;
+		local = mapLocalMode();
+		sig = (connected ? "1" : "0") + (local ? "L" : "S") + "\n" + when + "\n" + rows.map(function (r) {
+			return r.label + "\t" + r.score + "\t" + r.instances + "\t" + r.frames + "\t" + (r.excluded ? "x" : "");
 		}).join("\n");
 		if (sig === mapSig && list.childNodes.length === rows.length) return;
 		mapSig = sig;
@@ -1248,7 +1273,7 @@
 		for (i = 0; i < rows.length; i++) {
 			row = rows[i];
 			el = document.createElement("div");
-			el.className = "map-row is-" + scoreBand(row.score);
+			el.className = "map-row is-" + (row.excluded ? "excluded" : scoreBand(row.score));
 			name = document.createElement("span");
 			name.className = "map-name";
 			name.textContent = row.label;
@@ -1261,6 +1286,18 @@
 			el.appendChild(name);
 			el.appendChild(score);
 			el.appendChild(meta);
+			if (local && row.cls) {
+				// Local only: drop (or bring back) a combo from the training. Boxes are never deleted.
+				btn = document.createElement("button");
+				btn.type = "button";
+				btn.setAttribute("data-cls", row.cls);
+				btn.className = row.excluded ? "map-restore" : "map-drop";
+				btn.textContent = row.excluded ? "επαναφορά" : "πέτα";
+				btn.title = row.excluded
+					? "ξανά στο training (ξεκλείδωμα)"
+					: "βγάλε αυτόν τον συνδυασμό από το training (τα κουτιά δεν σβήνονται)";
+				el.appendChild(btn);
+			}
 			list.appendChild(el);
 		}
 		if (countEl) countEl.textContent = rows.length ? String(rows.length) : "";
@@ -1268,6 +1305,94 @@
 		if (empty) {
 			empty.style.display = rows.length ? "none" : "block";
 			empty.textContent = connected ? "Ο trainer δεν έχει στείλει ακόμα mAP50." : "Σύνδεσε τον φάκελο με το Ζωντανά για να έρθουν οι τιμές.";
+		}
+	}
+
+	function mapRepaint() {
+		mapSig = "";
+		paintMapPanel(trainerDoc && !trainerBad ? trainerDoc : null);
+	}
+
+	function closeDropAsk() {
+		var ask = document.getElementById("mapDropAsk");
+		if (!ask) return;
+		ask.innerHTML = "";
+		ask.classList.remove("open");
+		ask.removeAttribute("data-cls");
+	}
+
+	function dropAskNotice(text) {
+		var ask = document.getElementById("mapDropAsk");
+		if (!ask) return;
+		ask.innerHTML = "";
+		ask.classList.add("open");
+		var msg = document.createElement("div");
+		msg.className = "map-ask-msg is-done";
+		msg.textContent = text;
+		ask.appendChild(msg);
+		setTimeout(function () {
+			if (ask.firstChild === msg) closeDropAsk();
+		}, 6000);
+	}
+
+	function openDropAsk(cls) {
+		var ask = document.getElementById("mapDropAsk");
+		var msg, label, check, yes, no, row;
+		if (!ask || !mapLocalMode()) return;
+		ask.innerHTML = "";
+		ask.classList.add("open");
+		ask.setAttribute("data-cls", cls);
+		msg = document.createElement("div");
+		msg.className = "map-ask-msg";
+		msg.textContent = "Να βγει ο συνδυασμός «" + prettyClass(cls) + "» από το training; Τα κουτιά ΔΕΝ σβήνονται: μένουν στο project και στο export. Κλειδώνεται με λουκέτο στους Συνδυασμούς και ξεκλειδώνεται όποτε θες.";
+		label = document.createElement("label");
+		label.className = "map-ask-retrain";
+		check = document.createElement("input");
+		check.type = "checkbox";
+		check.id = "mapDropRetrain";
+		check.checked = true;
+		label.appendChild(check);
+		label.appendChild(document.createTextNode(" ξανά εκπαίδευση τώρα (αλλιώς μπαίνει στον επόμενο κύκλο)"));
+		row = document.createElement("div");
+		row.className = "map-ask-btns";
+		yes = document.createElement("button");
+		yes.type = "button";
+		yes.id = "mapDropYes";
+		yes.textContent = "Πέτα από το training";
+		no = document.createElement("button");
+		no.type = "button";
+		no.id = "mapDropNo";
+		no.textContent = "Άκυρο";
+		row.appendChild(yes);
+		row.appendChild(no);
+		ask.appendChild(msg);
+		ask.appendChild(label);
+		ask.appendChild(row);
+	}
+
+	function onMapDropClick(e) {
+		var t = e.target, cls, retrain, ask, btn;
+		if (!t || !t.closest) return;
+		if (t.closest("#mapDropNo")) { closeDropAsk(); return; }
+		if (t.closest("#mapDropYes")) {
+			ask = document.getElementById("mapDropAsk");
+			cls = ask && ask.getAttribute("data-cls");
+			if (!cls || !mapLocalMode() || !window.AnnoLive) { closeDropAsk(); return; }
+			retrain = !!(document.getElementById("mapDropRetrain") || {}).checked;
+			AnnoLive.setTrainLocked(cls, true);
+			if (retrain && AnnoLive.requestRetrain) AnnoLive.requestRetrain();
+			dropAskNotice("«" + prettyClass(cls) + "» βγήκε από το training. Τα κουτιά έμειναν. " + (retrain ? "Ο trainer ξαναπερνάει τώρα." : "Μπαίνει στον επόμενο κύκλο."));
+			mapRepaint();
+			return;
+		}
+		btn = t.closest(".map-drop");
+		if (btn) { openDropAsk(btn.getAttribute("data-cls")); return; }
+		btn = t.closest(".map-restore");
+		if (btn && mapLocalMode() && window.AnnoLive) {
+			cls = btn.getAttribute("data-cls");
+			AnnoLive.setTrainLocked(cls, false);
+			dropAskNotice("«" + prettyClass(cls) + "» ξανά στο training από τον επόμενο κύκλο.");
+			mapRepaint();
 		}
 	}
 
@@ -1324,6 +1449,7 @@
 		head = document.getElementById("mapPanelHead");
 		if (panel) {
 			panel.addEventListener("wheel", function (e) { e.stopPropagation(); }, { passive: true });
+			panel.addEventListener("click", onMapDropClick);
 		}
 		if (head) {
 			head.addEventListener("mousedown", function (e) {
@@ -1702,6 +1828,11 @@
 		payload.rejected = JSON.parse(JSON.stringify(rejected || {}));
 		payload.modelFamily = resolvedFamily();
 		payload.modelChoice = resolvedChoice();
+		if (window.AnnoLive && AnnoLive.trainExcluded) {
+			// combos with the training padlock: the trainer leaves them out, the boxes stay in this file
+			payload.excludedClasses = AnnoLive.trainExcluded();
+			payload.retrainRequest = AnnoLive.retrainRequest ? AnnoLive.retrainRequest() : "";
+		}
 		return payload;
 	}
 
@@ -1760,6 +1891,9 @@
 		}
 		mergeRejected(doc);
 		absorbModel(doc);
+		if (window.AnnoLive && AnnoLive.adoptTrainExcluded) {
+			try { AnnoLive.adoptTrainExcluded(doc.excludedClasses, doc.retrainRequest); } catch (eLock) {}
+		}
 		liveReviewedAdopted = true;
 	}
 

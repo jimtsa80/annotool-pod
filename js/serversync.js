@@ -489,11 +489,94 @@
 				if (pushed[r] == null) { pushed[r] = fingerprint(st.images[r] || { annotations: [] }, (st.rejected || {})[r] || []); changed = true; }
 			});
 			if (changed) savePushed(p, pushed);
+			try { trainLocks.onState(key, st); } catch (eLock) {}
 			putFile(LIVE_FILE, JSON.stringify({ project: p, images: st.images || {}, reviewed: st.reviewed || [], rejected: rejected }));
 		}, function (err) {
 			if (err && err.status === 404) { stateLoadedFor = key; return; }
 		});
 	}
+
+	/* ------------------------------------------------------------------ per-user training padlock (server 0.7.15+)
+	 * The Combos padlock is per user: in Server mode the list goes to
+	 * PUT /families/{f}/projects/{p}/excluded-classes and comes back in /state (userExcludedClasses),
+	 * so the server leaves this user's locked combos out of training on this user's frames only.
+	 * Against an older server (0.7.14: no field, endpoint 404/405) the padlock just stays local. */
+	var trainLocks = (function () {
+		var supported = null;          // null unknown, true 0.7.15+, false old server
+		var dirty = {};                // family|project -> classes not yet accepted by the server
+		var timer = null, inflight = false, retryAt = 0;
+
+		function ctx() {
+			var p = openProject();
+			if (!isServer() || !p || !current.family || !session.token) return null;
+			return { p: p, key: current.family + "|" + p, path: projPath(p) + "/excluded-classes" };
+		}
+		function list() {
+			try { return (window.AnnoLive && AnnoLive.trainExcluded) ? AnnoLive.trainExcluded() : []; }
+			catch (e) { return []; }
+		}
+		function oldServer(err) { return err && (err.status === 404 || err.status === 405 || err.status === 501); }
+
+		function changed(classes) {
+			var c = ctx();
+			if (!c || supported === false) return;
+			dirty[c.key] = (classes || []).slice();
+			schedule(600);
+		}
+		function schedule(ms) {
+			clearTimeout(timer);
+			timer = setTimeout(flush, ms);
+		}
+		function flush() {
+			var c = ctx();
+			if (!c || supported === false || inflight || !Object.prototype.hasOwnProperty.call(dirty, c.key)) return;
+			if (Date.now() < retryAt) { schedule(Math.max(1000, retryAt - Date.now())); return; }
+			var sent = dirty[c.key];
+			inflight = true;
+			api("PUT", c.path, { classes: sent }).then(function () {
+				supported = true;
+				if (dirty[c.key] === sent) delete dirty[c.key];
+			}, function (err) {
+				if (oldServer(err)) { supported = false; dirty = {}; }
+				else if (err && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 408 && err.status !== 429) {
+					delete dirty[c.key];   // rejected: don't loop
+				} else retryAt = Date.now() + 15000;
+			}).then(function () {
+				inflight = false;
+				if (Object.keys(dirty).length && supported !== false) schedule(800);
+			});
+		}
+		function apply(classes) {
+			if (!window.AnnoLive || !AnnoLive.applyServerTrainExcluded) return;
+			try { AnnoLive.applyServerTrainExcluded(classes); } catch (e) {}
+		}
+		// called with every /state answer of this project
+		function onState(key, st) {
+			if (!isServer()) return;
+			if (!st || !Array.isArray(st.userExcludedClasses)) { if (supported === null) supported = false; return; }
+			supported = true;
+			if (Object.prototype.hasOwnProperty.call(dirty, key)) { schedule(100); return; }   // local change not sent yet wins
+			var local = list();
+			var hasLocal = window.AnnoLive && AnnoLive.hasTrainLockEntry && AnnoLive.hasTrainLockEntry();
+			// locks made while the server was 0.7.14 (or offline) and the server has none yet: upload them once
+			if (!st.userExcludedClasses.length && hasLocal && local.length) { dirty[key] = local.slice(); schedule(100); return; }
+			apply(st.userExcludedClasses);
+		}
+		// other browsers of the same user: re-read the list now and then
+		function poll() {
+			var c = ctx();
+			if (!c || supported !== true || !online() || tabHidden()) return;
+			if (Object.prototype.hasOwnProperty.call(dirty, c.key) || inflight) return;
+			api("GET", c.path).then(function (res) {
+				var c2 = ctx();
+				if (!c2 || c2.key !== c.key || Object.prototype.hasOwnProperty.call(dirty, c.key)) return;
+				if (res && Array.isArray(res.classes)) apply(res.classes);
+			}, function (err) { if (oldServer(err)) supported = false; });
+		}
+		return { changed: changed, onState: onState, poll: poll,
+			_state: function () { return { supported: supported, dirty: JSON.parse(JSON.stringify(dirty)) }; } };
+	})();
+	window.AnnoServerTrainLocks = trainLocks;
 
 	/* ------------------------------------------------------------------ live doc -> decisions queue */
 	var processTimer = null, processText = null, lastProcess = 0, metaSig = {};
@@ -1364,7 +1447,11 @@
 		predTimer = setInterval(function () { maybePredict(false); pollPredictions(); }, PRED_MS);
 		setInterval(function () { if (health.state !== "green") paintPanel(); }, 1000);
 		setInterval(refreshMe, 60000);
+<<<<<<< HEAD
 		setInterval(function () { sendHeartbeat(false); }, HB_INTERVAL_MS);
+=======
+		setInterval(function () { try { trainLocks.poll(); } catch (e) {} }, 30000);
+>>>>>>> combos-lock
 		var wasGreen = false;
 		setInterval(function () {
 			if (online() && !wasGreen) { refreshMe(); kick(); pollStatus(); pollPredictions(); }
