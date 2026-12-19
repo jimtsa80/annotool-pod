@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=7">
+<link rel="stylesheet" href="css/admin.css?v=8">
 </head>
 <body>
 <header>
@@ -26,6 +26,8 @@
 		<button data-tab="users" class="on">Χρήστες</button>
 		<button data-tab="families">Families</button>
 		<button data-tab="health">Υγεία Χρηστών</button>
+		<button data-tab="csi">Anno CSI</button>
+		<button data-tab="audit">Audit</button>
 		<button data-tab="activity">Δραστηριότητα</button>
 		<button data-tab="jobs">Jobs / Status</button>
 		<button data-tab="storage">Χώρος</button>
@@ -109,7 +111,53 @@
 		</p>
 		<p class="hint">Σβήνει μόνο εικόνες που δεν έχουν ελεγχθεί (και δεν χρησιμοποιούνται από reviewed καρέ ή το seed pool), ορφανά αρχεία, και απορριφθέντα .pt και τα training runs (work/runs). Ο «Γρήγορος καθαρισμός» σβήνει μόνο απορριφθέντα μοντέλα και training runs, χωρίς εικόνες projects. Τα best.pt / prev.pt / seed.pt και οι reviewed εικόνες μένουν.</p>
 	</section>
+	<section data-pane="csi" hidden>
+		<h2>Anno CSI · Ποιότητα Annotation</h2>
+		<p class="filterBar">
+			<label>Family: <select id="csiFamily"></select></label>
+			<label>Project: <select id="csiProject"><option value="">Όλα τα projects</option></select></label>
+			<label>Περίοδος: <select id="csiDays"><option value="7">7 ημέρες</option><option value="30" selected>30 ημέρες</option><option value="90">90 ημέρες</option><option value="0">Όλα</option></select></label>
+			<button type="button" id="csiReload">Ανανέωση</button>
+			<span id="csiMsg" class="hint"></span>
+		</p>
+		<div id="csiCoverage" class="coverageBanner" hidden></div>
+		<h3>Συστάσεις / Τι θέλει προσοχή</h3>
+		<div id="csiRecs" class="recList"></div>
+		<h3>Ποιότητα ανά annotator</h3>
+		<table id="csiAnnTbl"></table>
+		<h3>Συστηματικό μπέρδεμα κλάσεων</h3>
+		<table id="csiConfTbl"></table>
+		<h3>Αποκλίσεις μεγέθους boxes (εντός αγώνα / family)</h3>
+		<table id="csiSizeTbl"></table>
+	</section>
+	<section data-pane="audit" hidden>
+		<h2>Audit · Φόρτος, Χειροκίνητη Δουλειά &amp; Δυσκολία</h2>
+		<p class="filterBar">
+			<label>Family: <select id="auditFamily"><option value="all">Όλα τα families</option></select></label>
+			<label>Project: <select id="auditProject"><option value="">Όλα τα projects</option></select></label>
+			<label>Περίοδος: <select id="auditDays"><option value="7">7 ημέρες</option><option value="30" selected>30 ημέρες</option><option value="90">90 ημέρες</option><option value="0">Όλα</option></select></label>
+			<label>Annotator: <select id="auditUser"><option value="">Όλοι</option></select></label>
+			<button type="button" id="auditReload">Ανανέωση</button>
+			<span id="auditMsg" class="hint"></span>
+		</p>
+		<div id="auditCoverage" class="coverageBanner" hidden></div>
+		<h3>Συστάσεις / Τι θέλει προσοχή</h3>
+		<div id="auditRecs" class="recList"></div>
+		<h3>Ποιότητα × Ταχύτητα &amp; Φόρτος ανά annotator</h3>
+		<table id="auditAnnTbl"></table>
+		<h3>Ημερήσια ανάλυση</h3>
+		<table id="auditDailyTbl"></table>
+		<h3>Δυσκολία ανά project</h3>
+		<table id="auditDiffTbl"></table>
+	</section>
 </main>
-<script src="js/admin.js?v=11"></script>
+<div id="cropModal" class="cropModal" hidden>
+	<div class="cropModalBox">
+		<button type="button" id="cropModalClose" class="cropModalClose" title="Κλείσιμο">×</button>
+		<img id="cropModalImg" alt="crop preview">
+		<div id="cropModalMeta" class="cropModalMeta"></div>
+	</div>
+</div>
+<script src="js/admin.js?v=12"></script>
 </body>
 </html>

@@ -776,10 +776,279 @@
 	$("#healthReload").addEventListener("click", function () { loadHealth(false).catch(fail); });
 	$("#healthAuto").addEventListener("change", function () { syncHealthTimer(); });
 
+	/* ================================================================== Phase 3: Anno CSI & Audit */
+	var cropObjectUrls = [];
+	function revokeCropUrls() {
+		cropObjectUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+		cropObjectUrls = [];
+	}
+
+	function openCropModal(imgSrc, meta) {
+		var m = $("#cropModal");
+		$("#cropModalImg").src = imgSrc || "";
+		var lines = [];
+		if (meta.username) lines.push("<b>Annotator:</b> " + esc(meta.username));
+		if (meta.project) lines.push("<b>Project:</b> " + esc(meta.project) + " · <b>Frame:</b> " + esc(meta.frame || ""));
+		if (meta.label) lines.push("<b>Κλάση:</b> " + esc(meta.label) + (meta.origin ? " (" + esc(meta.origin) + ")" : ""));
+		if (meta.suggest_class || meta.suggest_conf != null) {
+			lines.push("<b>Πρόταση μοντέλου:</b> " + esc(meta.suggest_class || "—") + (meta.suggest_conf != null ? " (conf " + Number(meta.suggest_conf).toFixed(2) + ")" : ""));
+		}
+		if (meta.reason) lines.push("<b>Λόγος:</b> " + esc(meta.reason));
+		$("#cropModalMeta").innerHTML = lines.join("<br>");
+		m.hidden = false;
+	}
+	$("#cropModalClose").addEventListener("click", function () { $("#cropModal").hidden = true; });
+	$("#cropModal").addEventListener("click", function (e) { if (e.target === $("#cropModal")) $("#cropModal").hidden = true; });
+	document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("#cropModal").hidden) $("#cropModal").hidden = true; });
+
+	function loadCropThumbs(container) {
+		var imgs = Array.prototype.slice.call(container.querySelectorAll("img[data-crop-url]"));
+		if (!imgs.length) return;
+		var token = ls(TOKEN_KEY) || "";
+		var idx = 0, CONC = 6;
+		function worker() {
+			if (idx >= imgs.length) return;
+			var img = imgs[idx++];
+			var url = img.getAttribute("data-crop-url");
+			if (!url) { worker(); return; }
+			fetch(base() + url, { method: "GET", headers: { Authorization: "Bearer " + token }, cache: "force-cache" })
+				.then(function (r) { return r.ok ? r.blob() : null; })
+				.then(function (blob) {
+					if (!blob || !document.body.contains(img)) return;
+					var objUrl = URL.createObjectURL(blob);
+					cropObjectUrls.push(objUrl);
+					img.src = objUrl;
+					img.dataset.loadedSrc = objUrl;
+				})
+				.catch(function () {})
+				.then(worker);
+		}
+		for (var i = 0; i < Math.min(CONC, imgs.length); i++) worker();
+	}
+
+	function renderRecommendations(container, recs, withCrops) {
+		container.innerHTML = "";
+		if (!recs || !recs.length) {
+			container.innerHTML = '<div class="recCard sev-info"><div class="recMsg">Δεν υπάρχουν συστάσεις.</div></div>';
+			return;
+		}
+		var sevLabel = { high: "Υψηλή προσοχή", medium: "Προσοχή", info: "Ενημέρωση" };
+		recs.forEach(function (r) {
+			var card = document.createElement("div");
+			card.className = "recCard sev-" + (r.severity || "info");
+			card.innerHTML = '<div class="recHead"><span class="recSev">' + esc(sevLabel[r.severity] || r.severity) + '</span><span>' + esc(r.title || "") + '</span></div>' +
+				'<div class="recMsg">' + esc(r.message || "") + '</div>';
+			if (withCrops && r.sample_crops && r.sample_crops.length) {
+				var strip = document.createElement("div");
+				strip.className = "cropStrip";
+				r.sample_crops.forEach(function (c) {
+					var img = document.createElement("img");
+					img.className = "cropThumb";
+					img.alt = (c.label || "crop") + " · " + (c.frame || "");
+					img.title = (c.reason || "") + " (" + (c.project || "") + " / " + (c.frame || "") + ")";
+					img.setAttribute("data-crop-url", c.crop_url || "");
+					img.addEventListener("click", function () {
+						openCropModal(img.dataset.loadedSrc || img.src, c);
+					});
+					strip.appendChild(img);
+				});
+				card.appendChild(strip);
+			}
+			container.appendChild(card);
+		});
+		if (withCrops) loadCropThumbs(container);
+	}
+
+	function renderCoverageBanner(el, cov, hasSessions) {
+		if (!cov || !cov.legacy_pct || cov.legacy_pct <= 0) { el.hidden = true; return; }
+		el.hidden = false;
+		el.innerHTML = '<b>Σημείωση κάλυψης (προ-0.7.24):</b> Το <b>' + esc(cov.legacy_pct) + '%</b> των αποφάσεων (' +
+			esc(cov.legacy_decisions != null ? cov.legacy_decisions : (cov.total_decisions - cov.with_origin)) + '/' + esc(cov.total_decisions) +
+			') καταγράφηκε πριν την 0.7.24 (χωρίς <code>origin</code> / <code>frame_open_ts</code>).' +
+			(hasSessions ? ' Οι ενεργές ώρες χωρίς session heartbeats εκτιμώνται από τα timestamps.' : ' Τα metrics αποδοχής/ταχύτητας αφορούν μόνο τις νέες αποφάσεις.');
+	}
+
+	function ensureFamilyAndUserLists() {
+		var p1 = families.length ? Promise.resolve(families) : api("GET", "/admin/families").then(function (l) { families = l; return l; });
+		var p2 = users.length ? Promise.resolve(users) : api("GET", "/admin/users").then(function (l) { users = l; return l; });
+		return Promise.all([p1, p2]);
+	}
+
+	function fmtPct(v) { return v == null ? "—" : (Number(v) * 100).toFixed(1) + "%"; }
+	function fmtNum1(v) { return v == null ? "—" : Number(v).toFixed(1); }
+
+	function loadCsi(forceRefresh) {
+		return ensureFamilyAndUserLists().then(function () {
+			var famSel = $("#csiFamily");
+			var prevFam = famSel.value;
+			if (!famSel.options.length || famSel.options.length !== families.length) {
+				famSel.innerHTML = families.map(function (f) { return '<option value="' + esc(f.name) + '">' + esc(f.name) + '</option>'; }).join("");
+				if (prevFam && families.some(function (f) { return f.name === prevFam; })) famSel.value = prevFam;
+			}
+			var fam = famSel.value;
+			if (!fam) {
+				$("#csiMsg").textContent = "Δεν υπάρχουν families.";
+				return;
+			}
+			var proj = $("#csiProject").value || "";
+			var days = $("#csiDays").value || "30";
+			$("#csiMsg").textContent = "φόρτωση…";
+			revokeCropUrls();
+			var q = "?days=" + encodeURIComponent(days) + (proj ? "&project=" + encodeURIComponent(proj) : "") + (forceRefresh ? "&refresh=1" : "");
+			return fetch(base() + "/admin/families/" + encodeURIComponent(fam) + "/csi" + q, {
+				method: "GET", headers: { Authorization: "Bearer " + (ls(TOKEN_KEY) || "") }, cache: "no-store"
+			}).then(function (r) {
+				if (r.status === 401 || r.status === 403) { showLogin(r.status === 403 ? "χρειάζεται λογαριασμός admin" : ""); throw new Error("login"); }
+				if (r.status === 404 || r.status === 405 || r.status === 501) {
+					$("#csiRecs").innerHTML = '<div class="recCard sev-info"><div class="recMsg">Απαιτείται server <b>0.7.24+</b> με <code>GET /admin/families/{family}/csi</code>.</div></div>';
+					$("#csiMsg").textContent = "endpoint μη διαθέσιμο σε αυτόν τον server";
+					return null;
+				}
+				return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || ("HTTP " + r.status)); return d; });
+			}).then(function (d) {
+				if (!d) return;
+				var pSel = $("#csiProject"), curP = pSel.value;
+				pSel.innerHTML = '<option value="">Όλα τα projects</option>' +
+					(d.projects || []).map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join("");
+				if (curP && (d.projects || []).indexOf(curP) >= 0) pSel.value = curP;
+
+				renderCoverageBanner($("#csiCoverage"), d.coverage, false);
+				renderRecommendations($("#csiRecs"), d.recommendations, true);
+
+				table($("#csiAnnTbl"), [
+					["Annotator", "username"], ["Frames", "frames"], ["Boxes", "total_boxes"],
+					["Manual", "manual_boxes"], ["Accepted", "accepted_boxes"], ["Edited", "edited_boxes"],
+					["Rejected", "rejected_count"],
+					["Accept %", function (a) { return esc(fmtPct(a.accept_rate)); }],
+					["Edit %", function (a) { return esc(fmtPct(a.edit_rate)); }],
+					["Low-conf (<0.50)", function (a) { return esc(fmtPct(a.low_conf_accept_rate)) + (a.low_conf_accepts ? " (" + a.low_conf_accepts + ")" : ""); }],
+					["Fast (<1.5s)", function (a) { return esc(fmtPct(a.fast_frame_rate)) + (a.fast_frames ? " (" + a.fast_frames + ")" : ""); }],
+					["Size outliers", "box_size_outliers"]
+				], d.annotators || []);
+				if (!(d.annotators || []).length) $("#csiAnnTbl").innerHTML += '<tr><td colspan="12" class="hint">Δεν υπάρχουν αποφάσεις στο διάστημα.</td></tr>';
+
+				table($("#csiConfTbl"), [
+					["Annotator", "username"], ["Πρόταση μοντέλου", "from_class"], ["Τελική κλάση", "to_class"], ["Φορές", "count"]
+				], d.confusion_pairs || []);
+				if (!(d.confusion_pairs || []).length) $("#csiConfTbl").innerHTML += '<tr><td colspan="4" class="hint">Δεν εντοπίστηκαν συστηματικές αλλαγές κλάσης.</td></tr>';
+
+				table($("#csiSizeTbl"), [
+					["Annotator", "username"], ["Κλάση", "class_name"], ["Boxes", "count"],
+					["Λόγος εμβαδού vs διάμεσος", function (a) { return esc(a.median_area_ratio + "x (" + a.direction + ")"); }]
+				], d.box_size_anomalies || []);
+				if (!(d.box_size_anomalies || []).length) $("#csiSizeTbl").innerHTML += '<tr><td colspan="4" class="hint">Δεν εντοπίστηκαν συστηματικές αποκλίσεις μεγέθους.</td></tr>';
+
+				$("#csiMsg").textContent = (d.cached ? "cache · " : "φρέσκο · ") + new Date().toLocaleTimeString("el-GR");
+			});
+		});
+	}
+
+	function quadClass(q) {
+		if (q === "Γρήγορος & Ακριβής") return "quad-good";
+		if (q === "Αργός & Προσεκτικός") return "quad-careful";
+		if (q === "Βιαστικός / Ρίσκο Ποιότητας") return "quad-risk";
+		if (q === "Χαμηλός Ρυθμός") return "quad-low";
+		return "quad-na";
+	}
+
+	function loadAudit(forceRefresh) {
+		return ensureFamilyAndUserLists().then(function () {
+			var famSel = $("#auditFamily"), prevFam = famSel.value || "all";
+			if (famSel.options.length !== families.length + 1) {
+				famSel.innerHTML = '<option value="all">Όλα τα families</option>' +
+					families.map(function (f) { return '<option value="' + esc(f.name) + '">' + esc(f.name) + '</option>'; }).join("");
+				famSel.value = prevFam;
+			}
+			var uSel = $("#auditUser"), prevU = uSel.value || "";
+			if (uSel.options.length !== users.length + 1) {
+				uSel.innerHTML = '<option value="">Όλοι</option>' +
+					users.map(function (u) { return '<option value="' + esc(u.username) + '">' + esc(u.username) + '</option>'; }).join("");
+				uSel.value = prevU;
+			}
+			var fam = famSel.value || "all";
+			var proj = $("#auditProject").value || "";
+			var days = $("#auditDays").value || "30";
+			var uname = uSel.value || "";
+			$("#auditMsg").textContent = "φόρτωση…";
+			var q = "?days=" + encodeURIComponent(days) +
+				(proj ? "&project=" + encodeURIComponent(proj) : "") +
+				(uname ? "&username=" + encodeURIComponent(uname) : "") +
+				(forceRefresh ? "&refresh=1" : "");
+			var path = (fam === "all") ? ("/admin/audit" + q) : ("/admin/families/" + encodeURIComponent(fam) + "/audit" + q);
+			return fetch(base() + path, {
+				method: "GET", headers: { Authorization: "Bearer " + (ls(TOKEN_KEY) || "") }, cache: "no-store"
+			}).then(function (r) {
+				if (r.status === 401 || r.status === 403) { showLogin(r.status === 403 ? "χρειάζεται λογαριασμός admin" : ""); throw new Error("login"); }
+				if (r.status === 404 || r.status === 405 || r.status === 501) {
+					$("#auditRecs").innerHTML = '<div class="recCard sev-info"><div class="recMsg">Απαιτείται server <b>0.7.24+</b> με <code>GET /admin/audit</code>.</div></div>';
+					$("#auditMsg").textContent = "endpoint μη διαθέσιμο σε αυτόν τον server";
+					return null;
+				}
+				return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || ("HTTP " + r.status)); return d; });
+			}).then(function (d) {
+				if (!d) return;
+				var pSel = $("#auditProject"), curP = pSel.value;
+				pSel.innerHTML = '<option value="">Όλα τα projects</option>' +
+					(d.projects || []).map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join("");
+				if (curP && (d.projects || []).indexOf(curP) >= 0) pSel.value = curP;
+
+				renderCoverageBanner($("#auditCoverage"), d.coverage, true);
+				renderRecommendations($("#auditRecs"), d.recommendations, false);
+
+				table($("#auditAnnTbl"), [
+					["Annotator", "username"],
+					["Ποιότητα × Ταχύτητα", function (a) { return '<span class="quadBadge ' + quadClass(a.quality_speed_quadrant) + '">' + esc(a.quality_speed_quadrant) + '</span>'; }],
+					["Frames", "frames"],
+					["Manual", "manual_boxes"], ["Edited", "edited_boxes"], ["Accepted", "accepted_boxes"],
+					["Rejected", "rejected_boxes"], ["Παλιά (χωρίς origin)", "unknown_origin_boxes"],
+					["Ενεργές ώρες", function (a) { return esc(a.active_hours) + 'h <span class="hint">(' + esc(a.hours_source) + ')</span>'; }],
+					["Idle gaps", function (a) { return esc(a.idle_gaps_count) + (a.longest_idle_min ? " (max " + esc(a.longest_idle_min) + "′)" : ""); }],
+					["Δυσκολία", "difficulty_factor"],
+					["Adj. Manual/ώρα", function (a) { return esc(fmtNum1(a.adj_manual_boxes_per_hour)); }],
+					["Adj. Total/ώρα", function (a) { return esc(fmtNum1(a.adj_total_boxes_per_hour)); }]
+				], d.annotators || []);
+				if (!(d.annotators || []).length) $("#auditAnnTbl").innerHTML += '<tr><td colspan="13" class="hint">Δεν υπάρχουν δεδομένα στο διάστημα.</td></tr>';
+
+				table($("#auditDailyTbl"), [
+					["Ημερομηνία", "date"], ["Annotator", "username"], ["Family", "family"], ["Project", "project"],
+					["Frames", "frames"], ["Manual", "manual_boxes"], ["Edited", "edited_boxes"],
+					["Accepted", "accepted_boxes"], ["Rejected", "rejected_boxes"], ["Παλιά", "unknown_origin_boxes"],
+					["Ενεργές ώρες", function (r) { return esc(r.active_hours) + "h"; }], ["Idle", "idle_gaps"],
+					["Adj. Manual/h", function (r) { return esc(fmtNum1(r.adj_manual_per_hour)); }],
+					["Adj. Total/h", function (r) { return esc(fmtNum1(r.adj_total_per_hour)); }]
+				], d.daily || []);
+				if (!(d.daily || []).length) $("#auditDailyTbl").innerHTML += '<tr><td colspan="14" class="hint">Δεν υπάρχουν ημερήσιες εγγραφές.</td></tr>';
+
+				table($("#auditDiffTbl"), [
+					["Family", "family"], ["Project", "project"], ["Frames", "frames"],
+					["Boxes/frame", "avg_boxes_per_frame"], ["Κλάσεις", "unique_classes"],
+					["Μικρά boxes", function (p) { return esc(fmtPct(p.small_box_share)); }],
+					["mAP50", "map50"], ["Συντελεστής δυσκολίας", "difficulty_factor"]
+				], d.project_difficulty || []);
+				if (!(d.project_difficulty || []).length) $("#auditDiffTbl").innerHTML += '<tr><td colspan="8" class="hint">Δεν υπάρχουν projects στο διάστημα.</td></tr>';
+
+				$("#auditMsg").textContent = (d.cached ? "cache · " : "φρέσκο · ") + new Date().toLocaleTimeString("el-GR");
+			});
+		});
+	}
+
+	$("#csiFamily").addEventListener("change", function () { $("#csiProject").value = ""; loadCsi(false).catch(fail); });
+	$("#csiProject").addEventListener("change", function () { loadCsi(false).catch(fail); });
+	$("#csiDays").addEventListener("change", function () { loadCsi(false).catch(fail); });
+	$("#csiReload").addEventListener("click", function () { loadCsi(true).catch(fail); });
+
+	$("#auditFamily").addEventListener("change", function () { $("#auditProject").value = ""; loadAudit(false).catch(fail); });
+	$("#auditProject").addEventListener("change", function () { loadAudit(false).catch(fail); });
+	$("#auditDays").addEventListener("change", function () { loadAudit(false).catch(fail); });
+	$("#auditUser").addEventListener("change", function () { loadAudit(false).catch(fail); });
+	$("#auditReload").addEventListener("click", function () { loadAudit(true).catch(fail); });
+
 	var loaders = {
 		users: loadUsers,
 		families: function () { return loadUsers().then(loadFamilies); },
 		health: function () { return loadHealth(false); },
+		csi: function () { return loadCsi(false); },
+		audit: function () { return loadAudit(false); },
 		activity: loadActivity,
 		jobs: loadJobs,
 		storage: loadStorage
@@ -819,6 +1088,7 @@
 				healthWanted = false;
 				stopHealthTimer();
 			}
+			if (prev === "csi" && tab !== "csi") revokeCropUrls();
 			loaders[tab]().catch(fail);
 			if (tab === "health") syncHealthTimer();
 			else stopHealthTimer();
