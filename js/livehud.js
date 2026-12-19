@@ -1191,7 +1191,7 @@
 			p.board.forEach(function (o) {
 				var sd = null, a = o.annotation || {};
 				try { sd = getPolyStartDiag(o); } catch (e) { sd = null; }
-				if (sd) undo.boardBoxes.push({ start: sd.start.slice(), diag: sd.diag.slice(), ann: cloneJson({ group: a.group, brand: a.brand, tpoint: a.tpoint, hits: a.hits, timestamp: a.timestamp || "", fromSuggest: !!(a.fromSuggest || o._liveFromSuggest) }) });
+				if (sd) undo.boardBoxes.push({ start: sd.start.slice(), diag: sd.diag.slice(), ann: cloneJson({ group: a.group, brand: a.brand, tpoint: a.tpoint, hits: a.hits, timestamp: a.timestamp || "", fromSuggest: !!(a.fromSuggest || o._liveFromSuggest), origin: a.origin, suggest_class: a.suggest_class, suggest_conf: a.suggest_conf, suggest_box: a.suggest_box }) });
 			});
 			window.__liveBatchDelete = true;
 			brd.suspendUpdate();
@@ -1362,6 +1362,10 @@
 					poly = createPolygon(b.start.slice(), b.diag.slice());
 					poly.annotation = { group: b.ann.group, brand: b.ann.brand, tpoint: typeof tpointText === "function" ? tpointText(b.ann.tpoint) : b.ann.tpoint, hits: b.ann.hits, timestamp: b.ann.timestamp || "", locked: false };
 					if (b.ann.fromSuggest) { poly.annotation.fromSuggest = true; poly._liveFromSuggest = true; }
+					if (b.ann.origin) poly.annotation.origin = b.ann.origin;
+					if (b.ann.suggest_class) poly.annotation.suggest_class = b.ann.suggest_class;
+					if (typeof b.ann.suggest_conf === "number") poly.annotation.suggest_conf = b.ann.suggest_conf;
+					if (b.ann.suggest_box) poly.annotation.suggest_box = b.ann.suggest_box;
 				}
 				brd.unsuspendUpdate();
 			} else {

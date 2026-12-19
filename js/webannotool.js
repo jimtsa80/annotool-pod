@@ -768,7 +768,8 @@ function carryStickyBoxes(fromName) {
 			brand: ann.brand || "",
 			tpoint: tpointText(ann.tpoint),
 			hits: 1,
-			timestamp: now
+			timestamp: now,
+			origin: "manual"
 		};
 		made.push(poly);
 		n++;
@@ -1133,7 +1134,8 @@ activeCluster = "",
                 brand: "",
                 tpoint: "",
                 hits: 0,
-                timestamp: new Date().toISOString()
+                timestamp: new Date().toISOString(),
+                origin: "manual"
             };
 			dehighlightAllObj();
 			// NEW BOX END
@@ -1534,6 +1536,8 @@ function snapshotEndPresetFromBoard() {
     allAnnotations.presets["end"] = x;
 }
 
+window._annoFrameTiming = window._annoFrameTiming || { open: {}, save: {} };
+
 function prepareChangeImg() {
 endPresetGrab();
 // if ( 2 < brd.objectsList.length ){ checkDoubleByPos() }
@@ -1542,6 +1546,7 @@ if ( 2 < brd.objectsList.length ){ checkDoubleByAnno() }
     brd.off("move");
     brd.off("update");
 	storeAnnotationImg();
+	if (typeof imName === "string" && imName) window._annoFrameTiming.save[imName] = new Date().toISOString();
 	// storeEXIFdataImg();
 	snapshotEndPresetFromBoard();
     removeAllObj()	
@@ -1549,6 +1554,7 @@ if ( 2 < brd.objectsList.length ){ checkDoubleByAnno() }
 
 function afterChangeImg() {
     allAnnotations.currentImage = imName;
+	if (typeof imName === "string" && imName) window._annoFrameTiming.open[imName] = new Date().toISOString();
 	resetGUIAnnoInfo();
 	loadAnnotationImg();
 	var fromSticky = carryStickyFrom;
@@ -1740,6 +1746,28 @@ function storeAnnotationImg() {
 			if (obj.annotation.timestamp) d.timestamp = obj.annotation.timestamp;
 			if (obj.annotation.locked) d.locked = true;
 			if (obj._liveFromSuggest || obj.annotation.fromSuggest) d.fromSuggest = true;
+			var _orig = obj.annotation.origin || ((obj._liveFromSuggest || obj.annotation.fromSuggest) ? "accepted" : "manual");
+			if (_orig === "accepted") {
+				var _curCls = String(d.brand || "").trim() + "|" + String(d.tpoint || "").trim();
+				if (obj.annotation.suggest_class && _curCls !== obj.annotation.suggest_class) {
+					_orig = "edited";
+				} else if (obj.annotation.suggest_box && imWidth > 0 && imHeight > 0 && d.startPoint && d.diagPoint) {
+					var _sb = obj.annotation.suggest_box;
+					var _cx1 = Math.min(d.startPoint[0], d.diagPoint[0]) / imWidth;
+					var _cy1 = Math.min(d.startPoint[1], d.diagPoint[1]) / imHeight;
+					var _cx2 = Math.max(d.startPoint[0], d.diagPoint[0]) / imWidth;
+					var _cy2 = Math.max(d.startPoint[1], d.diagPoint[1]) / imHeight;
+					if (Math.abs(_cx1 - _sb[0]) > 0.002 || Math.abs(_cy1 - _sb[1]) > 0.002 ||
+						Math.abs(_cx2 - _sb[2]) > 0.002 || Math.abs(_cy2 - _sb[3]) > 0.002) {
+						_orig = "edited";
+					}
+				}
+				obj.annotation.origin = _orig;
+			}
+			d.origin = _orig;
+			if (obj.annotation.suggest_class) d.suggest_class = obj.annotation.suggest_class;
+			if (typeof obj.annotation.suggest_conf === "number") d.suggest_conf = obj.annotation.suggest_conf;
+			if (obj.annotation.suggest_box) d.suggest_box = obj.annotation.suggest_box;
 			a.annotations.push(d);
 		}
 	}
@@ -1751,6 +1779,9 @@ function storeAnnotationImg() {
 		})
 	}else{
 		delete allAnnotations.images[imName]	//if there was only one box and was deleted
+	}
+	if (window._annoFrameTiming && typeof imName === "string" && imName) {
+		window._annoFrameTiming.save[imName] = new Date().toISOString();
 	}
 	allAnnotationsDirty = true;
 	invalidateFrameImageIndex();
@@ -1795,6 +1826,10 @@ function loadAnnotationImg() {
                 poly.annotation.fromSuggest = true;
                 poly._liveFromSuggest = true;
             }
+            if (a[b].origin) poly.annotation.origin = a[b].origin;
+            if (a[b].suggest_class) poly.annotation.suggest_class = a[b].suggest_class;
+            if (typeof a[b].suggest_conf === "number") poly.annotation.suggest_conf = a[b].suggest_conf;
+            if (a[b].suggest_box) poly.annotation.suggest_box = a[b].suggest_box;
             if (poly.annotation.locked) applyBoxLock(poly);
         }
         brd.unsuspendUpdate()

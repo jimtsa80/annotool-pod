@@ -119,6 +119,10 @@ function stripLockFlags(images) {
         for (i = 0; i < list.length; i++) if (list[i]) {
             delete list[i].locked;
             delete list[i].fromSuggest;
+            delete list[i].origin;
+            delete list[i].suggest_class;
+            delete list[i].suggest_conf;
+            delete list[i].suggest_box;
         }
     }
     return images;

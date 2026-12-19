@@ -2495,6 +2495,28 @@
 		restyleNormal(poly);
 		if (!poly.annotation) poly.annotation = { group: "", brand: "", tpoint: "", hits: 1 };
 		poly.annotation.fromSuggest = true;
+		poly.annotation.origin = "accepted";
+		poly.annotation.suggest_class = String(poly.annotation.brand || "").trim() + "|" + String(poly.annotation.tpoint || "").trim();
+		if (typeof poly._liveConf === "number" && isFinite(poly._liveConf)) {
+			poly.annotation.suggest_conf = Math.round(poly._liveConf * 1000) / 1000;
+		}
+		try {
+			var _sd = (typeof getPolyStartDiag === "function") ? getPolyStartDiag(poly) : null;
+			var _w = (typeof imWidth === "number" && imWidth > 0) ? imWidth : 0;
+			var _h = (typeof imHeight === "number" && imHeight > 0) ? imHeight : 0;
+			if (_sd && _sd.start && _sd.diag && _w > 0 && _h > 0) {
+				var _x1 = Math.min(_sd.start[0], _sd.diag[0]) / _w;
+				var _y1 = Math.min(_sd.start[1], _sd.diag[1]) / _h;
+				var _x2 = Math.max(_sd.start[0], _sd.diag[0]) / _w;
+				var _y2 = Math.max(_sd.start[1], _sd.diag[1]) / _h;
+				poly.annotation.suggest_box = [
+					Math.round(_x1 * 10000) / 10000,
+					Math.round(_y1 * 10000) / 10000,
+					Math.round(_x2 * 10000) / 10000,
+					Math.round(_y2 * 10000) / 10000
+				];
+			}
+		} catch (e) {}
 		if (!poly.annotation.timestamp) poly.annotation.timestamp = new Date().toISOString();
 		if ((!poly.annotation.brand || !poly.annotation.tpoint) && typeof nullAnnoFlag !== "undefined") nullAnnoFlag++;
 		if (opts.defer) return;

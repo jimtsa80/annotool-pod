@@ -117,7 +117,7 @@
 		var enc = encodeURIComponent(name), box = $("#famDetail");
 		box.innerHTML = '<div class="card"><h3>' + esc(name) + '</h3>' +
 			'<p><b>Μέλη</b> (ένα ή περισσότερα): <span id="mem"></span> <button id="memSave">Αποθήκευση μελών</button></p>' +
-			'<p><button id="famStatus">Status</button> <button id="famStop" class="danger">Διακοπή εκπαίδευσης</button> <span id="famStatusTxt"></span></p>' +
+			'<p><button id="famStatus">Status</button> <button id="famRetrain">Retrain</button> <button id="famStop" class="danger">Διακοπή εκπαίδευσης</button> <span id="famStatusTxt"></span></p>' +
 			'<h4>Συνεισφορά ανά χρήστη</h4><table id="contrib"></table>' +
 			'<h4>Διαφωνίες (ίδιο καρέ, διαφορετική απόφαση)</h4><table id="dis"></table>' +
 			'<div id="clsBox" class="clsBox"></div></div>';
@@ -131,8 +131,41 @@
 			var names = Array.prototype.map.call(mem.querySelectorAll("input:checked"), function (i) { return i.value; });
 			api("PUT", "/admin/families/" + enc + "/members", { usernames: names }).then(function () { loadFamilies(); loadUsers(); alert("ok"); }, fail);
 		};
-		$("#famStatus").onclick = function () { api("GET", "/families/" + enc + "/status").then(function (s) { $("#famStatusTxt").textContent = s.state + (s.epoch != null ? " epoch " + s.epoch + "/" + s.epochs : "") + " · " + (s.message || "") + " · model v" + s.model_version; }, fail); };
-		$("#famStop").onclick = function () { api("POST", "/families/" + enc + "/stop").then(function (r) { $("#famStatusTxt").textContent = "stop: " + r.result; }, fail); };
+		var curFamState = "";
+		function fmtTrainReply(res) {
+			if (res === "queued") return "Μπήκε στην ουρά εκπαίδευσης (queued)";
+			if (res === "running") return "Τρέχει ήδη — προγραμματίστηκε επανεκπαίδευση μόλις τελειώσει (running)";
+			return "retrain: " + res;
+		}
+		function renderFamStatus(s) {
+			curFamState = (s && s.state) || "";
+			var busy = curFamState === "training" || curFamState === "preparing" || curFamState === "queued";
+			var btn = $("#famRetrain");
+			if (btn) {
+				btn.textContent = busy ? ("Retrain (" + curFamState + ")") : "Retrain";
+				btn.title = busy ? "Τρέχει ήδη ή είναι στην ουρά — πάτα για επανεκπαίδευση μόλις τελειώσει" : "Χειροκίνητη εκκίνηση εκπαίδευσης";
+			}
+			$("#famStatusTxt").textContent = curFamState + (s.epoch != null ? " epoch " + s.epoch + "/" + s.epochs : "") + " · " + (s.message || "") + " · model v" + s.model_version;
+		}
+		function refreshFamStatus() {
+			return api("GET", "/families/" + enc + "/status").then(renderFamStatus, fail);
+		}
+		$("#famStatus").onclick = function () { refreshFamStatus(); };
+		$("#famRetrain").onclick = function () {
+			var busy = curFamState === "training" || curFamState === "preparing" || curFamState === "queued";
+			if (busy && !confirm("Το family «" + name + "» είναι ήδη σε κατάσταση «" + curFamState + "». Να προγραμματιστεί επανεκπαίδευση μόλις τελειώσει;")) return;
+			var btn = $("#famRetrain");
+			btn.disabled = true;
+			api("POST", "/families/" + enc + "/train").then(function (r) {
+				$("#famStatusTxt").textContent = fmtTrainReply(r && r.result);
+				return api("GET", "/families/" + enc + "/status").then(function (s) {
+					curFamState = (s && s.state) || "";
+					btn.textContent = (curFamState === "training" || curFamState === "preparing" || curFamState === "queued") ? ("Retrain (" + curFamState + ")") : "Retrain";
+				}, function () {});
+			}, fail).then(function () { btn.disabled = false; });
+		};
+		$("#famStop").onclick = function () { api("POST", "/families/" + enc + "/stop").then(function (r) { $("#famStatusTxt").textContent = "stop: " + r.result; refreshFamStatus(); }, fail); };
+		refreshFamStatus();
 		cls = { family: name, rows: [], excluded: [], per: {}, st: null, stErr: "", q: "", filter: "all", sort: "default", pending: {}, sel: {}, loading: false, saving: false, error: "", msg: "", msgBad: false };
 		clsLoad(name);
 		api("GET", "/admin/families/" + enc + "/contributions").then(function (rows) {
@@ -321,17 +354,37 @@
 			var html = '<div class="card"><b>Εκπαίδευση τώρα:</b> ' + esc(j.training.join(", ") || "—") + ' · <b>ουρά:</b> ' + esc(j.train_queue.join(", ") || "—") +
 				' · <b>προβλέψεις σε αναμονή:</b> ' + j.predict_queue.length + ' · <b>idle:</b> ' + esc(j.idle.idle_seconds) + " s (κλείσιμο μετά από " + esc(j.idle.idle_shutdown_minutes) + "′)</div>";
 			st.forEach(function (s) {
+				var busy = s.state === "training" || s.state === "preparing" || s.state === "queued";
 				html += '<div class="card"><b>' + esc(s.family) + "</b> · " + esc(s.state) + (s.epoch != null ? " epoch " + s.epoch + "/" + s.epochs : "") +
 					" · " + esc(s.message || "") + " · mAP50 " + esc(s.last_map50 == null ? "—" : s.last_map50) + " · model v" + esc(s.model_version) +
 					(s.next_training && s.next_training.note && s.next_training.note !== s.message ? " · " + esc(s.next_training.note) : "") +
-					(s.can_stop ? ' <button class="danger" data-stop="' + esc(s.family) + '">Διακοπή</button>' : "") + "</div>";
+					' <button data-retrain="' + esc(s.family) + '" data-state="' + esc(s.state || "") + '">' + (busy ? "Retrain (" + esc(s.state) + ")" : "Retrain") + "</button>" +
+					(s.can_stop ? ' <button class="danger" data-stop="' + esc(s.family) + '">Διακοπή</button>' : "") +
+					' <span class="muted" data-retrain-msg="' + esc(s.family) + '"></span></div>';
 			});
 			$("#jobs").innerHTML = html;
 		});
 	}
 	$("#jobs").addEventListener("click", function (e) {
-		var b = e.target.closest("button[data-stop]"); if (!b) return;
-		api("POST", "/families/" + encodeURIComponent(b.getAttribute("data-stop")) + "/stop").then(loadJobs, fail);
+		var stopBtn = e.target.closest("button[data-stop]");
+		if (stopBtn) {
+			api("POST", "/families/" + encodeURIComponent(stopBtn.getAttribute("data-stop")) + "/stop").then(loadJobs, fail);
+			return;
+		}
+		var retBtn = e.target.closest("button[data-retrain]");
+		if (!retBtn) return;
+		var fam = retBtn.getAttribute("data-retrain"), st = retBtn.getAttribute("data-state") || "";
+		var busy = st === "training" || st === "preparing" || st === "queued";
+		if (busy && !confirm("Το family «" + fam + "» είναι ήδη σε κατάσταση «" + st + "». Να προγραμματιστεί επανεκπαίδευση μόλις τελειώσει;")) return;
+		retBtn.disabled = true;
+		api("POST", "/families/" + encodeURIComponent(fam) + "/train").then(function (r) {
+			var res = r && r.result;
+			var msg = res === "queued" ? "Μπήκε στην ουρά (queued)" : (res === "running" ? "Προγραμματίστηκε μετά τον τρέχοντα κύκλο (running)" : String(res || "ok"));
+			return loadJobs().then(function () {
+				var sp = $("#jobs").querySelector('span[data-retrain-msg="' + fam.replace(/"/g, '\"') + '"]');
+				if (sp) sp.textContent = msg;
+			});
+		}, function (err) { retBtn.disabled = false; fail(err); });
 	});
 
 	var storData = null;

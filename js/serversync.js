@@ -305,8 +305,48 @@
 		if (tabHidden()) return true;
 		return Date.now() - lastActivity >= IDLE_MS;
 	}
+	/* ------------------------------------------------------------------ lightweight session heartbeat */
+	var sessionId = "s-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+	var HB_INTERVAL_MS = 60000;
+	var HB_IDLE_GAP_MS = 120000;
+	var hbActiveS = 0, hbIdleS = 0, hbLastInputAt = 0, hbSentOnce = false, hbUnsupported = false;
+
+	function sendHeartbeat(useKeepalive) {
+		if (!isServer() || !online() || !session.token || !baseUrl() || hbUnsupported) return;
+		if (hbActiveS <= 0 && hbIdleS <= 0 && hbSentOnce) return;
+		var active = Math.min(300, Math.max(0, Math.round(hbActiveS)));
+		var idle = Math.min(86400, Math.max(0, Math.round(hbIdleS)));
+		hbActiveS = 0;
+		hbIdleS = 0;
+		hbSentOnce = true;
+		var payload = JSON.stringify({
+			session_id: sessionId,
+			family: current.family || null,
+			project: current.project || null,
+			active_delta_s: active,
+			idle_gap_s: idle
+		});
+		try {
+			fetch(baseUrl() + "/sessions/heartbeat", {
+				method: "POST",
+				headers: { "Authorization": "Bearer " + session.token, "Content-Type": "application/json" },
+				body: payload,
+				keepalive: !!useKeepalive,
+				cache: "no-store"
+			}).then(function (r) {
+				if (r && (r.status === 404 || r.status === 405)) hbUnsupported = true;
+			}).catch(function () {});
+		} catch (e) {}
+	}
+
 	function noteActivity() {
-		lastActivity = Date.now();
+		var now = Date.now();
+		if (hbLastInputAt && !tabHidden()) {
+			var gap = now - hbLastInputAt;
+			if (gap >= HB_IDLE_GAP_MS) hbIdleS += Math.round(gap / 1000);
+		}
+		hbLastInputAt = now;
+		lastActivity = now;
 		if (quietOn && !tabHidden()) resumeFromQuiet();
 	}
 	function resumeFromQuiet() {
@@ -527,7 +567,12 @@
 				if (!entry) entry = { imageName: k, imageIndex: index[k] != null ? index[k] : 0, width: canvas ? canvas[0] : 0, height: canvas ? canvas[1] : 0, annotations: [], exifdata: {} };
 				if (entry.imageIndex == null && index[k] != null) entry.imageIndex = index[k];
 				fp = fingerprint(entry, rejs);
+				var _ft = window._annoFrameTiming;
+				var _openTs = (_ft && _ft.open && _ft.open[k]) || null;
+				var _saveTs = (_ft && _ft.save && _ft.save[k]) || null;
 				item = { rel: k, entry: entry, rejected: rejs, order: index[k] != null ? index[k] : null, op_id: newOpId() };
+				if (_openTs) item.frame_open_ts = _openTs;
+				if (_saveTs) item.frame_save_ts = _saveTs;
 			} else {
 				fp = "U";
 				item = { rel: k, unreview: true, op_id: newOpId() };
@@ -1020,6 +1065,7 @@
 	}
 	function tick() {
 		if (!isServer()) return;
+		if (session.token && !tabHidden() && (Date.now() - lastActivity < 60000)) hbActiveS += 2;
 		applyQuiet();
 		ensureLink();
 		if (online()) { if (readQueue().length) scheduleDecFlush(); uploadLoop(); maybeReconcile(); }
@@ -1029,6 +1075,8 @@
 	/* ------------------------------------------------------------------ login / families */
 	function logoutLocal(msg) {
 		session.token = ""; session.user = null; session.families = [];
+		sessionId = "s-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+		hbActiveS = 0; hbIdleS = 0; hbSentOnce = false; hbUnsupported = false;
 		ls(TOKEN_KEY, null); ls(USER_KEY, null);
 		if (connectedToServer()) AnnoSync.disconnect();
 		if (msg) toast(msg, "warning");
@@ -1316,6 +1364,7 @@
 		predTimer = setInterval(function () { maybePredict(false); pollPredictions(); }, PRED_MS);
 		setInterval(function () { if (health.state !== "green") paintPanel(); }, 1000);
 		setInterval(refreshMe, 60000);
+		setInterval(function () { sendHeartbeat(false); }, HB_INTERVAL_MS);
 		var wasGreen = false;
 		setInterval(function () {
 			if (online() && !wasGreen) { refreshMe(); kick(); pollStatus(); pollPredictions(); }
@@ -1323,11 +1372,11 @@
 		}, 1000);
 		window.addEventListener("online", function () { if (!quiet()) markDown(); });
 		document.addEventListener("visibilitychange", function () {
-			if (tabHidden()) { flushNow({ keepalive: true }); applyQuiet(); return; }
+			if (tabHidden()) { flushNow({ keepalive: true }); sendHeartbeat(true); applyQuiet(); return; }
 			lastActivity = Date.now();
 			resumeFromQuiet();
 		});
-		window.addEventListener("pagehide", function () { flushNow({ keepalive: true }); });
+		window.addEventListener("pagehide", function () { flushNow({ keepalive: true }); sendHeartbeat(true); });
 		window.addEventListener("beforeunload", function () { flushNow({ keepalive: true }); });
 		document.addEventListener("pointerdown", noteActivity, true);
 		document.addEventListener("keydown", noteActivity, true);
