@@ -1447,11 +1447,8 @@
 		predTimer = setInterval(function () { maybePredict(false); pollPredictions(); }, PRED_MS);
 		setInterval(function () { if (health.state !== "green") paintPanel(); }, 1000);
 		setInterval(refreshMe, 60000);
-<<<<<<< HEAD
 		setInterval(function () { sendHeartbeat(false); }, HB_INTERVAL_MS);
-=======
 		setInterval(function () { try { trainLocks.poll(); } catch (e) {} }, 30000);
->>>>>>> combos-lock
 		var wasGreen = false;
 		setInterval(function () {
 			if (online() && !wasGreen) { refreshMe(); kick(); pollStatus(); pollPredictions(); }
