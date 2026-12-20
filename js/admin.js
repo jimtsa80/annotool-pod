@@ -951,6 +951,43 @@
 		return "quad-na";
 	}
 
+
+	// Yesterday in Europe/Athens: from yesterday 00:00 up to, but not including, today 00:00.
+	// Timestamps are sent as UTC in the same "+00:00" form the server stores, because the
+	// server compares them as strings.
+	function athensParts(date) {
+		var out = {};
+		new Intl.DateTimeFormat("en-CA", {
+			timeZone: "Europe/Athens", year: "numeric", month: "2-digit", day: "2-digit",
+			hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+		}).formatToParts(date).forEach(function (p) { out[p.type] = p.value; });
+		return out;
+	}
+	function athensOffsetMs(date) {
+		var p = athensParts(date);
+		var asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+		return asUtc - Math.floor(date.getTime() / 1000) * 1000;
+	}
+	function athensMidnightUtc(y, m, d) {
+		var wall = Date.UTC(y, m - 1, d, 0, 0, 0);
+		var guess = wall - athensOffsetMs(new Date(wall));
+		guess = wall - athensOffsetMs(new Date(guess));
+		return new Date(guess);
+	}
+	function utcStamp(date) {
+		return date.toISOString().replace(/\.\d{3}Z$/, "+00:00");
+	}
+	function yesterdayAthensBounds(now) {
+		var p = athensParts(now || new Date());
+		var todayStart = athensMidnightUtc(+p.year, +p.month, +p.day);
+		var ymd = new Date(Date.UTC(+p.year, +p.month - 1, +p.day) - 86400000);
+		var yStart = athensMidnightUtc(ymd.getUTCFullYear(), ymd.getUTCMonth() + 1, ymd.getUTCDate());
+		return {
+			since: utcStamp(yStart),
+			until: utcStamp(new Date(todayStart.getTime() - 1000))
+		};
+	}
+
 	function loadAudit(forceRefresh) {
 		return ensureFamilyAndUserLists().then(function () {
 			var famSel = $("#auditFamily"), prevFam = famSel.value || "all";
@@ -970,10 +1007,19 @@
 			var days = $("#auditDays").value || "30";
 			var uname = uSel.value || "";
 			$("#auditMsg").textContent = "φόρτωση…";
-			var q = "?days=" + encodeURIComponent(days) +
+			var q;
+			if (days === "yesterday") {
+				var yb = yesterdayAthensBounds();
+				q = "?days=0&since=" + encodeURIComponent(yb.since) + "&until=" + encodeURIComponent(yb.until) +
+					(forceRefresh ? "&refresh=1" : "") +
+					(proj ? "&project=" + encodeURIComponent(proj) : "") +
+					(uname ? "&username=" + encodeURIComponent(uname) : "");
+			} else {
+			q = "?days=" + encodeURIComponent(days) +
 				(proj ? "&project=" + encodeURIComponent(proj) : "") +
 				(uname ? "&username=" + encodeURIComponent(uname) : "") +
 				(forceRefresh ? "&refresh=1" : "");
+			}
 			var path = (fam === "all") ? ("/admin/audit" + q) : ("/admin/families/" + encodeURIComponent(fam) + "/audit" + q);
 			return fetch(base() + path, {
 				method: "GET", headers: { Authorization: "Bearer " + (ls(TOKEN_KEY) || "") }, cache: "no-store"
