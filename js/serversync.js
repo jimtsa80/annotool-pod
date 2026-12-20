@@ -245,26 +245,47 @@
 			return res.json().then(function (j) { j = j || {}; j._status = res.status; return j; }, function () { return { _status: res.status }; });
 		}, function (e) { if (t) clearTimeout(t); throw e; });
 	}
+	function wakePublicApi(path) {
+		var ctrl = window.AbortController ? new AbortController() : null;
+		var t = ctrl ? setTimeout(function () { ctrl.abort(); }, 15000) : null;
+		if (!wakerUrl()) return Promise.resolve({ _status: 0, error: "no waker url" });
+		return fetch(wakerUrl() + path, { method: "GET", cache: "no-store", signal: ctrl ? ctrl.signal : undefined }).then(function (res) {
+			if (t) clearTimeout(t);
+			return res.json().then(function (j) { j = j || {}; j._status = res.status; return j; }, function () { return { _status: res.status }; });
+		}, function (e) { if (t) clearTimeout(t); throw e; });
+	}
 	/* the waker may have replaced the pod (old GPU taken): adopt its new proxy URL, but never overwrite a custom/local URL */
 	var POD_URL_RE = /^https:\/\/[a-z0-9]{8,20}-\d+\.proxy\.runpod\.net\/?$/;
-	function adoptPodUrl(u) {
+	function adoptPodUrl(u, opts) {
 		if (!u || !POD_URL_RE.test(u)) return false;
 		u = u.replace(/\/+$/, "");
 		var cur = baseUrl();
-		if (u === cur || !(POD_URL_RE.test(cur) || !ls(URL_KEY))) return false;
+		if (u === cur || !POD_URL_RE.test(cur)) return false;
 		ls(URL_KEY, u);
 		var inp = document.getElementById("srvUrl");
 		if (inp) inp.value = u;
-		wake.newPod = true;
+		if (!opts || opts.markNew !== false) wake.newPod = true;
 		scheduleHealth(0);
 		return true;
 	}
-	/* server not answering: ask the waker; if the pod is stopped, start it and keep polling /health every ~10 s */
+	/* server not answering: without wake key, query public /url (read-only) to follow an already-running pod;
+	   with wake key, query /status and /wake as before */
 	function maybeWake(force) {
-		if (!wakerUrl() || !isServer() || wake.busy || !wakeKey()) return;
+		if (!wakerUrl() || !isServer() || wake.busy) return;
 		if (!force) {
 			if (document.visibilityState === "hidden" || Date.now() < wake.nextCheck) return;
 			if (!wake.active && Date.now() - lastActivity >= IDLE_MS) return;
+		}
+		if (!wakeKey()) {
+			wake.busy = true;
+			wake.nextCheck = Date.now() + 10000;
+			wakePublicApi("/url").then(function (st) {
+				if (st && st._status === 200 && st.url) {
+					adoptPodUrl(st.url, { markNew: st.state === "starting" });
+				}
+				paintPanel();
+			}).catch(function () {}).then(function () { wake.busy = false; });
+			return;
 		}
 		wake.busy = true;
 		wake.nextCheck = Date.now() + 10000;
@@ -1263,7 +1284,7 @@
 			wake.nextCheck = 0;
 			paintPanel();
 			if (!wakerUrl()) { scheduleHealth(0); return; }
-			if (!wakeKey()) { toast("Βάλε το κλειδί αφύπνισης και πάτα Σύνδεση", "warning"); return; }
+			if (!wakeKey()) { maybeWake(true); scheduleHealth(0); toast("Έλεγχος αν ο server είναι ήδη ξύπνιος — για αφύπνιση χρειάζεται το κλειδί", "warning"); return; }
 			maybeWake(true);
 			scheduleHealth(0);
 		}
