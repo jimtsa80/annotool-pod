@@ -2724,6 +2724,25 @@
 		}
 	}
 
+	// Shift+D: reject every pending suggestion on this frame (each one is recorded
+	// as a negative via the removePolygon hook), keep manual/accepted boxes, then go next.
+	function rejectAndNext() {
+		var list = [], i, obj;
+		try {
+			rejectAll();
+			if (typeof brd !== "undefined" && brd && brd.objectsList) {
+				for (i = 0; i < brd.objectsList.length; i++) {
+					obj = brd.objectsList[i];
+					if (obj && obj._liveSuggest) list.push(obj);
+				}
+			}
+			for (i = 0; i < list.length; i++) if (typeof removePolygon === "function") removePolygon(list[i]);
+			try { if (typeof storeAnnotationImg === "function") storeAnnotationImg(); } catch (e) {}
+		} finally {
+			if (typeof loadNextImg === "function") loadNextImg();
+		}
+	}
+
 	function lowShown() {
 		var out = [], i;
 		for (i = 0; i < shown.length; i++) if (confClass(shown[i]) === "conf-low") out.push(shown[i]);
@@ -3706,6 +3725,7 @@
 	}
 
 	window.AnnoSync = {
+		rejectAndNext: rejectAndNext,
 		exportAll: exportAllFolders,
 		connectHandle: connectHandle,
 		disconnect: disconnect,

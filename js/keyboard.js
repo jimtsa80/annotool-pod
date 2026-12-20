@@ -6,6 +6,7 @@ Mousetrap.bind(['s'], function(a) { a.preventDefault ? a.preventDefault() : a.re
 
 Mousetrap.bind(['shift+a'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; loadPrev10Img() });
 Mousetrap.bind(['shift+s'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; loadNext10Img() });
+Mousetrap.bind(['shift+d'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; if (window.AnnoSync && AnnoSync.rejectAndNext) AnnoSync.rejectAndNext(); else loadNextImg() });
 
 // Mousetrap.bind(['ctrl+s'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; loadNextImg();	pastePreset(9) });
 // Mousetrap.bind(['shift+d'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; loadNextImg(); pastePreset('end') });
