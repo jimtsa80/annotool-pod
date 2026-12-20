@@ -65,7 +65,19 @@ function mergeFrameAnnotations(list) {
             }
         }
         hits = 0;
-        for (j = 0; j < items.length; j++) hits += instanceHits(items[j]);
+        var seenLinks = {};
+        for (j = 0; j < items.length; j++) {
+            var lg = items[j].linkGroup;
+            if (lg !== undefined && lg !== null && String(lg).trim() !== "") {
+                var lk = String(lg).trim();
+                if (!seenLinks[lk]) {
+                    seenLinks[lk] = true;
+                    hits += 1;
+                }
+            } else {
+                hits += instanceHits(items[j]);
+            }
+        }
         out.push(deliveryAnnotation(best, hits));
     }
     return out;
@@ -118,6 +130,7 @@ function stripLockFlags(images) {
         list = images[name].annotations;
         for (i = 0; i < list.length; i++) if (list[i]) {
             delete list[i].locked;
+            delete list[i].linkGroup;
             delete list[i].fromSuggest;
             delete list[i].origin;
             delete list[i].suggest_class;

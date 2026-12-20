@@ -1102,6 +1102,286 @@
 		var el = document.getElementById("hitsPad");
 		if (el) el.classList.remove("on");
 	}
+	/* ---- Detached-box linking (JSON delivery hits=1 only; boxes stay separate for training) ---- */
+	var BoxLink = (function () {
+		var LINK_SVG_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M6.5 9.5l3-3M5.8 7.2L4.2 8.8a2.5 2.5 0 0 0 3.5 3.5l1.6-1.6M10.2 8.8l1.6-1.6a2.5 2.5 0 0 0-3.5-3.5L6.7 5.3"/></svg>';
+		var pickSource = null;
+		var rafId = 0;
+
+		function normClass(ann) {
+			if (!ann) return "";
+			var b = trimText(ann.brand), t = trimText(ann.tpoint);
+			return (b && t) ? (b + "\0" + t) : "";
+		}
+		function boardPolys() {
+			var out = [];
+			eachBoardPolygon(function (o) {
+				if (o && o.annotation) out.push(o);
+			});
+			return out;
+		}
+		function sameClassPeers(poly) {
+			var k = normClass(poly && poly.annotation), out = [];
+			if (!k) return out;
+			var all = boardPolys(), i;
+			for (i = 0; i < all.length; i++) {
+				if (all[i] === poly) continue;
+				if (normClass(all[i].annotation) === k) out.push(all[i]);
+			}
+			return out;
+		}
+		function nextGroupId() {
+			var used = {}, all = boardPolys(), i, g, n = 1;
+			for (i = 0; i < all.length; i++) {
+				g = all[i].annotation && all[i].annotation.linkGroup;
+				if (g) used[String(g)] = true;
+			}
+			while (used["L" + n]) n++;
+			return "L" + n;
+		}
+		function sanitizeLinks() {
+			var all = boardPolys(), groups = {}, i, o, g, k, key, changed = false;
+			for (i = 0; i < all.length; i++) {
+				o = all[i];
+				g = o.annotation && o.annotation.linkGroup ? String(o.annotation.linkGroup).trim() : "";
+				if (!g) continue;
+				k = normClass(o.annotation);
+				if (!k) { delete o.annotation.linkGroup; changed = true; continue; }
+				key = k + "\0" + g;
+				if (!groups[key]) groups[key] = [];
+				groups[key].push(o);
+			}
+			for (key in groups) {
+				if (!groups.hasOwnProperty(key)) continue;
+				if (groups[key].length < 2) {
+					delete groups[key][0].annotation.linkGroup;
+					changed = true;
+				}
+			}
+			if (pickSource && all.indexOf(pickSource) < 0) pickSource = null;
+			return changed;
+		}
+		function linkPair(a, b) {
+			if (!a || !b || a === b || !a.annotation || !b.annotation) return false;
+			var ka = normClass(a.annotation), kb = normClass(b.annotation);
+			if (!ka || ka !== kb) return false;
+			var ga = a.annotation.linkGroup ? String(a.annotation.linkGroup).trim() : "";
+			var gb = b.annotation.linkGroup ? String(b.annotation.linkGroup).trim() : "";
+			var target = ga || gb || nextGroupId();
+			if (ga && gb && ga !== gb) {
+				var all = boardPolys(), i;
+				for (i = 0; i < all.length; i++) {
+					if (all[i].annotation && String(all[i].annotation.linkGroup || "").trim() === gb && normClass(all[i].annotation) === ka) {
+						all[i].annotation.linkGroup = target;
+					}
+				}
+			}
+			a.annotation.linkGroup = target;
+			b.annotation.linkGroup = target;
+			pickSource = null;
+			if (typeof storeAnnotationImg === "function") storeAnnotationImg();
+			schedule();
+			return true;
+		}
+		function unlinkBox(poly) {
+			if (!poly || !poly.annotation || !poly.annotation.linkGroup) return false;
+			delete poly.annotation.linkGroup;
+			sanitizeLinks();
+			pickSource = null;
+			if (typeof storeAnnotationImg === "function") storeAnnotationImg();
+			schedule();
+			return true;
+		}
+		function cancelPick() {
+			if (!pickSource) return;
+			pickSource = null;
+			schedule();
+		}
+		function onBoxClick(poly) {
+			if (!pickSource || !poly) return false;
+			if (poly === pickSource) { cancelPick(); return true; }
+			if (normClass(poly.annotation) && normClass(poly.annotation) === normClass(pickSource.annotation)) {
+				linkPair(pickSource, poly);
+				return true;
+			}
+			cancelPick();
+			return false;
+		}
+		function onLinkBtnClick(poly) {
+			if (!poly || !poly.annotation) return;
+			if (pickSource === poly) { cancelPick(); return; }
+			if (poly.annotation.linkGroup) { unlinkBox(poly); return; }
+			var peers = sameClassPeers(poly);
+			if (peers.length === 1) {
+				linkPair(poly, peers[0]);
+			} else if (peers.length > 1) {
+				pickSource = poly;
+				schedule();
+			}
+		}
+		function ensureLayer() {
+			var box = document.getElementById("box");
+			if (!box) return null;
+			var layer = document.getElementById("annoLinkLayer");
+			if (!layer || layer.parentNode !== box) {
+				if (layer && layer.parentNode) layer.parentNode.removeChild(layer);
+				layer = document.createElement("div");
+				layer.id = "annoLinkLayer";
+				box.appendChild(layer);
+			}
+			return layer;
+		}
+		function paint() {
+			rafId = 0;
+			var box = document.getElementById("box");
+			if (!box || typeof brd === "undefined" || !brd || !brd.objectsList) return;
+			if (sanitizeLinks() && typeof storeAnnotationImg === "function") storeAnnotationImg();
+			var all = boardPolys();
+			var sel = selectedReadyPoly();
+			if (pickSource && sel !== pickSource && all.indexOf(pickSource) < 0) pickSource = null;
+			var hasAnyLinks = false, i;
+			for (i = 0; i < all.length; i++) if (all[i].annotation && all[i].annotation.linkGroup) { hasAnyLinks = true; break; }
+			var selPeers = sel ? sameClassPeers(sel) : [];
+			var showSelBtn = !!(sel && (sel.annotation.linkGroup || selPeers.length >= 1));
+			var layer = document.getElementById("annoLinkLayer");
+			if (!hasAnyLinks && !showSelBtn && !pickSource) {
+				if (layer) layer.innerHTML = "";
+				return;
+			}
+			layer = ensureLayer();
+			if (!layer) return;
+			layer.innerHTML = "";
+
+			// 1. Subtle dashed SVG connector lines between boxes in the same linkGroup
+			if (hasAnyLinks) {
+				var byGroup = {}, g, k, key, list, j, b1, b2;
+				for (i = 0; i < all.length; i++) {
+					g = all[i].annotation && all[i].annotation.linkGroup;
+					if (!g) continue;
+					k = normClass(all[i].annotation);
+					key = k + "\0" + g;
+					if (!byGroup[key]) byGroup[key] = [];
+					byGroup[key].push(all[i]);
+				}
+				var svgNS = "http://www.w3.org/2000/svg";
+				var svg = document.createElementNS(svgNS, "svg");
+				svg.setAttribute("id", "annoLinkSvg");
+				for (key in byGroup) {
+					if (!byGroup.hasOwnProperty(key)) continue;
+					list = byGroup[key];
+					if (list.length < 2) continue;
+					for (j = 0; j < list.length - 1; j++) {
+						b1 = polyBounds(list[j]);
+						b2 = polyBounds(list[j + 1]);
+						if (!b1 || !b2) continue;
+						var line = document.createElementNS(svgNS, "line");
+						line.setAttribute("x1", String(Math.round(b1.x + b1.w / 2)));
+						line.setAttribute("y1", String(Math.round(b1.y + b1.h / 2)));
+						line.setAttribute("x2", String(Math.round(b2.x + b2.w / 2)));
+						line.setAttribute("y2", String(Math.round(b2.y + b2.h / 2)));
+						line.setAttribute("class", "anno-link-line");
+						svg.appendChild(line);
+					}
+				}
+				layer.appendChild(svg);
+
+				// 2. Small passive link badge on linked boxes (except selected box which has the interactive button)
+				for (i = 0; i < all.length; i++) {
+					if (!all[i].annotation || !all[i].annotation.linkGroup) continue;
+					if (showSelBtn && all[i] === sel) continue;
+					var pb = polyBounds(all[i]);
+					if (!pb) continue;
+					var badge = document.createElement("span");
+					badge.className = "anno-link-badge";
+					badge.innerHTML = LINK_SVG_ICON;
+					badge.style.left = Math.max(2, Math.round(pb.x + pb.w - 19)) + "px";
+					badge.style.top = Math.max(2, Math.round(pb.y + 2)) + "px";
+					layer.appendChild(badge);
+				}
+			}
+
+			// 3. Clickable link/unlink button on the selected box
+			if (showSelBtn) {
+				var sb = polyBounds(sel);
+				if (sb) {
+					var isLinked = !!(sel.annotation && sel.annotation.linkGroup);
+					var isPicking = (pickSource === sel);
+					var btn = document.createElement("button");
+					btn.type = "button";
+					btn.id = "annoLinkBtn";
+					btn.className = "anno-link-btn" + (isLinked ? " is-linked" : "") + (isPicking ? " is-picking" : "");
+					btn.innerHTML = LINK_SVG_ICON;
+					btn.title = isPicking
+						? "Κλικ στο άλλο κομμάτι (Esc ακύρωση)"
+						: isLinked
+							? "Συνδεδεμένο (hits=1 στο JSON) — κλικ για αποσύνδεση"
+							: (selPeers.length === 1
+								? "Σύνδεση με το άλλο κομμάτι (hits=1 στο JSON)"
+								: "Σύνδεση με άλλο κομμάτι (κλικ και μετά διάλεξε το κομμάτι)");
+					btn.style.left = Math.max(2, Math.round(sb.x + sb.w - 23)) + "px";
+					btn.style.top = Math.max(2, Math.round(sb.y + 2)) + "px";
+					btn.addEventListener("mousedown", function (e) { e.stopPropagation(); e.preventDefault(); });
+					btn.addEventListener("click", function (e) {
+						e.stopPropagation();
+						e.preventDefault();
+						onLinkBtnClick(sel);
+					});
+					layer.appendChild(btn);
+				}
+			}
+
+			// 4. Multi-candidate pick targets: clickable pills on each same-class peer
+			if (pickSource) {
+				var cands = sameClassPeers(pickSource);
+				for (i = 0; i < cands.length; i++) {
+					(function (cand) {
+						var cb = polyBounds(cand);
+						if (!cb) return;
+						var pill = document.createElement("button");
+						pill.type = "button";
+						pill.className = "anno-link-target";
+						pill.textContent = "Σύνδεση";
+						pill.title = "Κλικ για σύνδεση με το επιλεγμένο κομμάτι";
+						pill.style.left = Math.max(2, Math.round(cb.x + cb.w / 2 - 28)) + "px";
+						pill.style.top = Math.max(2, Math.round(cb.y + cb.h / 2 - 11)) + "px";
+						pill.addEventListener("mousedown", function (e) { e.stopPropagation(); e.preventDefault(); });
+						pill.addEventListener("click", function (e) {
+							e.stopPropagation();
+							e.preventDefault();
+							linkPair(pickSource, cand);
+						});
+						layer.appendChild(pill);
+					})(cands[i]);
+				}
+			}
+		}
+		function schedule() {
+			if (rafId) return;
+			rafId = requestAnimationFrame(paint);
+		}
+		function cleanup() {
+			if (sanitizeLinks() && typeof storeAnnotationImg === "function") storeAnnotationImg();
+			schedule();
+		}
+		if (typeof document !== "undefined") {
+			document.addEventListener("keydown", function (e) {
+				if (e && (e.key === "Escape" || e.keyCode === 27) && pickSource) cancelPick();
+			});
+		}
+		return {
+			schedule: schedule,
+			paint: paint,
+			cleanup: cleanup,
+			cancelPick: cancelPick,
+			onBoxClick: onBoxClick,
+			linkPair: linkPair,
+			unlinkBox: unlinkBox,
+			sameClassPeers: sameClassPeers,
+			sanitizeLinks: sanitizeLinks
+		};
+	})();
+	window.AnnoBoxLink = BoxLink;
+
 
 	function captionText(ann) {
 		var brand = (ann.brand || "").trim();
@@ -1360,7 +1640,7 @@
 			p.board.forEach(function (o) {
 				var sd = null, a = o.annotation || {};
 				try { sd = getPolyStartDiag(o); } catch (e) { sd = null; }
-				if (sd) undo.boardBoxes.push({ start: sd.start.slice(), diag: sd.diag.slice(), ann: cloneJson({ group: a.group, brand: a.brand, tpoint: a.tpoint, hits: a.hits, timestamp: a.timestamp || "", fromSuggest: !!(a.fromSuggest || o._liveFromSuggest), origin: a.origin, suggest_class: a.suggest_class, suggest_conf: a.suggest_conf, suggest_box: a.suggest_box }) });
+				if (sd) undo.boardBoxes.push({ start: sd.start.slice(), diag: sd.diag.slice(), ann: cloneJson({ group: a.group, brand: a.brand, tpoint: a.tpoint, hits: a.hits, timestamp: a.timestamp || "", fromSuggest: !!(a.fromSuggest || o._liveFromSuggest), origin: a.origin, suggest_class: a.suggest_class, suggest_conf: a.suggest_conf, suggest_box: a.suggest_box, linkGroup: a.linkGroup || "" }) });
 			});
 			window.__liveBatchDelete = true;
 			brd.suspendUpdate();
@@ -1538,6 +1818,7 @@
 					if (b.ann.suggest_class) poly.annotation.suggest_class = b.ann.suggest_class;
 					if (typeof b.ann.suggest_conf === "number") poly.annotation.suggest_conf = b.ann.suggest_conf;
 					if (b.ann.suggest_box) poly.annotation.suggest_box = b.ann.suggest_box;
+					if (b.ann.linkGroup) poly.annotation.linkGroup = String(b.ann.linkGroup);
 				}
 				brd.unsuspendUpdate();
 			} else {
@@ -1551,6 +1832,7 @@
 		}
 		storesRestore(u.stores);
 		persistEdit(live);
+		BoxLink.cleanup();
 		noticeText = "Η αλλαγή αναιρέθηκε.";
 		paintAsk();
 	}
@@ -2006,7 +2288,7 @@
 		}
 		setPanel(open);
 		refresh();
-		setInterval(refresh, 400);
+		setInterval(function () { refresh(); BoxLink.schedule(); }, 400);
 		paintHitsPad();
 	}
 

@@ -739,6 +739,27 @@ function imageHasBoxes() {
 	return false;
 }
 
+function remapPastedLinkGroup(map, raw) {
+	if (raw === undefined || raw === null) return "";
+	var key = String(raw).trim();
+	if (!key) return "";
+	if (map[key]) return map[key];
+	var used = {}, i, o, g;
+	if (typeof brd !== "undefined" && brd && brd.objectsList) {
+		for (i = 0; i < brd.objectsList.length; i++) {
+			o = brd.objectsList[i];
+			if (o && o.elType === "polygon" && !o._liveSuggest && o.annotation && o.annotation.linkGroup) {
+				used[String(o.annotation.linkGroup)] = true;
+			}
+		}
+	}
+	for (g in map) if (map.hasOwnProperty(g)) used[map[g]] = true;
+	var n = 1;
+	while (used["L" + n]) n++;
+	map[key] = "L" + n;
+	return map[key];
+}
+
 function carryStickyBoxes(fromName) {
 	var src, sx, sy, i, ann, x1, y1, x2, y2, poly, n, now;
 	if (!fromName || fromName === imName || imageHasBoxes()) return;
@@ -752,7 +773,7 @@ function carryStickyBoxes(fromName) {
 	}
 	n = 0;
 	now = new Date().toISOString();
-	var made = [];
+	var made = [], linkMap = {};
 	brd.suspendUpdate();
 	for (i = 0; i < src.annotations.length; i++) {
 		ann = src.annotations[i];
@@ -771,6 +792,7 @@ function carryStickyBoxes(fromName) {
 			timestamp: now,
 			origin: "manual"
 		};
+		if (ann.linkGroup) poly.annotation.linkGroup = remapPastedLinkGroup(linkMap, ann.linkGroup);
 		made.push(poly);
 		n++;
 	}
@@ -1531,6 +1553,7 @@ function snapshotEndPresetFromBoard() {
         d.annotation.tpoint = e.tpoint;
         d.annotation.hits = 1;
         if (e.locked) d.annotation.locked = true;
+        if (e.linkGroup) d.annotation.linkGroup = String(e.linkGroup);
         x.push(d);
     }
     allAnnotations.presets["end"] = x;
@@ -1540,6 +1563,7 @@ window._annoFrameTiming = window._annoFrameTiming || { open: {}, save: {} };
 
 function prepareChangeImg() {
 endPresetGrab();
+if (window.AnnoBoxLink && AnnoBoxLink.cancelPick) AnnoBoxLink.cancelPick();
 // if ( 2 < brd.objectsList.length ){ checkDoubleByPos() }
 if ( 2 < brd.objectsList.length ){ checkDoubleByAnno() }
     brd.off("up");
@@ -1560,6 +1584,7 @@ function afterChangeImg() {
 	var fromSticky = carryStickyFrom;
 	carryStickyFrom = "";
 	if (fromSticky) carryStickyBoxes(fromSticky);
+	if (window.AnnoBoxLink && AnnoBoxLink.schedule) AnnoBoxLink.schedule();
 	if ( prevopen==true ) {	preview(); }
 }
 
@@ -1745,6 +1770,7 @@ function storeAnnotationImg() {
 			d.hits = obj.annotation.hits;
 			if (obj.annotation.timestamp) d.timestamp = obj.annotation.timestamp;
 			if (obj.annotation.locked) d.locked = true;
+			if (obj.annotation.linkGroup) d.linkGroup = String(obj.annotation.linkGroup);
 			if (obj._liveFromSuggest || obj.annotation.fromSuggest) d.fromSuggest = true;
 			var _orig = obj.annotation.origin || ((obj._liveFromSuggest || obj.annotation.fromSuggest) ? "accepted" : "manual");
 			if (_orig === "accepted") {
@@ -1830,6 +1856,7 @@ function loadAnnotationImg() {
             if (a[b].suggest_class) poly.annotation.suggest_class = a[b].suggest_class;
             if (typeof a[b].suggest_conf === "number") poly.annotation.suggest_conf = a[b].suggest_conf;
             if (a[b].suggest_box) poly.annotation.suggest_box = a[b].suggest_box;
+            if (a[b].linkGroup) poly.annotation.linkGroup = String(a[b].linkGroup);
             if (poly.annotation.locked) applyBoxLock(poly);
         }
         brd.unsuspendUpdate()
@@ -2101,7 +2128,9 @@ highlighted.push = function(a, b) {
 					strokecolor: highlightstrokecolor
                 });
                 0 == highlighted.length ? updateGUIAnnoInfo(b) : resetGUIAnnoInfo();
-                return Array.prototype.push.apply(this, [b])
+                var _rPush = Array.prototype.push.apply(this, [b]);
+                if (window.AnnoBoxLink && AnnoBoxLink.schedule) AnnoBoxLink.schedule();
+                return _rPush;
             }
             b.setAttribute({
                 fillColor: "none"
@@ -2113,7 +2142,9 @@ highlighted.push = function(a, b) {
             });
             2 == highlighted.length && (c = highlighted.slice(0),  c.splice(this.indexOf(b), 1), updateGUIAnnoInfo(c[0]));
             1 == highlighted.length && resetGUIAnnoInfo();
-            return Array.prototype.splice.apply(this, [this.indexOf(b), 1])
+            var _rSplice = Array.prototype.splice.apply(this, [this.indexOf(b), 1]);
+            if (window.AnnoBoxLink && AnnoBoxLink.schedule) AnnoBoxLink.schedule();
+            return _rSplice;
     }
 };
 
@@ -2175,7 +2206,8 @@ function removePolygon(a) {
     brd.removeObject(brd.infobox);
     brd.initInfobox(); - 1 < highlighted.indexOf(a) && highlighted.push(brd, a);
     for (var b in a.ancestors) brd.removeObject(a.ancestors[b]);
-    brd.removeObject(a)
+    brd.removeObject(a);
+    if (window.AnnoBoxLink && AnnoBoxLink.cleanup) AnnoBoxLink.cleanup();
 }
 
 function checkPolyCoords(a) {
@@ -2358,6 +2390,7 @@ function storePreset(a) {
 var lastBoxTap = { id: "", at: 0 };
 function noteBoxTap(poly) {
 	if (!poly) return false;
+	if (window.AnnoBoxLink && AnnoBoxLink.onBoxClick && AnnoBoxLink.onBoxClick(poly)) return true;
 	var id = String(poly.id || "");
 	var now = Date.now();
 	if (id && id === lastBoxTap.id && now - lastBoxTap.at < 450) {
@@ -2414,6 +2447,7 @@ function storeD(a) {
 			d.annotation.tpoint = e.tpoint;
 			d.annotation.hits = 1;
 			if (e.locked) d.annotation.locked = true;	// R-locked: pasted at the same spot, still locked
+			if (e.linkGroup) d.annotation.linkGroup = String(e.linkGroup);
 			x.push(d)
     }
 	
@@ -2426,7 +2460,7 @@ function pastePreset(a) {
     a = allAnnotations.presets[a];
     if (!a || !a.length) return;
     brd.suspendUpdate();
-    var made = [];
+    var made = [], linkMap = {};
 
     for (var b = 0, c = a.length; b < c; b++) {
         var d = a[b].annotation,
@@ -2437,6 +2471,7 @@ function pastePreset(a) {
         e.annotation.tpoint = tpointText(d.tpoint);
         e.annotation.hits = 1;
         e.annotation.timestamp = new Date().toISOString();
+        if (d.linkGroup) e.annotation.linkGroup = remapPastedLinkGroup(linkMap, d.linkGroup);
         if (d.locked) {
             e.annotation.locked = true;
             applyBoxLock(e);
@@ -2456,7 +2491,7 @@ function pasteLastPreset(a) {
     a = allAnnotations.presets[a];
     if (!a || !a.length) return;
     brd.suspendUpdate();
-    var made = [];
+    var made = [], linkMap = {};
 
     for (var b = 0, c = a.length; b < c; b++) {
         var d = a[b].annotation,
@@ -2467,6 +2502,7 @@ function pasteLastPreset(a) {
         e.annotation.tpoint = tpointText(d.tpoint);
         e.annotation.hits = 1;
         e.annotation.timestamp = new Date().toISOString();
+        if (d.linkGroup) e.annotation.linkGroup = remapPastedLinkGroup(linkMap, d.linkGroup);
         if (d.locked) {
             e.annotation.locked = true;
             applyBoxLock(e);
