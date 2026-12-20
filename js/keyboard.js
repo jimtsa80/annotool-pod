@@ -252,13 +252,16 @@ $(window).bind('mousewheel', function(e){
 			if ("" != curconn && "" != c) {
 				for ( var ei = 0, g = a.length; ei < g; ei++ ){
 					if (typeof boxIsLocked === "function" && boxIsLocked(a[ei])) continue;
-					var wasEmpty = !a[ei].annotation.brand || !a[ei].annotation.tpoint;
+					var prevBrand = a[ei].annotation.brand || "";
+					var prevTpoint = a[ei].annotation.tpoint || "";
+					var wasEmpty = !prevBrand || !prevTpoint;
 					var brand = curconn.split("__")[1];
 					a[ei].annotation.group = curconn.split("__")[0];
 					a[ei].annotation.brand = brand;
 					a[ei].annotation.tpoint = c;
 					a[ei].annotation.hits = polyHits(a[ei], brand, c);
 					if (wasEmpty) nullAnnoFlag--;
+					else if (typeof warnClassChange === "function") warnClassChange(prevBrand, prevTpoint, brand, c);
 				}
 			}
 			if ( cIndex+1 < $("#tpoints ul li").length ) {	$("#tpoints ul li").eq(cIndex+1).addClass('selected')}
@@ -273,13 +276,16 @@ $(window).bind('mousewheel', function(e){
 			if ("" != b && "" != c) {
 				for ( var ej = 0; ej < a.length; ej++ ){
 					if (typeof boxIsLocked === "function" && boxIsLocked(a[ej])) continue;
-					var wasEmpty2 = !a[ej].annotation.brand || !a[ej].annotation.tpoint;
+					var prevBrand2 = a[ej].annotation.brand || "";
+					var prevTpoint2 = a[ej].annotation.tpoint || "";
+					var wasEmpty2 = !prevBrand2 || !prevTpoint2;
 					var brand2 = b.split("__")[1];
 					a[ej].annotation.group = b.split("__")[0];
 					a[ej].annotation.brand = brand2;
 					a[ej].annotation.tpoint = c;
 					a[ej].annotation.hits = polyHits(a[ej], brand2, c);
 					if (wasEmpty2) nullAnnoFlag--;
+					else if (typeof warnClassChange === "function") warnClassChange(prevBrand2, prevTpoint2, brand2, c);
 				}
 			}
 			if ( cIndex > 0 ) {	$("#tpoints ul li").eq(cIndex-1).addClass('selected')}

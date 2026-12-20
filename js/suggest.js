@@ -928,8 +928,10 @@
 			clearPending();
 			return;
 		}
-		var wasEmpty = !poly.annotation.brand || !poly.annotation.tpoint;
-		var same = (poly.annotation.brand || "") === quick.brand && (poly.annotation.tpoint || "") === quick.tpoint;
+		var prevBrand = poly.annotation.brand || "";
+		var prevTpoint = poly.annotation.tpoint || "";
+		var wasEmpty = !prevBrand || !prevTpoint;
+		var same = prevBrand === quick.brand && prevTpoint === quick.tpoint;
 		var keepHits = parseInt(poly.annotation.hits, 10);
 		poly.annotation.group = quick.group;
 		poly.annotation.brand = quick.brand;
@@ -937,6 +939,7 @@
 		poly.annotation.hits = 1;	// any label set/change gives hits=1
 		if (!poly.annotation.timestamp) poly.annotation.timestamp = new Date().toISOString();
 		if (wasEmpty && typeof nullAnnoFlag !== "undefined") nullAnnoFlag--;
+		else if (!wasEmpty && typeof warnClassChange === "function") warnClassChange(prevBrand, prevTpoint, quick.brand, quick.tpoint);
 		selectCombo(quick.group, quick.brand, quick.tpoint);
 		closeQuick();
 		clearPending();
@@ -1033,13 +1036,16 @@
 	function accept() {
 		if (!pending || !pending.poly || !pending.poly.annotation) return;
 		var poly = pending.poly;
-		var wasEmpty = !poly.annotation.brand || !poly.annotation.tpoint;
+		var prevBrand = poly.annotation.brand || "";
+		var prevTpoint = poly.annotation.tpoint || "";
+		var wasEmpty = !prevBrand || !prevTpoint;
 		poly.annotation.group = pending.group;
 		poly.annotation.brand = pending.brand;
 		poly.annotation.tpoint = pending.tpoint;
 		poly.annotation.hits = chosenHits(pending.hits);
 		if (!poly.annotation.timestamp) poly.annotation.timestamp = new Date().toISOString();
 		if (wasEmpty && typeof nullAnnoFlag !== "undefined") nullAnnoFlag--;
+		else if (!wasEmpty && typeof warnClassChange === "function") warnClassChange(prevBrand, prevTpoint, pending.brand, pending.tpoint);
 		clearPending();
 		closeQuick();
 		selectCombo(poly.annotation.group, poly.annotation.brand, poly.annotation.tpoint);

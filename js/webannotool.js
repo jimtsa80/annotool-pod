@@ -118,6 +118,55 @@ function autoAnnoHits(brand, tpoint) {
 	return 1;
 }
 
+function escapeClassWarnHtml(text) {
+	return String(text || "")
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;");
+}
+
+function formatClassChangeLabel(brand, tpoint) {
+	var b = String(brand || "").trim();
+	var t = String(tpoint || "").trim();
+	return b && t ? (b + "|" + t) : (b || t);
+}
+
+function shouldWarnClassChange(oldBrand, oldTpoint, newBrand, newTpoint) {
+	var ob = String(oldBrand || "").trim();
+	var ot = String(oldTpoint || "").trim();
+	var nb = String(newBrand || "").trim();
+	var nt = String(newTpoint || "").trim();
+	if (!ob || !ot) return false;
+	if (!nb || !nt) return false;
+	return ob !== nb || ot !== nt;
+}
+
+function buildClassChangeWarningText(oldBrand, oldTpoint, newBrand, newTpoint) {
+	return "Η κλάση αλλάζει από " + formatClassChangeLabel(oldBrand, oldTpoint) + " σε " + formatClassChangeLabel(newBrand, newTpoint);
+}
+
+function warnClassChange(oldBrand, oldTpoint, newBrand, newTpoint) {
+	if (!shouldWarnClassChange(oldBrand, oldTpoint, newBrand, newTpoint)) return false;
+	var text = buildClassChangeWarningText(oldBrand, oldTpoint, newBrand, newTpoint);
+	if (typeof Noty !== "undefined") {
+		try {
+			new Noty({
+				type: "warning",
+				theme: "mint",
+				layout: "topRight",
+				queue: "classChange",
+				killer: "classChange",
+				text: escapeClassWarnHtml(text),
+				progressBar: false,
+				timeout: 2500,
+				closeWith: ["click"]
+			}).show();
+		} catch (err) {}
+	}
+	return true;
+}
+
 function applySelectedBrandLocation() {
 	var a = highlighted;
 	var b = resolveBrandConn(), c = resolveTpoint();
@@ -136,14 +185,17 @@ function applySelectedBrandLocation() {
 	if (boxIsLocked(a[0])) return false;
 	var group = b.split("__")[0], brand = b.split("__")[1], e = 0;
 	for (e = 0; e < a.length; e++) {
-		var wasEmpty = !a[e].annotation.brand || !a[e].annotation.tpoint;
-		var same = (a[e].annotation.brand || "") === brand && (a[e].annotation.tpoint || "") === c;
+		var prevBrand = a[e].annotation.brand || "";
+		var prevTpoint = a[e].annotation.tpoint || "";
+		var wasEmpty = !prevBrand || !prevTpoint;
+		var same = prevBrand === brand && prevTpoint === c;
 		var keepHits = parseInt(a[e].annotation.hits, 10);
 		a[e].annotation.group = group;
 		a[e].annotation.brand = brand;
 		a[e].annotation.tpoint = c;
 		a[e].annotation.hits = 1;
 		if (wasEmpty) nullAnnoFlag--;
+		else warnClassChange(prevBrand, prevTpoint, brand, c);
 		dehighlightAllObj();
 	}
 	if (typeof brd !== "undefined" && brd) brd.update();
