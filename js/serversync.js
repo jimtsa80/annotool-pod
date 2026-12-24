@@ -40,10 +40,66 @@
 	var DEC_FLUSH_MS = 4000;
 	var JUMP_FLUSH = 10;
 
+	function ss(key, value) {
+		try {
+			if (arguments.length === 1) return sessionStorage.getItem(key);
+			if (value == null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value);
+		} catch (e) {}
+		return null;
+	}
+	/* Drop stale pushed-fingerprint caches (especially from old RunPod URLs) so localStorage stays under quota. */
+	function pruneStalePushed(keepMax) {
+		try {
+			var curPrefix = PUSHED_PREFIX + baseUrl() + "|";
+			var curKey = (current && current.family && openProject()) ? pushedKey(openProject()) : "";
+			var sameHost = [], i, k;
+			for (i = localStorage.length - 1; i >= 0; i--) {
+				k = localStorage.key(i);
+				if (!k || k.indexOf(PUSHED_PREFIX) !== 0) continue;
+				if (k.indexOf(curPrefix) !== 0) { localStorage.removeItem(k); continue; }
+				if (k !== curKey) sameHost.push({ k: k, len: (localStorage.getItem(k) || "").length });
+			}
+			var limit = typeof keepMax === "number" ? keepMax : 2;
+			if (sameHost.length > limit) {
+				sameHost.sort(function (a, b) { return b.len - a.len; });
+				for (i = 0; i < sameHost.length - limit; i++) localStorage.removeItem(sameHost[i].k);
+			}
+		} catch (e) {}
+	}
+	/* Free space for a small critical setting (mode/url/token/family) without touching allAnnotations or the pending queue. */
+	function lsWriteWithPrune(key, value) {
+		try { localStorage.setItem(key, value); return true; } catch (e) {}
+		pruneStalePushed(0);
+		try { localStorage.setItem(key, value); return true; } catch (e2) {}
+		try {
+			var curProj = openProject() || "";
+			var cands = [], i, k, pfx, rest;
+			var prefixes = [PUSHED_PREFIX, "annotool.reviewed:", "annotool.rejected:", "annotool.annotations:"];
+			for (i = 0; i < localStorage.length; i++) {
+				k = localStorage.key(i);
+				if (!k || k === key) continue;
+				for (var j = 0; j < prefixes.length; j++) {
+					pfx = prefixes[j];
+					if (k.indexOf(pfx) === 0) {
+						rest = k.slice(pfx.length);
+						if (pfx !== PUSHED_PREFIX && curProj && rest === curProj) break;
+						cands.push({ k: k, prio: j, len: (localStorage.getItem(k) || "").length });
+						break;
+					}
+				}
+			}
+			cands.sort(function (a, b) { return a.prio !== b.prio ? a.prio - b.prio : b.len - a.len; });
+			for (i = 0; i < cands.length; i++) {
+				localStorage.removeItem(cands[i].k);
+				try { localStorage.setItem(key, value); return true; } catch (e3) {}
+			}
+		} catch (e4) {}
+		return false;
+	}
 	function ls(key, value) {
 		try {
 			if (arguments.length === 1) return localStorage.getItem(key);
-			if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value);
+			if (value == null) localStorage.removeItem(key); else lsWriteWithPrune(key, value);
 		} catch (e) {}
 		return null;
 	}
@@ -54,7 +110,7 @@
 	/* "Χωρίς εκπαίδευση" (resetmode.js): works like the plain tool, so server mode is off for this page load.
 	   The stored mode, token, queue and pushed marks are not touched; they are used again when it is switched off. */
 	function noTraining() { return !!(window.AnnoNoTraining && window.AnnoNoTraining()); }
-	function isServer() { return !noTraining() && ls(MODE_KEY) === "server"; }
+	function isServer() { return !noTraining() && (ls(MODE_KEY) === "server" || ss(MODE_KEY) === "server"); }
 	function defaultWaker() { return /\.github\.io$/.test(location.hostname) ? DEFAULT_WAKER : ""; }
 	function wakerUrl() {
 		var raw = String(ls(WAKER_URL_KEY) || defaultWaker() || "").trim();
@@ -1263,7 +1319,12 @@
 		Array.prototype.forEach.call(ui.panel.querySelectorAll("input[name=srvModeSel]"), function (r) {
 			r.addEventListener("change", function () {
 				if (!this.checked || this.value === (isServer() ? "server" : "local")) return;
-				var go = function () { ls(MODE_KEY, r.value === "server" ? "server" : null); location.reload(); };
+				var go = function () {
+					var want = r.value === "server" ? "server" : null;
+					ls(MODE_KEY, want);
+					ss(MODE_KEY, want);
+					location.reload();
+				};
 				var f = window.AnnoSync && AnnoSync.flush ? AnnoSync.flush() : null;
 				Promise.resolve(f).then(go, go);
 			});
@@ -1453,6 +1514,7 @@
 
 	/* ------------------------------------------------------------------ boot */
 	function boot() {
+		pruneStalePushed(2);
 		buildUi();
 		paintPanel();
 		if (noTraining()) {
