@@ -2508,20 +2508,56 @@
 		clearUi();
 		bar = document.createElement("div");
 		bar.id = "livePredictBar";
+		bar.title = "Σύρε για μετακίνηση (διπλό κλικ για επαναφορά)";
+		var grip = document.createElement("span");
+		grip.className = "liveBarGrip";
+		grip.textContent = "⋮⋮";
+		bar.appendChild(grip);
 		label = document.createElement("span");
-		label.textContent = "Προβλέψεις " + shown.length;
+		label.textContent = "Προβλ. " + shown.length;
 		bar.appendChild(label);
 		bar.appendChild(actionButton("Όλες", "all"));
 		bar.appendChild(actionButton("Καμία", "none"));
-		if (lowShown().length) bar.appendChild(actionButton("Απόρριψη κόκκινων " + lowShown().length, "low"));
-		hint = document.createElement("span");
-		hint.className = "liveHint";
-		hint.textContent = "σύρε για διόρθωση";
-		bar.appendChild(hint);
+		if (lowShown().length) bar.appendChild(actionButton("Κόκκινα " + lowShown().length, "low"));
 		bar.addEventListener("mousedown", stop);
-		bar.addEventListener("pointerdown", stop);
+		bar.addEventListener("pointerdown", function (e) {
+			stop(e);
+			if (e.target && e.target.closest && e.target.closest("button")) return;
+			var sx = e.clientX, sy = e.clientY;
+			var sl = bar.offsetLeft, st = bar.offsetTop;
+			bar.classList.add("is-dragging");
+			function onMove(ev) {
+				var bw = board.clientWidth || 0, bh = board.clientHeight || 0;
+				var nl = Math.max(4, Math.min(Math.max(4, bw - bar.offsetWidth - 4), sl + (ev.clientX - sx)));
+				var nt = Math.max(4, Math.min(Math.max(4, bh - bar.offsetHeight - 4), st + (ev.clientY - sy)));
+				bar.style.left = Math.round(nl) + "px";
+				bar.style.top = Math.round(nt) + "px";
+			}
+			function onUp() {
+				bar.classList.remove("is-dragging");
+				window.removeEventListener("pointermove", onMove);
+				window.removeEventListener("pointerup", onUp);
+				try { localStorage.setItem("annotool.predictBarPos", JSON.stringify({ left: bar.offsetLeft, top: bar.offsetTop })); } catch (err) {}
+			}
+			window.addEventListener("pointermove", onMove);
+			window.addEventListener("pointerup", onUp);
+		});
+		bar.addEventListener("dblclick", function (e) {
+			if (e.target && e.target.closest && e.target.closest("button")) return;
+			bar.style.left = "8px";
+			bar.style.top = "8px";
+			try { localStorage.removeItem("annotool.predictBarPos"); } catch (err) {}
+		});
 		bar.addEventListener("click", onBarClick);
 		board.appendChild(bar);
+		try {
+			var savedPos = JSON.parse(localStorage.getItem("annotool.predictBarPos") || "null");
+			if (savedPos && typeof savedPos.left === "number" && typeof savedPos.top === "number") {
+				var bw0 = board.clientWidth || 0, bh0 = board.clientHeight || 0;
+				bar.style.left = Math.max(4, Math.min(Math.max(4, bw0 - bar.offsetWidth - 4), Math.round(savedPos.left))) + "px";
+				bar.style.top = Math.max(4, Math.min(Math.max(4, bh0 - bar.offsetHeight - 4), Math.round(savedPos.top))) + "px";
+			}
+		} catch (errPos) {}
 		chips = document.createElement("div");
 		chips.id = "livePredictChips";
 		svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");

@@ -789,14 +789,38 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	top: 8px;
 	display: flex;
 	align-items: center;
-	gap: 6px;
-	padding: 4px 8px;
-	border-radius: 6px;
-	background: #1c2830;
+	gap: 4px;
+	padding: 2px 6px;
+	border-radius: 5px;
+	background: rgba(28, 40, 48, 0.72);
 	color: #fff;
-	font-size: 13px;
+	font-size: 11px;
 	font-weight: 700;
-	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+	opacity: 0.42;
+	cursor: grab;
+	user-select: none;
+	box-shadow: 0 1px 6px rgba(0, 0, 0, 0.28);
+	transition: opacity 0.14s ease, background 0.14s ease;
+}
+#livePredictBar:hover,
+#livePredictBar.is-dragging {
+	opacity: 0.96;
+	background: rgba(28, 40, 48, 0.95);
+}
+#livePredictBar.is-dragging {
+	cursor: grabbing;
+}
+#livePredictBar .liveBarGrip {
+	opacity: 0.65;
+	font-size: 11px;
+	letter-spacing: -1px;
+	margin-right: 1px;
+}
+#livePredictBar button {
+	font-size: 11px;
+	line-height: 15px;
+	padding: 1px 6px;
+	cursor: pointer;
 }
 #livePredictBar button,
 .liveChip button,
