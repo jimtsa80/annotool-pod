@@ -1252,9 +1252,40 @@
 			if (!layer) return;
 			layer.innerHTML = "";
 
-			// 1. Subtle dashed SVG connector lines between boxes in the same linkGroup
+			var layerW = box.clientWidth || 0;
+			var layerH = box.clientHeight || 0;
+			function clampX(x, w) {
+				var maxX = layerW > w + 2 ? layerW - w - 2 : 99999;
+				return Math.max(2, Math.min(maxX, Math.round(x)));
+			}
+			function outsideTop(b, h) {
+				var above = Math.round(b.y - h - 2);
+				if (above >= 2) return above;
+				var below = Math.round(b.y + b.h + 2);
+				if (!layerH || below + h <= layerH - 2) return below;
+				return Math.max(2, above);
+			}
+			function edgeSegment(b1, b2) {
+				var cx1 = b1.x + b1.w / 2, cy1 = b1.y + b1.h / 2;
+				var cx2 = b2.x + b2.w / 2, cy2 = b2.y + b2.h / 2;
+				var dx = cx2 - cx1, dy = cy2 - cy1;
+				if (!dx && !dy) return null;
+				var hw1 = Math.max(b1.w / 2, 1), hh1 = Math.max(b1.h / 2, 1);
+				var hw2 = Math.max(b2.w / 2, 1), hh2 = Math.max(b2.h / 2, 1);
+				var t1 = 1 / Math.max(Math.abs(dx) / hw1, Math.abs(dy) / hh1);
+				var t2 = 1 / Math.max(Math.abs(dx) / hw2, Math.abs(dy) / hh2);
+				if (t1 + t2 >= 1) return null;
+				return {
+					x1: Math.round(cx1 + dx * t1),
+					y1: Math.round(cy1 + dy * t1),
+					x2: Math.round(cx2 - dx * t2),
+					y2: Math.round(cy2 - dy * t2)
+				};
+			}
+
+			// 1. Subtle dashed SVG connector lines between outer edges of boxes in the same linkGroup
 			if (hasAnyLinks) {
-				var byGroup = {}, g, k, key, list, j, b1, b2;
+				var byGroup = {}, g, k, key, list, j, b1, b2, seg;
 				for (i = 0; i < all.length; i++) {
 					g = all[i].annotation && all[i].annotation.linkGroup;
 					if (!g) continue;
@@ -1274,18 +1305,20 @@
 						b1 = polyBounds(list[j]);
 						b2 = polyBounds(list[j + 1]);
 						if (!b1 || !b2) continue;
+						seg = edgeSegment(b1, b2);
+						if (!seg) continue;
 						var line = document.createElementNS(svgNS, "line");
-						line.setAttribute("x1", String(Math.round(b1.x + b1.w / 2)));
-						line.setAttribute("y1", String(Math.round(b1.y + b1.h / 2)));
-						line.setAttribute("x2", String(Math.round(b2.x + b2.w / 2)));
-						line.setAttribute("y2", String(Math.round(b2.y + b2.h / 2)));
+						line.setAttribute("x1", String(seg.x1));
+						line.setAttribute("y1", String(seg.y1));
+						line.setAttribute("x2", String(seg.x2));
+						line.setAttribute("y2", String(seg.y2));
 						line.setAttribute("class", "anno-link-line");
 						svg.appendChild(line);
 					}
 				}
 				layer.appendChild(svg);
 
-				// 2. Small passive link badge on linked boxes (except selected box which has the interactive button)
+				// 2. Small passive link badge outside above linked boxes (except selected box which has the interactive button)
 				for (i = 0; i < all.length; i++) {
 					if (!all[i].annotation || !all[i].annotation.linkGroup) continue;
 					if (showSelBtn && all[i] === sel) continue;
@@ -1294,13 +1327,13 @@
 					var badge = document.createElement("span");
 					badge.className = "anno-link-badge";
 					badge.innerHTML = LINK_SVG_ICON;
-					badge.style.left = Math.max(2, Math.round(pb.x + pb.w - 19)) + "px";
-					badge.style.top = Math.max(2, Math.round(pb.y + 2)) + "px";
+					badge.style.left = clampX(pb.x + pb.w - 17, 17) + "px";
+					badge.style.top = outsideTop(pb, 17) + "px";
 					layer.appendChild(badge);
 				}
 			}
 
-			// 3. Clickable link/unlink button on the selected box
+			// 3. Clickable link/unlink button outside above the selected box
 			if (showSelBtn) {
 				var sb = polyBounds(sel);
 				if (sb) {
@@ -1318,8 +1351,8 @@
 							: (selPeers.length === 1
 								? "Σύνδεση με το άλλο κομμάτι (hits=1 στο JSON)"
 								: "Σύνδεση με άλλο κομμάτι (κλικ και μετά διάλεξε το κομμάτι)");
-					btn.style.left = Math.max(2, Math.round(sb.x + sb.w - 23)) + "px";
-					btn.style.top = Math.max(2, Math.round(sb.y + 2)) + "px";
+					btn.style.left = clampX(sb.x + sb.w - 21, 21) + "px";
+					btn.style.top = outsideTop(sb, 21) + "px";
 					btn.addEventListener("mousedown", function (e) { e.stopPropagation(); e.preventDefault(); });
 					btn.addEventListener("click", function (e) {
 						e.stopPropagation();
@@ -1330,7 +1363,7 @@
 				}
 			}
 
-			// 4. Multi-candidate pick targets: clickable pills on each same-class peer
+			// 4. Multi-candidate pick targets: clickable pills outside above each same-class peer
 			if (pickSource) {
 				var cands = sameClassPeers(pickSource);
 				for (i = 0; i < cands.length; i++) {
@@ -1342,8 +1375,8 @@
 						pill.className = "anno-link-target";
 						pill.textContent = "Σύνδεση";
 						pill.title = "Κλικ για σύνδεση με το επιλεγμένο κομμάτι";
-						pill.style.left = Math.max(2, Math.round(cb.x + cb.w / 2 - 28)) + "px";
-						pill.style.top = Math.max(2, Math.round(cb.y + cb.h / 2 - 11)) + "px";
+						pill.style.left = clampX(cb.x + cb.w / 2 - 28, 56) + "px";
+						pill.style.top = outsideTop(cb, 22) + "px";
 						pill.addEventListener("mousedown", function (e) { e.stopPropagation(); e.preventDefault(); });
 						pill.addEventListener("click", function (e) {
 							e.stopPropagation();
