@@ -1413,3 +1413,380 @@ input#tpointsearch { width: 120px; }
 /* no-training mode: hide mAP50 glance and the trainer indicator inside Ζωντανά */
 body.anno-no-training #mapGlanceOpen,
 body.anno-no-training #liveTrainer { display: none !important; }
+
+
+/* ==========================================================================
+   UI Refresh: Unified toolbar, sleek prediction chips, cleaner columns,
+   Shortcuts modal, top "?" button, full-name hover tooltip, touchpoint pulse
+   ========================================================================== */
+
+/* 1. Unified sleek toolbar (#imagestools & #brandstools & #tpointstools) */
+#imagestools.toolbar,
+#brandstools.toolbar,
+#tpointstools.toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	padding: 5px 8px;
+	border-radius: 8px;
+	background: linear-gradient(180deg, #1b2430 0%, #151c26 100%);
+	border: 1px solid rgba(148, 163, 184, 0.16);
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+	margin-bottom: 6px;
+}
+#imagestools.toolbar > span:empty,
+#imagestools.toolbar > span {
+	font-size: 0;
+}
+#imagestools.toolbar > span#laterdiv,
+#imagestools.toolbar > span#laterdiv * {
+	font-size: 12px;
+}
+#imagestools.toolbar > span:not(#laterdiv):not([id]) {
+	display: inline-block;
+	width: 1px;
+	height: 18px;
+	margin: 0 4px;
+	background: rgba(148, 163, 184, 0.22);
+	vertical-align: middle;
+}
+#imagestools.toolbar .btn,
+#brandstools.toolbar .btn,
+#tpointstools.toolbar .btn {
+	background: rgba(30, 41, 59, 0.85) !important;
+	border: 1px solid rgba(148, 163, 184, 0.22) !important;
+	color: #e2e8f0 !important;
+	border-radius: 6px !important;
+	padding: 3px 8px !important;
+	font-size: 12px !important;
+	font-weight: 600 !important;
+	line-height: 18px !important;
+	box-shadow: none !important;
+	transition: background 0.13s ease, border-color 0.13s ease, color 0.13s ease, transform 0.08s ease;
+}
+#imagestools.toolbar .btn:hover,
+#brandstools.toolbar .btn:hover,
+#tpointstools.toolbar .btn:hover {
+	background: rgba(51, 65, 85, 0.95) !important;
+	border-color: rgba(148, 163, 184, 0.48) !important;
+	color: #ffffff !important;
+}
+#imagestools.toolbar .btn.clicked,
+#brandstools.toolbar .btn.clicked,
+#tpointstools.toolbar .btn.clicked {
+	background: #0284c7 !important;
+	border-color: #38bdf8 !important;
+	color: #ffffff !important;
+}
+#imagestools.toolbar #btn_foldcols {
+	background: rgba(245, 158, 11, 0.16) !important;
+	border-color: rgba(245, 158, 11, 0.45) !important;
+	color: #fcd34d !important;
+}
+#imagestools.toolbar #btn_foldcols:hover {
+	background: rgba(245, 158, 11, 0.28) !important;
+	color: #fef3c7 !important;
+}
+#brandstools.toolbar .btn.green,
+#tpointstools.toolbar .btn.green {
+	border-color: rgba(74, 222, 128, 0.32) !important;
+	color: #86efac !important;
+}
+#brandstools.toolbar .btn.red,
+#tpointstools.toolbar .btn.red {
+	border-color: rgba(248, 113, 113, 0.32) !important;
+	color: #fca5a5 !important;
+}
+
+/* 2. Sleek dark-glass prediction chips with colored confidence accent */
+.liveChip {
+	background: rgba(15, 23, 32, 0.86) !important;
+	color: #f1f5f9 !important;
+	border: 1px solid rgba(255, 255, 255, 0.14) !important;
+	border-left-width: 3px !important;
+	border-radius: 6px !important;
+	padding: 2px 4px 2px 4px !important;
+	font-size: 11px !important;
+	font-weight: 600 !important;
+	backdrop-filter: blur(5px);
+	-webkit-backdrop-filter: blur(5px);
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42) !important;
+	transition: opacity 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+.liveChip.conf-high,
+#liveChipTip.conf-high {
+	background: rgba(15, 23, 32, 0.88) !important;
+	color: #f1f5f9 !important;
+	border-left: 3px solid #4ade80 !important;
+}
+.liveChip.conf-mid,
+#liveChipTip.conf-mid {
+	background: rgba(15, 23, 32, 0.88) !important;
+	color: #f1f5f9 !important;
+	border-left: 3px solid #fbbf24 !important;
+}
+.liveChip.conf-low,
+#liveChipTip.conf-low {
+	background: rgba(24, 15, 18, 0.9) !important;
+	color: #fee2e2 !important;
+	border-left: 3px solid #f87171 !important;
+}
+.liveChip.is-hot {
+	background: rgba(15, 23, 32, 0.96) !important;
+	box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 4px 12px rgba(0, 0, 0, 0.55) !important;
+}
+.liveChipNum {
+	width: 15px !important;
+	height: 15px !important;
+	line-height: 15px !important;
+	font-size: 10px !important;
+	font-weight: 800 !important;
+	background: #334155 !important;
+	color: #f8fafc !important;
+}
+.liveChip.conf-high .liveChipNum { background: #22c55e !important; color: #052e16 !important; }
+.liveChip.conf-mid .liveChipNum { background: #f59e0b !important; color: #1c1405 !important; }
+.liveChip.conf-low .liveChipNum { background: #ef4444 !important; color: #ffffff !important; }
+.liveChip button.liveChipMini {
+	background: rgba(255, 255, 255, 0.1) !important;
+	color: #e2e8f0 !important;
+	border: 1px solid rgba(255, 255, 255, 0.12) !important;
+	border-radius: 4px !important;
+	min-width: 17px !important;
+	line-height: 15px !important;
+	padding: 0 4px !important;
+	font-size: 11px !important;
+	transition: background 0.1s ease, color 0.1s ease;
+}
+.liveChip button.liveChipMini[data-act="accept"]:hover,
+#liveChipTip button[data-act="accept"]:hover {
+	background: #22c55e !important;
+	color: #052e16 !important;
+}
+.liveChip button.liveChipMini[data-act="reject"]:hover,
+#liveChipTip button[data-act="reject"]:hover {
+	background: #ef4444 !important;
+	color: #ffffff !important;
+}
+#liveChipTip {
+	background: rgba(15, 23, 32, 0.94) !important;
+	color: #f8fafc !important;
+	border: 1px solid rgba(255, 255, 255, 0.22) !important;
+	border-left-width: 3px !important;
+	backdrop-filter: blur(6px);
+	-webkit-backdrop-filter: blur(6px);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55) !important;
+}
+
+/* 3. Cleaner Brands & Touchpoints right columns (#selectColumns) */
+#selectColumns {
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+}
+#selectColumns input[type="text"],
+#selectColumns input[type="search"],
+#brandsearch,
+#tpointsearch {
+	border-radius: 6px !important;
+	border: 1px solid rgba(148, 163, 184, 0.32) !important;
+	padding: 4px 8px !important;
+	font-size: 12px !important;
+	transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+#selectColumns input[type="text"]:focus,
+#brandsearch:focus,
+#tpointsearch:focus {
+	outline: none !important;
+	border-color: #38bdf8 !important;
+	box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22) !important;
+}
+#brandsList li,
+#tpointsList li,
+#brands li,
+#tpoints li {
+	border-radius: 5px;
+	padding: 3px 6px;
+	transition: background 0.1s ease;
+}
+#brandsList::-webkit-scrollbar,
+#tpointsList::-webkit-scrollbar,
+#selectColumns ::-webkit-scrollbar {
+	width: 7px;
+	height: 7px;
+}
+#selectColumns ::-webkit-scrollbar-thumb {
+	background: rgba(148, 163, 184, 0.35);
+	border-radius: 999px;
+}
+#selectColumns ::-webkit-scrollbar-thumb:hover {
+	background: rgba(148, 163, 184, 0.55);
+}
+
+/* 4. Shortcuts cheat-sheet modal */
+#annoShortcutsOverlay {
+	position: fixed;
+	inset: 0;
+	z-index: 9999;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	background: rgba(8, 13, 20, 0.62);
+	backdrop-filter: blur(4px);
+	-webkit-backdrop-filter: blur(4px);
+}
+#annoShortcutsOverlay.is-open { display: flex; }
+#annoShortcutsCard {
+	width: min(560px, 92vw);
+	max-height: 84vh;
+	overflow: auto;
+	background: #131b24;
+	color: #e2e8f0;
+	border: 1px solid rgba(148, 163, 184, 0.24);
+	border-radius: 12px;
+	box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+	padding: 16px 18px;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+}
+#annoShortcutsCard header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 12px;
+	padding-bottom: 8px;
+	border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+#annoShortcutsCard header h3 {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 700;
+	color: #f8fafc;
+}
+#annoShortcutsClose {
+	background: rgba(148, 163, 184, 0.14);
+	color: #cbd5e1;
+	border: 0;
+	border-radius: 6px;
+	width: 26px;
+	height: 26px;
+	font-size: 15px;
+	cursor: pointer;
+}
+#annoShortcutsClose:hover { background: rgba(148, 163, 184, 0.28); color: #fff; }
+.annoScGroup { margin-bottom: 12px; }
+.annoScGroup h4 {
+	margin: 0 0 6px;
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	color: #38bdf8;
+	font-weight: 700;
+}
+.annoScRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 5px 4px;
+	border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+	font-size: 12.5px;
+}
+.annoScRow:last-child { border-bottom: 0; }
+.annoScKeys { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.annoScKeys kbd {
+	display: inline-block;
+	padding: 2px 6px;
+	font-size: 11px;
+	font-weight: 700;
+	color: #f8fafc;
+	background: #1e293b;
+	border: 1px solid rgba(148, 163, 184, 0.35);
+	border-bottom-width: 2px;
+	border-radius: 5px;
+	box-shadow: none;
+}
+
+/* Visible top-bar "?" button with instant hover explanation */
+#annoHelpWrap {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	margin-left: 8px;
+	vertical-align: middle;
+}
+#btn_shortcuts {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	border: 1px solid rgba(56, 189, 248, 0.7);
+	background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+	color: #ffffff;
+	font-size: 13px;
+	font-weight: 800;
+	line-height: 1;
+	cursor: pointer;
+	box-shadow: 0 2px 6px rgba(2, 132, 199, 0.45);
+	transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+#btn_shortcuts:hover {
+	transform: scale(1.08);
+	background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+	box-shadow: 0 3px 10px rgba(14, 165, 233, 0.6);
+}
+#annoHelpHoverTip {
+	position: absolute;
+	top: calc(100% + 7px);
+	right: 0;
+	white-space: nowrap;
+	padding: 5px 9px;
+	border-radius: 6px;
+	background: #0f172a;
+	color: #f1f5f9;
+	border: 1px solid rgba(56, 189, 248, 0.4);
+	font-size: 11.5px;
+	font-weight: 600;
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+	pointer-events: none;
+	opacity: 0;
+	transform: translateY(-3px);
+	transition: opacity 0.13s ease, transform 0.13s ease;
+	z-index: 9998;
+}
+#annoHelpWrap:hover #annoHelpHoverTip {
+	opacity: 1;
+	transform: translateY(0);
+}
+
+/* Instant full-name hover tooltip for Brands & Locations lists */
+#annoNameHoverTip {
+	position: fixed;
+	z-index: 9999;
+	display: none;
+	max-width: 360px;
+	padding: 5px 10px;
+	border-radius: 6px;
+	background: rgba(15, 23, 32, 0.96);
+	color: #f8fafc;
+	border: 1px solid rgba(56, 189, 248, 0.45);
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+	font-size: 12.5px;
+	font-weight: 600;
+	line-height: 1.35;
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+	pointer-events: none;
+	word-break: break-word;
+}
+#annoNameHoverTip.is-on { display: block; }
+
+/* Subtle pulse on Touchpoints column after double-clicking a prediction chip */
+@keyframes annoTpointPulse {
+	0%   { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.65); }
+	50%  { box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.55); }
+	100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+}
+#col3.anno-tpoint-pulse {
+	border-radius: 6px;
+	animation: annoTpointPulse 1s ease;
+}

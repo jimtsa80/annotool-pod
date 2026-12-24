@@ -2594,6 +2594,7 @@
 			no.className = "liveChipMini";
 			no.setAttribute("title", "Όχι");
 			no.setAttribute("aria-label", "Όχι");
+			text.title = "Διπλό κλικ για επιλογή & γρήγορη αλλαγή location/brand";
 			chip.appendChild(num);
 			chip.appendChild(text);
 			chip.appendChild(yes);
@@ -2633,6 +2634,29 @@
 			dock.addEventListener("wheel", function (e) { e.stopPropagation(); }, true);
 			chips.appendChild(dock);
 		}());
+		chips.addEventListener("dblclick", function (e) {
+			if (e.target && e.target.closest && e.target.closest("button")) return;
+			var el = e.target && e.target.closest ? e.target.closest(".liveChip, #liveChipTip") : null;
+			if (!el) return;
+			var pid = el.getAttribute("data-id") || (el.id === "liveChipTip" ? hotId : "");
+			var poly = polyById(pid);
+			if (!poly) return;
+			stop(e);
+			acceptPoly(poly);
+			try {
+				if (typeof dehighlightAllObj === "function") dehighlightAllObj();
+				if (typeof highlighted !== "undefined" && highlighted && highlighted.push && typeof brd !== "undefined") {
+					highlighted.push(brd, poly);
+				}
+			} catch (errSel) {}
+			var col3 = document.getElementById("col3");
+			if (col3) {
+				col3.classList.remove("anno-tpoint-pulse");
+				void col3.offsetWidth;
+				col3.classList.add("anno-tpoint-pulse");
+				setTimeout(function () { col3.classList.remove("anno-tpoint-pulse"); }, 1100);
+			}
+		});
 		board.appendChild(chips);
 		placeChips();
 	}
