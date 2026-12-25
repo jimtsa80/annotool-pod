@@ -372,7 +372,7 @@ function extract(src, startRe, endRe) {
 	const html = read("admin.html");
 	t("admin.html has Υγεία Χρηστών tab", /data-tab="health"/.test(html) && /Υγεία Χρηστών/.test(html));
 	t("admin.html has best-practices tips", /Οδηγίες για annotators/.test(html) && /Hardware Acceleration/.test(html));
-	t("admin cache bust bumped", /admin\.js\?v=11/.test(html) && /admin\.css\?v=7/.test(html));
+	t("admin cache bust bumped", /admin\.js\?v=13/.test(html) && /admin\.css\?v=8/.test(html));
 
 	const localStore = {
 		"annotool.server.url": "https://example-pod.proxy.runpod.net",
@@ -580,13 +580,13 @@ function extract(src, startRe, endRe) {
 {
 	const html = read("index.html");
 	t("perflog cache bust bumped", /perflog\.js\?v=3/.test(html));
-	t("webannotool cache bust bumped", /webannotool\.js\?v=45/.test(html));
-	t("livehud cache bust bumped", /livehud\.js\?v=29/.test(html));
-	t("livesync cache bust bumped", /livesync\.js\?v=32/.test(html));
-	t("suggest cache bust bumped", /suggest\.js\?v=21/.test(html));
+	t("webannotool cache bust bumped", /webannotool\.js\?v=50/.test(html));
+	t("livehud cache bust bumped", /livehud\.js\?v=36/.test(html));
+	t("livesync cache bust bumped", /livesync\.js\?v=40/.test(html));
+	t("suggest cache bust bumped", /suggest\.js\?v=24/.test(html));
 	const admin = read("admin.html");
-	t("admin.js cache bust bumped", /js\/admin\.js\?v=11/.test(admin));
-	t("admin.css cache bust bumped", /css\/admin\.css\?v=7/.test(admin));
+	t("admin.js cache bust bumped", /js\/admin\.js\?v=13/.test(admin));
+	t("admin.css cache bust bumped", /css\/admin\.css\?v=8/.test(admin));
 }
 
 console.log("\n" + ok + " assertions passed");

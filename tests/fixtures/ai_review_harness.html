@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<title>AI review harness</title>
+<link rel="stylesheet" href="../../css/modern.css">
+<style>
+body { margin: 24px; background: #1a242c; color: #fff; font-family: "Didact Gothic", sans-serif; }
+#box { position: relative; width: 640px; height: 360px; background: #0d1418; border: 1px solid #345; margin-top: 16px; }
+#log { margin-top: 16px; white-space: pre-wrap; font: 13px/1.4 monospace; background: #111; padding: 12px; max-height: 200px; overflow: auto; }
+#export { margin: 12px 0; }
+#title-row { background: #243842; padding: 8px 12px; border-radius: 6px; }
+.hidden-stubs { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+</style>
+</head>
+<body>
+<!-- stubs required by webannotool.js top-level bindings -->
+<div class="hidden-stubs">
+	<input id="projectFolder" type="file">
+	<button id="newProjButton"></button>
+	<input id="workspace">
+	<button id="prefsRefresh"></button>
+	<input id="projectPrefs" type="file">
+	<input id="loadAnn" type="file">
+	<input id="loadPresets" type="file">
+	<input id="imageName" type="text">
+	<span id="projectName"></span>
+	<span id="AnnotatorName"></span>
+</div>
+
+<div id="export">
+	<label id="autoAcceptLabel"><input id="autoAccept" type="checkbox" checked> αυτόματη αποδοχή</label>
+	<button type="button" id="aiMarkOkBtn" hidden>Όλα AI OK → reviewed</button>
+</div>
+<div id="title-row">
+	<span id="resizefname">
+		<button id="prevButton" type="button">Prev</button>
+		<span id="cur">00001</span>
+		<button id="nextButton" type="button">Next</button>
+		<span id="aiReviewWrap" hidden>
+			<label id="aiReviewOnlyToggle" for="aiReviewOnly">
+				<input id="aiReviewOnly" type="checkbox" checked>
+				<span id="aiReviewOnlyLabel">Μόνο προς έλεγχο</span>
+			</label>
+		</span>
+	</span>
+</div>
+<div id="box"></div>
+<pre id="log"></pre>
+
+<script>
+window.AnnoNoTraining = function () { return false; };
+window.Noty = function (opts) { window.__lastNoty = opts; return { show: function () {} }; };
+window.Mousetrap = { pause: function () {}, bind: function () {} };
+window.$ = function () {
+	return {
+		each: function () {}, on: function () {}, html: function () { return this; },
+		show: function () {}, hide: function () {}, css: function () { return this; },
+		attr: function () { return this; }, click: function () { return this; },
+		blur: function () { return this; }, append: function () { return this; },
+		text: function () { return this; }, val: function () { return ""; }
+	};
+};
+window.jQuery = window.$;
+window.EXIF = { getData: function () {} };
+window.performance = window.performance || { now: function () { return Date.now(); } };
+
+var reviewed = [];
+window.AnnoSync = {
+	markReviewed: function (names) {
+		names.forEach(function (n) { if (reviewed.indexOf(n) === -1) reviewed.push(n); });
+		return Promise.resolve({ added: names.length, ok: true });
+	},
+	status: function () { return { reviewed: reviewed.slice() }; },
+	noteHydrated: function () {}
+};
+</script>
+<script src="../../js/webannotool.js"></script>
+<script>
+brd = { renderer: true, objectsList: [] };
+imIndices = ["00001", "00002", "00003", "00004", "00005"];
+imIndex = 0;
+imName = imIndices[0];
+imReadFlag = false;
+imWidth = 640; imHeight = 360;
+allAnnotations = { project: "harness", images: {}, prefs: {}, presets: {}, Annotator: "test" };
+
+function loadImg(i) {
+	imIndex = i;
+	imName = imIndices[i];
+	document.getElementById("cur").textContent = imName;
+	imReadFlag = false;
+	if (typeof paintFrameAiBadge === "function") paintFrameAiBadge();
+	logLine("loadImg " + imName);
+}
+function removeAllObj() {}
+function loadAnnotationImg() {}
+window.loadNextImg = function () {
+	var a = seekCombo(imIndex, 1);
+	if (a < 0) { logLine("next blocked"); return; }
+	imReadFlag = true;
+	loadImg(a);
+};
+window.loadPrevImg = function () {
+	var a = seekCombo(imIndex, -1);
+	if (a < 0) { logLine("prev blocked"); return; }
+	imReadFlag = true;
+	loadImg(a);
+};
+document.getElementById("nextButton").onclick = function () { loadNextImg(); };
+document.getElementById("prevButton").onclick = function () { loadPrevImg(); };
+
+function logLine(s) {
+	var el = document.getElementById("log");
+	el.textContent += s + "\n";
+}
+
+window.__harnessLoadAi = function () {
+	var mixed = {
+		"00001": { imageName: "00001", aiStatus: "auto_ok", annotations: [{ brand: "Nike", tpoint: "LED", hits: 1, startPoint: [0,0], diagPoint: [10,10] }] },
+		"00002": { imageName: "00002", aiStatus: "needs_review", aiReason: "missing: Mirra Andreeva  - Nike|Visor", annotations: [{ brand: "Adidas", tpoint: "Board", hits: 1, startPoint: [0,0], diagPoint: [10,10] }] },
+		"00003": { imageName: "00003", aiStatus: "auto_ok", annotations: [{ brand: "Puma", tpoint: "Shirt", hits: 1, startPoint: [0,0], diagPoint: [10,10] }] },
+		"00004": { imageName: "00004", aiStatus: "needs_review", aiReason: "relabel #2", annotations: [{ brand: "X", tpoint: "Y", hits: 1, startPoint: [0,0], diagPoint: [10,10] }] },
+		"00005": { imageName: "00005", aiStatus: "auto_ok", annotations: [{ brand: "Y", tpoint: "Z", hits: 1, startPoint: [0,0], diagPoint: [10,10] }] }
+	};
+	allAnnotations.images = mixed;
+	annoAiClear();
+	annoAiIngestImages(mixed);
+	var box = document.getElementById("aiReviewOnly");
+	if (box) box.checked = true;
+	syncAiReviewUi();
+	jumpToAiFilteredIfNeeded();
+	paintFrameAiBadge();
+	logLine("loaded AI json; filter=" + annoAiFilterEnabled() + " counts=" + JSON.stringify(annoAiCounts()) + " frame=" + imName);
+};
+
+window.__harnessLoadPlain = function () {
+	annoAiClear();
+	allAnnotations.images = {
+		"00001": { imageName: "00001", annotations: [{ brand: "Nike", tpoint: "LED", hits: 1, startPoint: [0,0], diagPoint: [10,10] }] }
+	};
+	imIndex = 0; imName = "00001";
+	document.getElementById("cur").textContent = imName;
+	syncAiReviewUi();
+	paintFrameAiBadge();
+	logLine("loaded plain json; hasAny=" + annoAiHasAny());
+};
+
+window.__harnessState = function () {
+	var badge = document.getElementById("frameAiStatus");
+	return {
+		wrapHidden: !!document.getElementById("aiReviewWrap").hidden,
+		btnHidden: !!document.getElementById("aiMarkOkBtn").hidden,
+		label: document.getElementById("aiReviewOnlyLabel").textContent,
+		filter: document.getElementById("aiReviewOnly").checked,
+		frame: imName,
+		badgeText: badge ? badge.textContent : "",
+		badgeClass: badge ? badge.className : "",
+		badgeHidden: badge ? !!badge.hidden : true,
+		badgeTitle: badge ? badge.title : "",
+		reviewed: AnnoSync.status().reviewed.slice(),
+		autoOk: annoAiAutoOkNames()
+	};
+};
+</script>
+</body>
+</html>

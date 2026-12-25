@@ -3,3 +3,6 @@
 *.log
 .env
 *.pt
+node_modules/
+package.json
+package-lock.json

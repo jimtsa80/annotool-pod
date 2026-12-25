@@ -703,6 +703,74 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 #framePredict.miss { background: #3d4a52; color: #d5e4ee; }
 #framePredict.ahead { background: #8a4b12; color: #fff4e5; }
 #framePredict[hidden] { display: none !important; }
+#frameAiStatus {
+	position: absolute;
+	z-index: 8;
+	top: 8px;
+	left: 8px;
+	pointer-events: none;
+	padding: 2px 8px;
+	border-radius: 8px;
+	font-size: 12px;
+	font-weight: 700;
+	line-height: 18px;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+	max-width: 42%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+#frameAiStatus.ai-ok { background: #1f6b45; color: #e9fff3; }
+#frameAiStatus.ai-review { background: #a15c12; color: #fff4e5; }
+#frameAiStatus[hidden] { display: none !important; }
+#aiReviewWrap {
+	display: inline-block;
+	margin-left: 8px;
+	vertical-align: middle;
+}
+#aiReviewWrap[hidden] { display: none !important; }
+#aiReviewOnlyToggle {
+	display: inline-block;
+	color: #fefefe;
+	font-size: 12px;
+	font-weight: 700;
+	cursor: pointer;
+	vertical-align: middle;
+	white-space: nowrap;
+}
+#aiReviewOnlyToggle input {
+	position: static;
+	opacity: 1;
+	width: 14px;
+	height: 14px;
+	margin: 0 4px 0 0;
+	vertical-align: middle;
+	cursor: pointer;
+	appearance: auto;
+	-webkit-appearance: checkbox;
+	background: #fff;
+}
+#aiMarkOkBtn {
+	height: 22px;
+	margin: 0 8px 0 0;
+	padding: 0 8px;
+	border: 1px solid #3d9b6a;
+	border-radius: 4px;
+	background: #1f6b45;
+	color: #e9fff3;
+	font-size: 12px;
+	font-weight: 700;
+	line-height: 20px;
+	vertical-align: middle;
+	cursor: pointer;
+}
+#aiMarkOkBtn:hover { background: #278556; }
+#aiMarkOkBtn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+#aiMarkOkBtn[hidden] { display: none !important; }
+body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 #liveWait {
 	position: absolute;
 	z-index: 24;
