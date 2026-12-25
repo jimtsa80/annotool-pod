@@ -2,155 +2,304 @@
 <html lang="el">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=8">
+<link rel="stylesheet" href="css/admin.css?v=10">
 </head>
 <body>
-<header>
-	<h1>annotool · admin</h1>
-	<span id="who"></span>
-	<span id="srv"></span>
+<div class="admin-shell">
+<header class="admin-header">
+	<div class="brandBlock">
+		<h1>annotool <span class="brandMuted">admin</span></h1>
+		<span id="who" class="whoBadge"></span>
+	</div>
+	<span id="srv" class="srvUrl"></span>
 </header>
-<section id="loginBox" hidden>
-	<h2>Login (admin)</h2>
-	<form id="loginForm">
-		<input id="url" placeholder="server URL" size="32">
-		<input id="user" placeholder="username" autocomplete="username">
-		<input id="pass" type="password" placeholder="password" autocomplete="current-password">
-		<button type="submit">Login</button>
-	</form>
-	<p class="hint">Χρησιμοποιεί την ίδια σύνδεση με το tool (Server λειτουργία). Μόνο για admin.</p>
-</section>
-<main id="app" hidden>
-	<nav>
-		<button data-tab="users" class="on">Χρήστες</button>
-		<button data-tab="families">Families</button>
-		<button data-tab="health">Υγεία Χρηστών</button>
-		<button data-tab="csi">Anno CSI</button>
-		<button data-tab="audit">Audit</button>
-		<button data-tab="activity">Δραστηριότητα</button>
-		<button data-tab="jobs">Jobs / Status</button>
-		<button data-tab="storage">Χώρος</button>
-	</nav>
-	<section data-pane="users">
-		<h2>Χρήστες</h2>
-		<form id="newUser" class="inline">
-			<input name="username" placeholder="username" required>
-			<input name="password" type="password" placeholder="password (≥6)" required minlength="6">
-			<select name="role"><option value="user">user</option><option value="admin">admin</option></select>
-			<button type="submit">Νέος χρήστης</button>
+
+<section id="loginBox" class="loginPanel" hidden>
+	<div class="loginCard">
+		<h2>Login (admin)</h2>
+		<form id="loginForm" class="loginForm">
+			<label>Server URL<input id="url" placeholder="server URL" autocomplete="url"></label>
+			<label>Username<input id="user" placeholder="username" autocomplete="username"></label>
+			<label>Password<input id="pass" type="password" placeholder="password" autocomplete="current-password"></label>
+			<button type="submit" class="btnPrimary">Login</button>
 		</form>
-		<table id="usersTbl"></table>
-	</section>
-	<section data-pane="families" hidden>
-		<h2>Families</h2>
-		<button id="newFam">+ Νέα family</button>
-		<table id="famTbl"></table>
-		<div id="famDetail"></div>
-	</section>
-	<section data-pane="health" hidden>
-		<h2>Υγεία Χρηστών</h2>
-		<p class="hint">Ζωντανή εικόνα από τα client health snapshots (χωρίς δίσκο/DB). Φορτώνει μόνο όσο αυτή η καρτέλα είναι ανοιχτή.</p>
-		<p>
-			<button id="healthReload">Ανανέωση</button>
-			<label class="healthAuto"><input type="checkbox" id="healthAuto" checked> αυτόματη ανανέωση κάθε 15″ (μόνο όσο η καρτέλα είναι ορατή)</label>
-			<span id="healthMsg" class="hint"></span>
-		</p>
-		<div id="healthServer" class="healthBar"></div>
-		<div class="healthScroll">
-			<table id="healthTbl"></table>
-		</div>
-		<details class="healthTips card">
-			<summary>Οδηγίες για annotators (Best Practices)</summary>
-			<ul>
-				<li>Προτίμησε <b>Chrome</b> ή <b>Edge</b> με ενεργό <b>Hardware Acceleration</b> (Ρυθμίσεις → Σύστημα).</li>
-				<li>Κράτα το laptop στην <b>πρίζα</b>· απενεργοποίησε Battery Saver / Low Power Mode.</li>
-				<li>Κλείσε περιττά tabs/εφαρμογές· πάτα <b>F5</b> κάθε 2–3 ώρες σε μεγάλες βάρδιες.</li>
-				<li>Σταθερό δίκτυο χωρίς VPN / hot-spot όταν γίνεται· αν το δίκτυο «ανεβοκατεβαίνει», θα φαίνεται στην στήλη Δίκτυο.</li>
-			</ul>
-		</details>
-	</section>
-	<section data-pane="activity" hidden>
-		<h2>Δραστηριότητα</h2>
-		<label>Ημέρες <input id="actDays" type="number" value="7" min="1" max="365" style="width:60px"></label>
-		<button id="actReload">Ανανέωση</button>
-		<h3>Ανά χρήστη / ημέρα</h3>
-		<table id="actTbl"></table>
-		<h3>Τελευταία γεγονότα</h3>
-		<table id="evTbl"></table>
-	</section>
-	<section data-pane="jobs" hidden>
-		<h2>Jobs / Status</h2>
-		<div id="jobs"></div>
-	</section>
-	<section data-pane="storage" hidden>
-		<h2>Χώρος</h2>
-		<button id="storReload">Ανανέωση</button>
-		<div id="storDisk"></div>
-		<h3>Κατανομή</h3>
-		<table id="storBreak"></table>
-		<h3>Ανά project</h3>
-		<p id="storProjCtl">
-			<label>Family: <select id="storFamilyFilter"><option value="">Όλες οι families</option></select></label>
-			<button type="button" id="storSelAll">Όλα</button>
-			<button type="button" id="storSelNone">Κανένα</button>
-			<button type="button" id="storSelReclaim">Μόνο με ανακτήσιμα</button>
-			<span id="storSelCount"></span>
-		</p>
-		<table id="storProj"></table>
-		<p>
-			<label><input type="checkbox" id="storRej" checked> απορριφθέντα μοντέλα</label>
-			<label><input type="checkbox" id="storRuns" checked> training runs (work/runs)</label>
-			<label><input type="checkbox" id="storOrphan"> ορφανά blobs (αργό σκανάρισμα)</label>
-		</p>
-		<p>
-			<button id="storQuickClean">Γρήγορος καθαρισμός</button>
-			<button id="storPreview">Προεπισκόπηση καθαρισμού</button>
-			<button id="storClean" class="danger">Καθαρισμός</button>
-			<span id="storMsg"></span>
-		</p>
-		<p class="hint">Σβήνει μόνο εικόνες που δεν έχουν ελεγχθεί (και δεν χρησιμοποιούνται από reviewed καρέ ή το seed pool), ορφανά αρχεία, και απορριφθέντα .pt και τα training runs (work/runs). Ο «Γρήγορος καθαρισμός» σβήνει μόνο απορριφθέντα μοντέλα και training runs, χωρίς εικόνες projects. Τα best.pt / prev.pt / seed.pt και οι reviewed εικόνες μένουν.</p>
-	</section>
-	<section data-pane="csi" hidden>
-		<h2>Anno CSI · Ποιότητα Annotation</h2>
-		<p class="filterBar">
-			<label>Family: <select id="csiFamily"></select></label>
-			<label>Project: <select id="csiProject"><option value="">Όλα τα projects</option></select></label>
-			<label>Περίοδος: <select id="csiDays"><option value="7">7 ημέρες</option><option value="30" selected>30 ημέρες</option><option value="90">90 ημέρες</option><option value="0">Όλα</option></select></label>
-			<button type="button" id="csiReload">Ανανέωση</button>
-			<span id="csiMsg" class="hint"></span>
-		</p>
-		<div id="csiCoverage" class="coverageBanner" hidden></div>
-		<h3>Συστάσεις / Τι θέλει προσοχή</h3>
-		<div id="csiRecs" class="recList"></div>
-		<h3>Ποιότητα ανά annotator</h3>
-		<table id="csiAnnTbl"></table>
-		<h3>Συστηματικό μπέρδεμα κλάσεων</h3>
-		<table id="csiConfTbl"></table>
-		<h3>Αποκλίσεις μεγέθους boxes (εντός αγώνα / family)</h3>
-		<table id="csiSizeTbl"></table>
-	</section>
-	<section data-pane="audit" hidden>
-		<h2>Audit · Φόρτος, Χειροκίνητη Δουλειά &amp; Δυσκολία</h2>
-		<p class="filterBar">
-			<label>Family: <select id="auditFamily"><option value="all">Όλα τα families</option></select></label>
-			<label>Project: <select id="auditProject"><option value="">Όλα τα projects</option></select></label>
-			<label>Περίοδος: <select id="auditDays"><option value="yesterday">Χθες (00:00–00:00)</option><option value="7">7 ημέρες</option><option value="30" selected>30 ημέρες</option><option value="90">90 ημέρες</option><option value="0">Όλα</option></select></label>
-			<label>Annotator: <select id="auditUser"><option value="">Όλοι</option></select></label>
-			<button type="button" id="auditReload">Ανανέωση</button>
-			<span id="auditMsg" class="hint"></span>
-		</p>
-		<div id="auditCoverage" class="coverageBanner" hidden></div>
-		<h3>Συστάσεις / Τι θέλει προσοχή</h3>
-		<div id="auditRecs" class="recList"></div>
-		<h3>Ποιότητα × Ταχύτητα &amp; Φόρτος ανά annotator</h3>
-		<table id="auditAnnTbl"></table>
-		<h3>Ημερήσια ανάλυση</h3>
-		<table id="auditDailyTbl"></table>
-		<h3>Δυσκολία ανά project</h3>
-		<table id="auditDiffTbl"></table>
-	</section>
-</main>
+		<p class="hint">Χρησιμοποιεί την ίδια σύνδεση με το tool (Server λειτουργία). Μόνο για admin.</p>
+	</div>
+</section>
+
+<div id="app" class="admin-body" hidden>
+	<nav class="admin-nav" aria-label="Ενότητες admin">
+		<button type="button" data-tab="users" class="on">Χρήστες</button>
+		<button type="button" data-tab="families">Families</button>
+		<button type="button" data-tab="health">Υγεία Χρηστών</button>
+		<button type="button" data-tab="csi">Anno CSI</button>
+		<button type="button" data-tab="audit">Audit</button>
+		<button type="button" data-tab="activity">Δραστηριότητα</button>
+		<button type="button" data-tab="jobs">Jobs / Status</button>
+		<button type="button" data-tab="storage">Χώρος</button>
+	</nav>
+
+	<main class="admin-main">
+		<section data-pane="users" class="pane">
+			<div class="paneHead">
+				<div>
+					<h2>Χρήστες</h2>
+					<p class="paneSub" id="usersCount"></p>
+				</div>
+			</div>
+			<form id="newUser" class="inline toolbarCard">
+				<input name="username" placeholder="username" required>
+				<input name="password" type="password" placeholder="password (≥6)" required minlength="6">
+				<select name="role"><option value="user">user</option><option value="admin">admin</option></select>
+				<button type="submit" class="btnPrimary">Νέος χρήστης</button>
+			</form>
+			<div class="filterBar stickyBar">
+				<input type="search" id="usersQ" placeholder="Αναζήτηση username / family…" autocomplete="off">
+				<select id="usersRole">
+					<option value="">Όλοι οι ρόλοι</option>
+					<option value="user">user</option>
+					<option value="admin">admin</option>
+				</select>
+				<select id="usersStatus">
+					<option value="">Όλες οι καταστάσεις</option>
+					<option value="active">ενεργοί</option>
+					<option value="disabled">disabled</option>
+				</select>
+			</div>
+			<div class="tableScroll" data-scroll="users">
+				<table id="usersTbl"></table>
+			</div>
+		</section>
+
+		<section data-pane="families" class="pane" hidden>
+			<div class="paneHead">
+				<div>
+					<h2>Families</h2>
+					<p class="paneSub" id="famCount"></p>
+				</div>
+				<button type="button" id="newFam" class="btnPrimary">+ Νέα family</button>
+			</div>
+			<div class="famLayout" id="famLayout">
+				<div class="famListPane">
+					<div class="filterBar stickyBar">
+						<input type="search" id="famQ" placeholder="Αναζήτηση family / μέλος…" autocomplete="off">
+					</div>
+					<div class="famListScroll" data-scroll="families">
+						<div id="famList" class="famList" role="list"></div>
+						<!-- legacy hook kept for any scripts that query #famTbl -->
+						<table id="famTbl" hidden></table>
+					</div>
+				</div>
+				<div id="famDetail" class="famDetailPane">
+					<div class="emptyState">Επίλεξε family για λεπτομέρειες, μέλη και συνδυασμούς.</div>
+				</div>
+			</div>
+		</section>
+
+		<section data-pane="health" class="pane" hidden>
+			<div class="paneHead">
+				<div>
+					<h2>Υγεία Χρηστών</h2>
+					<p class="hint">Ζωντανή εικόνα από τα client health snapshots (χωρίς δίσκο/DB). Φορτώνει μόνο όσο αυτή η καρτέλα είναι ανοιχτή.</p>
+				</div>
+			</div>
+			<div class="toolbarRow">
+				<button type="button" id="healthReload">Ανανέωση</button>
+				<label class="healthAuto"><input type="checkbox" id="healthAuto" checked> αυτόματη ανανέωση κάθε 15″ (μόνο όσο η καρτέλα είναι ορατή)</label>
+				<span id="healthMsg" class="hint"></span>
+			</div>
+			<div id="healthServer" class="healthBar"></div>
+			<div class="filterBar stickyBar">
+				<input type="search" id="healthQ" placeholder="Φίλτρο χρήστη…" autocomplete="off">
+				<select id="healthStatus">
+					<option value="">Όλες οι καταστάσεις</option>
+					<option value="bad">Κολλάει</option>
+					<option value="warn">Προσοχή</option>
+					<option value="ok">ΟΚ</option>
+					<option value="idle">Αδρανής</option>
+				</select>
+			</div>
+			<div class="tableScroll healthScroll" data-scroll="health">
+				<table id="healthTbl"></table>
+			</div>
+			<details class="healthTips card">
+				<summary>Οδηγίες για annotators (Best Practices)</summary>
+				<ul>
+					<li>Προτίμησε <b>Chrome</b> ή <b>Edge</b> με ενεργό <b>Hardware Acceleration</b> (Ρυθμίσεις → Σύστημα).</li>
+					<li>Κράτα το laptop στην <b>πρίζα</b>· απενεργοποίησε Battery Saver / Low Power Mode.</li>
+					<li>Κλείσε περιττά tabs/εφαρμογές· πάτα <b>F5</b> κάθε 2–3 ώρες σε μεγάλες βάρδιες.</li>
+					<li>Σταθερό δίκτυο χωρίς VPN / hot-spot όταν γίνεται· αν το δίκτυο «ανεβοκατεβαίνει», θα φαίνεται στην στήλη Δίκτυο.</li>
+				</ul>
+			</details>
+		</section>
+
+		<section data-pane="activity" class="pane" hidden>
+			<div class="paneHead">
+				<div>
+					<h2>Δραστηριότητα</h2>
+				</div>
+			</div>
+			<div class="toolbarRow">
+				<label>Ημέρες <input id="actDays" type="number" value="7" min="1" max="365" class="numInput"></label>
+				<button type="button" id="actReload">Ανανέωση</button>
+				<input type="search" id="actQ" placeholder="Φίλτρο user / family…" autocomplete="off">
+			</div>
+			<div class="splitPanels">
+				<div class="panelBlock">
+					<h3>Ανά χρήστη / ημέρα <span id="actTblCount" class="countPill"></span></h3>
+					<div class="tableScroll" data-scroll="act">
+						<table id="actTbl"></table>
+					</div>
+				</div>
+				<div class="panelBlock">
+					<h3>Τελευταία γεγονότα <span id="evTblCount" class="countPill"></span></h3>
+					<div class="tableScroll" data-scroll="ev">
+						<table id="evTbl"></table>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section data-pane="jobs" class="pane" hidden>
+			<div class="paneHead">
+				<div>
+					<h2>Jobs / Status</h2>
+				</div>
+			</div>
+			<div id="jobs" class="jobsGrid"></div>
+		</section>
+
+		<section data-pane="storage" class="pane" hidden>
+			<div class="paneHead">
+				<div>
+					<h2>Χώρος</h2>
+				</div>
+				<button type="button" id="storReload">Ανανέωση</button>
+			</div>
+			<div id="storDisk" class="storDisk"></div>
+			<div class="splitPanels storSplit">
+				<div class="panelBlock">
+					<h3>Κατανομή</h3>
+					<div class="tableScroll shortScroll">
+						<table id="storBreak"></table>
+					</div>
+				</div>
+				<div class="panelBlock grow">
+					<h3>Ανά project</h3>
+					<p id="storProjCtl" class="filterBar stickyBar">
+						<label>Family: <select id="storFamilyFilter"><option value="">Όλες οι families</option></select></label>
+						<input type="search" id="storProjQ" placeholder="Αναζήτηση project…" autocomplete="off">
+						<button type="button" id="storSelAll">Όλα</button>
+						<button type="button" id="storSelNone">Κανένα</button>
+						<button type="button" id="storSelReclaim">Μόνο με ανακτήσιμα</button>
+						<span id="storSelCount"></span>
+					</p>
+					<div class="tableScroll" data-scroll="storProj">
+						<table id="storProj"></table>
+					</div>
+				</div>
+			</div>
+			<div class="toolbarCard storActions">
+				<p class="checkRow">
+					<label><input type="checkbox" id="storRej" checked> απορριφθέντα μοντέλα</label>
+					<label><input type="checkbox" id="storRuns" checked> training runs (work/runs)</label>
+					<label><input type="checkbox" id="storOrphan"> ορφανά blobs (αργό σκανάρισμα)</label>
+				</p>
+				<p class="btnRow">
+					<button type="button" id="storQuickClean">Γρήγορος καθαρισμός</button>
+					<button type="button" id="storPreview">Προεπισκόπηση καθαρισμού</button>
+					<button type="button" id="storClean" class="danger">Καθαρισμός</button>
+					<span id="storMsg"></span>
+				</p>
+				<p class="hint">Σβήνει μόνο εικόνες που δεν έχουν ελεγχθεί (και δεν χρησιμοποιούνται από reviewed καρέ ή το seed pool), ορφανά αρχεία, και απορριφθέντα .pt και τα training runs (work/runs). Ο «Γρήγορος καθαρισμός» σβήνει μόνο απορριφθέντα μοντέλα και training runs, χωρίς εικόνες projects. Τα best.pt / prev.pt / seed.pt και οι reviewed εικόνες μένουν.</p>
+			</div>
+		</section>
+
+		<section data-pane="csi" class="pane" hidden>
+			<div class="paneHead">
+				<div>
+					<h2>Anno CSI · Ποιότητα Annotation</h2>
+				</div>
+			</div>
+			<p class="filterBar stickyBar">
+				<label>Family: <select id="csiFamily"></select></label>
+				<label>Project: <select id="csiProject"><option value="">Όλα τα projects</option></select></label>
+				<label>Περίοδος: <select id="csiDays"><option value="7">7 ημέρες</option><option value="30" selected>30 ημέρες</option><option value="90">90 ημέρες</option><option value="0">Όλα</option></select></label>
+				<button type="button" id="csiReload">Ανανέωση</button>
+				<span id="csiMsg" class="hint"></span>
+			</p>
+			<div id="csiCoverage" class="coverageBanner" hidden></div>
+			<details class="collapsible open" open>
+				<summary>Συστάσεις / Τι θέλει προσοχή</summary>
+				<div id="csiRecs" class="recList"></div>
+			</details>
+			<details class="collapsible open" open>
+				<summary>Ποιότητα ανά annotator</summary>
+				<div class="tableScroll" data-scroll="csiAnn">
+					<table id="csiAnnTbl"></table>
+				</div>
+			</details>
+			<details class="collapsible open" open>
+				<summary>Συστηματικό μπέρδεμα κλάσεων</summary>
+				<div class="tableScroll" data-scroll="csiConf">
+					<table id="csiConfTbl"></table>
+				</div>
+			</details>
+			<details class="collapsible open" open>
+				<summary>Αποκλίσεις μεγέθους boxes (εντός αγώνα / family)</summary>
+				<div class="tableScroll" data-scroll="csiSize">
+					<table id="csiSizeTbl"></table>
+				</div>
+			</details>
+		</section>
+
+		<section data-pane="audit" class="pane" hidden>
+			<div class="paneHead">
+				<div>
+					<h2>Audit · Φόρτος, Χειροκίνητη Δουλειά &amp; Δυσκολία</h2>
+				</div>
+			</div>
+			<p class="filterBar stickyBar">
+				<label>Family: <select id="auditFamily"><option value="all">Όλα τα families</option></select></label>
+				<label>Project: <select id="auditProject"><option value="">Όλα τα projects</option></select></label>
+				<label>Περίοδος: <select id="auditDays"><option value="yesterday">Χθες (00:00–00:00)</option><option value="7">7 ημέρες</option><option value="30" selected>30 ημέρες</option><option value="90">90 ημέρες</option><option value="0">Όλα</option></select></label>
+				<label>Annotator: <select id="auditUser"><option value="">Όλοι</option></select></label>
+				<button type="button" id="auditReload">Ανανέωση</button>
+				<span id="auditMsg" class="hint"></span>
+			</p>
+			<div id="auditCoverage" class="coverageBanner" hidden></div>
+			<details class="collapsible open" open>
+				<summary>Συστάσεις / Τι θέλει προσοχή</summary>
+				<div id="auditRecs" class="recList"></div>
+			</details>
+			<details class="collapsible open" open>
+				<summary>Ποιότητα × Ταχύτητα &amp; Φόρτος ανά annotator</summary>
+				<div class="tableScroll" data-scroll="auditAnn">
+					<table id="auditAnnTbl"></table>
+				</div>
+			</details>
+			<details class="collapsible open" open>
+				<summary>Ημερήσια ανάλυση <span id="auditDailyCount" class="countPill"></span></summary>
+				<div class="filterBar">
+					<input type="search" id="auditDailyQ" placeholder="Φίλτρο ημερήσιας ανάλυσης…" autocomplete="off">
+				</div>
+				<div class="tableScroll tallScroll" data-scroll="auditDaily">
+					<table id="auditDailyTbl"></table>
+				</div>
+			</details>
+			<details class="collapsible open" open>
+				<summary>Δυσκολία ανά project</summary>
+				<div class="tableScroll" data-scroll="auditDiff">
+					<table id="auditDiffTbl"></table>
+				</div>
+			</details>
+		</section>
+	</main>
+</div>
+</div>
+
 <div id="cropModal" class="cropModal" hidden>
 	<div class="cropModalBox">
 		<button type="button" id="cropModalClose" class="cropModalClose" title="Κλείσιμο">×</button>
@@ -158,6 +307,6 @@
 		<div id="cropModalMeta" class="cropModalMeta"></div>
 	</div>
 </div>
-<script src="js/admin.js?v=13"></script>
+<script src="js/admin.js?v=15"></script>
 </body>
 </html>

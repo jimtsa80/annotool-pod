@@ -45,19 +45,56 @@
 	});
 
 	var users = [], families = [];
+	var usersFilter = { q: "", role: "", status: "" };
+	var famFilter = { q: "" };
+	var selectedFam = null;
+	var memState = null;
+	var healthFilter = { q: "", status: "" };
+	var actFilter = { q: "" };
+	var actData = null;
+	var storProjQ = "";
+	var auditDailyAll = [];
+	var auditDailyQ = "";
+
+	function userMatchesFilter(u, q, role, status) {
+		if (role && u.role !== role) return false;
+		if (status === "active" && u.disabled) return false;
+		if (status === "disabled" && !u.disabled) return false;
+		if (!q) return true;
+		var hay = (u.username + " " + (u.families || []).join(" ") + " " + (u.role || "")).toLowerCase();
+		return hay.indexOf(q) >= 0;
+	}
+	function renderUsers() {
+		var q = usersFilter.q.trim().toLowerCase();
+		var list = users.filter(function (u) { return userMatchesFilter(u, q, usersFilter.role, usersFilter.status); });
+		var countEl = $("#usersCount");
+		if (countEl) countEl.textContent = list.length === users.length
+			? (users.length + " χρήστες")
+			: (list.length + " από " + users.length + " χρήστες");
+		table($("#usersTbl"), [["user", "username"], ["role", "role"], ["families", function (u) { return esc((u.families || []).join(", ")); }],
+			["κατάσταση", function (u) { return u.disabled ? '<span class="bad">disabled</span>' : '<span class="ok">ενεργός</span>'; }],
+			["τελευταία δραστηριότητα", function (u) { return esc(fmt(u.last_active)); }],
+			["", function (u) {
+				return '<button data-act="toggle" data-u="' + esc(u.username) + '">' + (u.disabled ? "Ενεργοποίηση" : "Απενεργοποίηση") + '</button> ' +
+					'<button data-act="pw" data-u="' + esc(u.username) + '">Νέο password</button> ' +
+					'<button data-act="role" data-u="' + esc(u.username) + '">' + (u.role === "admin" ? "Κάνε user" : "Κάνε admin") + '</button>';
+			}]], list);
+		if (!list.length) $("#usersTbl").innerHTML += '<tr><td colspan="6" class="hint">Κανένας χρήστης δεν ταιριάζει με τα φίλτρα.</td></tr>';
+	}
 	function loadUsers() {
 		return api("GET", "/admin/users").then(function (list) {
 			users = list;
-			table($("#usersTbl"), [["user", "username"], ["role", "role"], ["families", function (u) { return esc(u.families.join(", ")); }],
-				["κατάσταση", function (u) { return u.disabled ? '<span class="bad">disabled</span>' : '<span class="ok">ενεργός</span>'; }],
-				["τελευταία δραστηριότητα", function (u) { return esc(fmt(u.last_active)); }],
-				["", function (u) {
-					return '<button data-act="toggle" data-u="' + esc(u.username) + '">' + (u.disabled ? "Ενεργοποίηση" : "Απενεργοποίηση") + '</button> ' +
-						'<button data-act="pw" data-u="' + esc(u.username) + '">Νέο password</button> ' +
-						'<button data-act="role" data-u="' + esc(u.username) + '">' + (u.role === "admin" ? "Κάνε user" : "Κάνε admin") + '</button>';
-				}]], list);
+			renderUsers();
 		});
 	}
+	function bindFilter(sel, key, state, redraw) {
+		var el = $(sel); if (!el) return;
+		el.addEventListener("input", function () { state[key] = el.value; redraw(); });
+		el.addEventListener("change", function () { state[key] = el.value; redraw(); });
+	}
+	bindFilter("#usersQ", "q", usersFilter, renderUsers);
+	bindFilter("#usersRole", "role", usersFilter, renderUsers);
+	bindFilter("#usersStatus", "status", usersFilter, renderUsers);
 	$("#usersTbl").addEventListener("click", function (e) {
 		var b = e.target.closest("button"); if (!b) return;
 		var u = b.getAttribute("data-u"), user = users.filter(function (x) { return x.username === u; })[0];
@@ -79,18 +116,69 @@
 			.then(function () { f.reset(); loadUsers(); }, fail);
 	});
 
+	function famMatchesFilter(f, q) {
+		if (!q) return true;
+		var hay = (f.name + " " + (f.members || []).join(" ")).toLowerCase();
+		return hay.indexOf(q) >= 0;
+	}
+	function famMetaBits(f) {
+		var bits = [];
+		if (f.map50 != null) bits.push("mAP50 " + Number(f.map50).toFixed(3));
+		if (f.cycle != null && f.cycle !== "") bits.push("κύκλος " + f.cycle);
+		bits.push("reviewed " + (f.reviewed_frames != null ? f.reviewed_frames : "—"));
+		bits.push("κουτιά " + (f.box_frames != null ? f.box_frames : "—"));
+		bits.push("απορρίψεις " + (f.rejection_frames != null ? f.rejection_frames : "—"));
+		bits.push("αφαιρεμένοι " + ((f.excluded_classes || []).length || 0));
+		return bits.join(" · ");
+	}
+	function syncFamLayoutMode() {
+		var layout = $("#famLayout");
+		if (layout) layout.classList.toggle("hasDetail", !!selectedFam);
+	}
+	function renderFamilies() {
+		var q = famFilter.q.trim().toLowerCase();
+		var list = families.filter(function (f) { return famMatchesFilter(f, q); });
+		var countEl = $("#famCount");
+		if (countEl) countEl.textContent = list.length === families.length
+			? (families.length + " families")
+			: (list.length + " από " + families.length + " families");
+		syncFamLayoutMode();
+		var box = $("#famList");
+		if (!box) return;
+		if (!list.length) {
+			box.innerHTML = '<div class="memEmpty">Κανένα family δεν ταιριάζει.</div>';
+			return;
+		}
+		box.innerHTML = list.map(function (f) {
+			var n = (f.members || []).length;
+			var membersTitle = (f.members || []).join(", ") || "χωρίς μέλη";
+			var on = f.name === selectedFam ? " famSelected" : "";
+			return '<article class="famCard' + on + '" role="listitem" data-act="detail" data-f="' + esc(f.name) + '" tabindex="0" title="' + esc(membersTitle) + '">' +
+				'<div class="famCardTop">' +
+					'<div class="famCardTitle">' +
+						'<span class="famCardName">' + esc(f.name) + "</span>" +
+						'<span class="countPill" title="' + esc(membersTitle) + '">' + n + " μέλη</span>" +
+					"</div>" +
+					'<button type="button" class="danger famCardDel" data-act="del" data-f="' + esc(f.name) + '" title="Διαγραφή">Διαγραφή</button>' +
+				"</div>" +
+				'<div class="famCardMeta">' + esc(famMetaBits(f)) + "</div>" +
+			"</article>";
+		}).join("");
+	}
 	function loadFamilies() {
 		return api("GET", "/admin/families").then(function (list) {
 			families = list;
-			table($("#famTbl"), [["family", "name"], ["μέλη", function (f) { return esc(f.members.join(", ")); }],
-				["mAP50", function (f) { return f.map50 == null ? "" : esc(f.map50.toFixed(3)); }], ["κύκλος", "cycle"], ["αφαιρεμένοι", function (f) { return esc((f.excluded_classes || []).length || ""); }],
-				["reviewed", "reviewed_frames"], ["με κουτιά", "box_frames"], ["απορρίψεις", "rejection_frames"],
-				["", function (f) {
-					return '<button data-act="detail" data-f="' + esc(f.name) + '">Λεπτομέρειες</button> ' +
-						'<button class="danger" data-act="del" data-f="' + esc(f.name) + '">Διαγραφή</button>';
-				}]], list);
+			renderFamilies();
+			if (selectedFam && families.some(function (f) { return f.name === selectedFam; })) {
+				if (memState && memState.family === selectedFam) return;
+				famDetail(selectedFam);
+			} else if (selectedFam) {
+				selectedFam = null;
+				$("#famDetail").innerHTML = '<div class="emptyState">Επίλεξε family για λεπτομέρειες, μέλη και συνδυασμούς.</div>';
+			}
 		});
 	}
+	bindFilter("#famQ", "q", famFilter, renderFamilies);
 	$("#newFam").addEventListener("click", function () {
 		var name = prompt("Όνομα νέου family");
 		if (name == null) return;
@@ -98,38 +186,188 @@
 		if (!name) return;
 		api("POST", "/admin/families", { name: name }).then(function () { loadFamilies(); }, fail);
 	});
-	$("#famTbl").addEventListener("click", function (e) {
-		var b = e.target.closest("button"); if (!b) return;
-		var name = b.getAttribute("data-f"); if (!name) return;
-		if (b.getAttribute("data-act") === "del") {
-			var typed = prompt("Θα διαγραφεί το family «" + name + "», το μοντέλο, οι ετικέτες και όλα τα δεδομένα του. Πληκτρολόγησε το όνομα για επιβεβαίωση:");
-			if (typed !== name) return;
-			api("DELETE", "/admin/families/" + encodeURIComponent(name) + "?confirm=" + encodeURIComponent(name)).then(function () {
-				if ($("#famDetail") && $("#famDetail").querySelector("h3") && $("#famDetail").querySelector("h3").textContent === name) $("#famDetail").innerHTML = "";
+	function famListClick(e) {
+		var del = e.target.closest("[data-act='del']");
+		var card = e.target.closest("[data-act='detail']");
+		if (del) {
+			e.preventDefault();
+			e.stopPropagation();
+			var dname = del.getAttribute("data-f"); if (!dname) return;
+			var typed = prompt("Θα διαγραφεί το family «" + dname + "», το μοντέλο, οι ετικέτες και όλα τα δεδομένα του. Πληκτρολόγησε το όνομα για επιβεβαίωση:");
+			if (typed !== dname) return;
+			api("DELETE", "/admin/families/" + encodeURIComponent(dname) + "?confirm=" + encodeURIComponent(dname)).then(function () {
+				if (selectedFam === dname) {
+					selectedFam = null;
+					memState = null;
+					syncFamLayoutMode();
+					$("#famDetail").innerHTML = '<div class="emptyState">Επίλεξε family για λεπτομέρειες, μέλη και συνδυασμούς.</div>';
+				}
 				loadFamilies();
 			}, fail);
 			return;
 		}
+		if (!card) return;
+		var name = card.getAttribute("data-f"); if (!name) return;
 		famDetail(name);
-	});
+	}
+	(function () {
+		var listEl = $("#famList");
+		if (listEl) {
+			listEl.addEventListener("click", famListClick);
+			listEl.addEventListener("keydown", function (e) {
+				if (e.key !== "Enter" && e.key !== " ") return;
+				var card = e.target.closest("[data-act='detail']");
+				if (!card || e.target.closest("[data-act='del']")) return;
+				e.preventDefault();
+				famDetail(card.getAttribute("data-f"));
+			});
+		}
+	})();
+
+	function memEligibleUsers() {
+		return users.filter(function (u) { return u.role !== "admin"; });
+	}
+	function memSelectedNames() {
+		return memState ? Object.keys(memState.sel).filter(function (n) { return memState.sel[n]; }).sort(function (a, b) { return a.localeCompare(b, "el"); }) : [];
+	}
+	function memRenderChips() {
+		var row = $("#memChips"); if (!row || !memState) return;
+		var names = memSelectedNames();
+		if (!names.length) {
+			row.innerHTML = '<span class="hint">Κανένα μέλος ακόμα — πρόσθεσε από τη δεξιά λίστα.</span>';
+			return;
+		}
+		row.innerHTML = names.map(function (n) {
+			return '<span class="memChip">' + esc(n) +
+				'<button type="button" data-mem-rm="' + esc(n) + '" title="Αφαίρεση">×</button></span>';
+		}).join("");
+	}
+	function memRenderLists() {
+		if (!memState) return;
+		var qIn = (memState.qIn || "").trim().toLowerCase();
+		var qOut = (memState.qOut || "").trim().toLowerCase();
+		var eligible = memEligibleUsers();
+		var inList = eligible.filter(function (u) {
+			return memState.sel[u.username] && (!qIn || u.username.toLowerCase().indexOf(qIn) >= 0);
+		});
+		var outList = eligible.filter(function (u) {
+			if (memState.sel[u.username]) return false;
+			if (memState.roleOut && u.role !== memState.roleOut) return false;
+			if (memState.statusOut === "active" && u.disabled) return false;
+			if (memState.statusOut === "disabled" && !u.disabled) return false;
+			if (qOut && u.username.toLowerCase().indexOf(qOut) < 0) return false;
+			return true;
+		});
+		var inEl = $("#memInList"), outEl = $("#memOutList");
+		var inCount = $("#memInCount"), outCount = $("#memOutCount");
+		if (inCount) inCount.textContent = memSelectedNames().length + " μέλη";
+		if (outCount) outCount.textContent = outList.length + " διαθέσιμοι";
+		function rowHtml(u, add) {
+			return '<div class="memItem" data-u="' + esc(u.username) + '">' +
+				'<span class="memName">' + esc(u.username) + '</span>' +
+				'<span class="memMeta">' + (u.disabled ? "disabled" : "ενεργός") + "</span>" +
+				(add
+					? '<button type="button" class="memBtnAdd" data-mem-add="' + esc(u.username) + '">+ Προσθήκη</button>'
+					: '<button type="button" class="memBtnRm" data-mem-rm="' + esc(u.username) + '">Αφαίρεση</button>') +
+				"</div>";
+		}
+		if (inEl) {
+			inEl.innerHTML = inList.length
+				? inList.map(function (u) { return rowHtml(u, false); }).join("")
+				: '<div class="memEmpty">' + (memSelectedNames().length ? "Κανένα αποτέλεσμα αναζήτησης." : "Άδειο — πρόσθεσε χρήστες από δεξιά.") + "</div>";
+		}
+		if (outEl) {
+			outEl.innerHTML = outList.length
+				? outList.map(function (u) { return rowHtml(u, true); }).join("")
+				: '<div class="memEmpty">' + (eligible.length ? "Κανένας διαθέσιμος με αυτά τα φίλτρα." : "Δεν υπάρχουν μη-admin χρήστες.") + "</div>";
+		}
+		memRenderChips();
+		var dirty = $("#memDirty");
+		if (dirty) {
+			var orig = memState.orig.slice().sort().join("\0");
+			var cur = memSelectedNames().join("\0");
+			dirty.textContent = orig === cur ? "" : "μη αποθηκευμένες αλλαγές";
+			dirty.className = orig === cur ? "hint" : "clsPend";
+		}
+	}
+	function memBind() {
+		var box = $("#memPicker"); if (!box || !memState) return;
+		var on = function (s, ev, fn) { var el = box.querySelector(s) || $(s); if (el) el.addEventListener(ev, fn); };
+		on("#memQIn", "input", function (e) { memState.qIn = e.target.value; memRenderLists(); });
+		on("#memQOut", "input", function (e) { memState.qOut = e.target.value; memRenderLists(); });
+		on("#memStatusOut", "change", function (e) { memState.statusOut = e.target.value; memRenderLists(); });
+		on("#memAddAll", "click", function () {
+			var qOut = (memState.qOut || "").trim().toLowerCase();
+			memEligibleUsers().forEach(function (u) {
+				if (memState.sel[u.username]) return;
+				if (memState.statusOut === "active" && u.disabled) return;
+				if (memState.statusOut === "disabled" && !u.disabled) return;
+				if (qOut && u.username.toLowerCase().indexOf(qOut) < 0) return;
+				memState.sel[u.username] = true;
+			});
+			memRenderLists();
+		});
+		on("#memClearAll", "click", function () {
+			if (!confirm("Να αφαιρεθούν όλα τα μέλη από το draft;")) return;
+			memState.sel = {};
+			memRenderLists();
+		});
+		box.onclick = function (e) {
+			var add = e.target.closest("[data-mem-add]");
+			var rm = e.target.closest("[data-mem-rm]");
+			if (add) { memState.sel[add.getAttribute("data-mem-add")] = true; memRenderLists(); }
+			if (rm) { delete memState.sel[rm.getAttribute("data-mem-rm")]; memRenderLists(); }
+		};
+		var chips = $("#memChips");
+		if (chips) chips.onclick = function (e) {
+			var rm = e.target.closest("[data-mem-rm]");
+			if (!rm) return;
+			delete memState.sel[rm.getAttribute("data-mem-rm")];
+			memRenderLists();
+		};
+	}
+
 	function famDetail(name) {
 		var f = families.filter(function (x) { return x.name === name; })[0]; if (!f) return;
+		selectedFam = name;
+		renderFamilies();
 		var enc = encodeURIComponent(name), box = $("#famDetail");
+		var sel = {};
+		(f.members || []).forEach(function (m) { sel[m] = true; });
+		memState = { family: name, sel: sel, orig: (f.members || []).slice(), qIn: "", qOut: "", statusOut: "" };
 		box.innerHTML = '<div class="card"><h3>' + esc(name) + '</h3>' +
-			'<p><b>Μέλη</b> (ένα ή περισσότερα): <span id="mem"></span> <button id="memSave">Αποθήκευση μελών</button></p>' +
+			'<h4>Μέλη family</h4>' +
+			'<div id="memChips" class="memChipRow"></div>' +
+			'<div id="memPicker" class="memPicker">' +
+				'<div class="memPane">' +
+					'<div class="memPaneHead"><strong>Τρέχοντα μέλη</strong><span id="memInCount" class="countPill"></span></div>' +
+					'<div class="memPaneTools"><input type="search" id="memQIn" placeholder="Φίλτρο μελών…" autocomplete="off">' +
+					'<button type="button" id="memClearAll">Καθαρισμός</button></div>' +
+					'<div id="memInList" class="memList"></div>' +
+				'</div>' +
+				'<div class="memPane">' +
+					'<div class="memPaneHead"><strong>Διαθέσιμοι χρήστες</strong><span id="memOutCount" class="countPill"></span></div>' +
+					'<div class="memPaneTools"><input type="search" id="memQOut" placeholder="Αναζήτηση για προσθήκη…" autocomplete="off">' +
+					'<select id="memStatusOut"><option value="">Όλοι</option><option value="active">ενεργοί</option><option value="disabled">disabled</option></select>' +
+					'<button type="button" id="memAddAll">Προσθήκη ορατών</button></div>' +
+					'<div id="memOutList" class="memList"></div>' +
+				'</div>' +
+			'</div>' +
+			'<div class="memActions"><button type="button" id="memSave" class="btnPrimary">Αποθήκευση μελών</button> <span id="memDirty" class="hint"></span></div>' +
+			'<p class="hint">Οι admin δεν εμφανίζονται ως μέλη (έχουν πρόσβαση σε όλα τα families). Η αποθήκευση στέλνει την πλήρη λίστα μελών.</p>' +
 			'<p><button id="famStatus">Status</button> <button id="famRetrain">Retrain</button> <button id="famStop" class="danger">Διακοπή εκπαίδευσης</button> <span id="famStatusTxt"></span></p>' +
-			'<h4>Συνεισφορά ανά χρήστη</h4><table id="contrib"></table>' +
-			'<h4>Διαφωνίες (ίδιο καρέ, διαφορετική απόφαση)</h4><table id="dis"></table>' +
+			'<h4>Συνεισφορά ανά χρήστη</h4><div class="tableScroll shortScroll"><table id="contrib"></table></div>' +
+			'<h4>Διαφωνίες (ίδιο καρέ, διαφορετική απόφαση)</h4><div class="tableScroll shortScroll"><table id="dis"></table></div>' +
 			'<div id="clsBox" class="clsBox"></div></div>';
-		var mem = $("#mem");
-		users.filter(function (u) { return u.role !== "admin"; }).forEach(function (u) {
-			var l = document.createElement("label"); l.style.marginRight = "8px";
-			l.innerHTML = '<input type="checkbox" value="' + esc(u.username) + '"' + (f.members.indexOf(u.username) >= 0 ? " checked" : "") + "> " + esc(u.username);
-			mem.appendChild(l);
-		});
+		memRenderLists();
+		memBind();
 		$("#memSave").onclick = function () {
-			var names = Array.prototype.map.call(mem.querySelectorAll("input:checked"), function (i) { return i.value; });
-			api("PUT", "/admin/families/" + enc + "/members", { usernames: names }).then(function () { loadFamilies(); loadUsers(); alert("ok"); }, fail);
+			var names = memSelectedNames();
+			api("PUT", "/admin/families/" + enc + "/members", { usernames: names }).then(function () {
+				memState.orig = names.slice();
+				loadFamilies(); loadUsers();
+				alert("ok");
+			}, fail);
 		};
 		var curFamState = "";
 		function fmtTrainReply(res) {
@@ -340,13 +578,33 @@
 		}, function (e) { mine.msg = "Σφάλμα ανάγνωσης τρέχουσας λίστας: " + (e.message || e); mine.msgBad = true; clsRender(); fail(e); });
 	}
 
+	function renderActivity() {
+		var d = actData || { per_user_day: [], recent: [] };
+		var q = actFilter.q.trim().toLowerCase();
+		var per = (d.per_user_day || []).filter(function (r) {
+			if (!q) return true;
+			return (String(r.username || "") + " " + String(r.day || "")).toLowerCase().indexOf(q) >= 0;
+		});
+		var ev = (d.recent || []).slice(0, 200).filter(function (r) {
+			if (!q) return true;
+			return (String(r.username || "") + " " + String(r.family || "") + " " + String(r.kind || "") + " " + String(r.detail || "")).toLowerCase().indexOf(q) >= 0;
+		});
+		var ac = $("#actTblCount"), ec = $("#evTblCount");
+		if (ac) ac.textContent = per.length + (q ? " / " + (d.per_user_day || []).length : "");
+		if (ec) ec.textContent = ev.length + (q ? " φιλτραρισμένα" : "");
+		table($("#actTbl"), [["ημέρα", "day"], ["user", "username"], ["αποφάσεις", "decisions"], ["reviews", "reviews"], ["απορρίψεις", "rejections"]], per);
+		table($("#evTbl"), [["πότε", function (r) { return esc(fmt(r.created_at)); }], ["user", "username"], ["family", "family"], ["τι", "kind"], ["λεπτομέρειες", "detail"]], ev);
+		if (!per.length) $("#actTbl").innerHTML += '<tr><td colspan="5" class="hint">Καμία εγγραφή.</td></tr>';
+		if (!ev.length) $("#evTbl").innerHTML += '<tr><td colspan="5" class="hint">Κανένα γεγονός.</td></tr>';
+	}
 	function loadActivity() {
 		return api("GET", "/admin/activity?days=" + encodeURIComponent($("#actDays").value || 7)).then(function (d) {
-			table($("#actTbl"), [["ημέρα", "day"], ["user", "username"], ["αποφάσεις", "decisions"], ["reviews", "reviews"], ["απορρίψεις", "rejections"]], d.per_user_day);
-			table($("#evTbl"), [["πότε", function (r) { return esc(fmt(r.created_at)); }], ["user", "username"], ["family", "family"], ["τι", "kind"], ["λεπτομέρειες", "detail"]], d.recent.slice(0, 200));
+			actData = d;
+			renderActivity();
 		});
 	}
 	$("#actReload").addEventListener("click", function () { loadActivity().catch(fail); });
+	bindFilter("#actQ", "q", actFilter, renderActivity);
 
 	function loadJobs() {
 		return Promise.all([api("GET", "/admin/jobs"), api("GET", "/status")]).then(function (r) {
@@ -438,6 +696,9 @@
 	function renderStorProjects() {
 		var d = storData || {}, scanned = storScanned();
 		var fam = $("#storFamilyFilter").value;
+		var qEl = $("#storProjQ");
+		storProjQ = qEl ? qEl.value : storProjQ;
+		var q = String(storProjQ || "").trim().toLowerCase();
 		var rows = (d.projects || []).slice().sort(function (a, b) {
 			return (b.reclaimable_count || 0) - (a.reclaimable_count || 0) || (b.frames || 0) - (a.frames || 0);
 		});
@@ -458,7 +719,10 @@
 		var trs = $("#storProj").querySelectorAll("tr");
 		rows.forEach(function (p, k) {
 			var tr = trs[k + 1];
-			if (tr) tr.hidden = !!fam && p.family !== fam;
+			if (!tr) return;
+			var hideFam = !!fam && p.family !== fam;
+			var hideQ = !!q && (String(p.name || "") + " " + String(p.family || "")).toLowerCase().indexOf(q) < 0;
+			tr.hidden = hideFam || hideQ;
 		});
 		updateStorSelCount();
 	}
@@ -512,6 +776,10 @@
 		updateStorSelCount();
 	});
 	$("#storFamilyFilter").addEventListener("change", renderStorProjects);
+	(function () {
+		var el = $("#storProjQ");
+		if (el) el.addEventListener("input", function () { storProjQ = el.value; renderStorProjects(); });
+	})();
 	function storSelectVisible(mode) {
 		storVisibleRows().forEach(function (tr) {
 			var i = tr.querySelector("input[data-pid]"), pid = i.getAttribute("data-pid");
@@ -694,10 +962,18 @@
 			'<span class="hint">παράθυρο ' + esc(d.window_sec || "?") + "s · " + esc(d.generated_at ? fmt(d.generated_at) : "") + "</span>" +
 			'<span class="hint healthLegend">Η κατάσταση κάθε χρήστη βγαίνει μόνο από τα δικά του νούμερα· το loop lag είναι κοινό και φαίνεται μόνο εδώ (μετράει μέσα στο «κενό» client−server).</span>';
 		var rank = { bad: 0, warn: 1, ok: 2, idle: 3 };
+		var hq = ($("#healthQ") && $("#healthQ").value || healthFilter.q || "").trim().toLowerCase();
+		var hs = ($("#healthStatus") && $("#healthStatus").value) || healthFilter.status || "";
+		healthFilter.q = hq; healthFilter.status = hs;
 		var users = (d.users || []).map(function (u, i) { return { u: u, v: healthUserView(u, s), i: i }; });
 		users.sort(function (a, b) {
 			var ra = rank[a.v.status] != null ? rank[a.v.status] : 1, rb = rank[b.v.status] != null ? rank[b.v.status] : 1;
 			return ra - rb || a.i - b.i;
+		});
+		users = users.filter(function (x) {
+			if (hs && x.v.status !== hs) return false;
+			if (hq && String(x.u.user || "").toLowerCase().indexOf(hq) < 0) return false;
+			return true;
 		});
 		users = users.map(function (x) { x.u._view = x.v; return x.u; });
 		table(tbl, [
@@ -720,7 +996,10 @@
 				return '<span class="healthTip' + (tip ? "" : " empty") + '">' + esc(tip || "—") + "</span>";
 			}]
 		], users);
-		if (!users.length) tbl.innerHTML += '<tr><td colspan="5" class="hint">Δεν υπάρχουν ενεργοί χρήστες στο παράθυρο.</td></tr>';
+		if (!users.length) {
+			var emptyMsg = (d.users || []).length ? "Κανένας χρήστης δεν ταιριάζει με τα φίλτρα." : "Δεν υπάρχουν ενεργοί χρήστες στο παράθυρο.";
+			tbl.innerHTML += '<tr><td colspan="5" class="hint">' + emptyMsg + "</td></tr>";
+		}
 		msg.textContent = "ενημερώθηκε " + new Date().toLocaleTimeString("el-GR");
 	}
 	function stopHealthTimer() {
@@ -775,6 +1054,21 @@
 	}
 	$("#healthReload").addEventListener("click", function () { loadHealth(false).catch(fail); });
 	$("#healthAuto").addEventListener("change", function () { syncHealthTimer(); });
+	var lastHealthData = null;
+	var _renderHealth = renderHealth;
+	renderHealth = function (d) {
+		if (d) lastHealthData = d;
+		_renderHealth(d);
+	};
+	(function () {
+		var hq = $("#healthQ"), hs = $("#healthStatus");
+		function rerender() {
+			if (!lastHealthData) return;
+			renderHealth(lastHealthData);
+		}
+		if (hq) hq.addEventListener("input", function () { healthFilter.q = hq.value; rerender(); });
+		if (hs) hs.addEventListener("change", function () { healthFilter.status = hs.value; rerender(); });
+	})();
 
 	/* ================================================================== Phase 3: Anno CSI & Audit */
 	var cropObjectUrls = [];
@@ -988,6 +1282,29 @@
 		};
 	}
 
+	function renderAuditDaily() {
+		var q = (($("#auditDailyQ") && $("#auditDailyQ").value) || auditDailyQ || "").trim().toLowerCase();
+		auditDailyQ = q;
+		var rows = (auditDailyAll || []).filter(function (r) {
+			if (!q) return true;
+			var hay = [r.date, r.username, r.family, r.project].join(" ").toLowerCase();
+			return hay.indexOf(q) >= 0;
+		});
+		var c = $("#auditDailyCount");
+		if (c) c.textContent = rows.length === (auditDailyAll || []).length
+			? (rows.length + "")
+			: (rows.length + " / " + (auditDailyAll || []).length);
+		table($("#auditDailyTbl"), [
+			["Ημερομηνία", "date"], ["Annotator", "username"], ["Family", "family"], ["Project", "project"],
+			["Frames", "frames"], ["Manual", "manual_boxes"], ["Edited", "edited_boxes"],
+			["Accepted", "accepted_boxes"], ["Rejected", "rejected_boxes"], ["Παλιά", "unknown_origin_boxes"],
+			["Ενεργές ώρες", function (r) { return esc(r.active_hours) + "h"; }], ["Idle", "idle_gaps"],
+			["Adj. Manual/h", function (r) { return esc(fmtNum1(r.adj_manual_per_hour)); }],
+			["Adj. Total/h", function (r) { return esc(fmtNum1(r.adj_total_per_hour)); }]
+		], rows);
+		if (!rows.length) $("#auditDailyTbl").innerHTML += '<tr><td colspan="14" class="hint">Δεν υπάρχουν ημερήσιες εγγραφές.</td></tr>';
+	}
+
 	function loadAudit(forceRefresh) {
 		return ensureFamilyAndUserLists().then(function () {
 			var famSel = $("#auditFamily"), prevFam = famSel.value || "all";
@@ -1055,15 +1372,8 @@
 				], d.annotators || []);
 				if (!(d.annotators || []).length) $("#auditAnnTbl").innerHTML += '<tr><td colspan="13" class="hint">Δεν υπάρχουν δεδομένα στο διάστημα.</td></tr>';
 
-				table($("#auditDailyTbl"), [
-					["Ημερομηνία", "date"], ["Annotator", "username"], ["Family", "family"], ["Project", "project"],
-					["Frames", "frames"], ["Manual", "manual_boxes"], ["Edited", "edited_boxes"],
-					["Accepted", "accepted_boxes"], ["Rejected", "rejected_boxes"], ["Παλιά", "unknown_origin_boxes"],
-					["Ενεργές ώρες", function (r) { return esc(r.active_hours) + "h"; }], ["Idle", "idle_gaps"],
-					["Adj. Manual/h", function (r) { return esc(fmtNum1(r.adj_manual_per_hour)); }],
-					["Adj. Total/h", function (r) { return esc(fmtNum1(r.adj_total_per_hour)); }]
-				], d.daily || []);
-				if (!(d.daily || []).length) $("#auditDailyTbl").innerHTML += '<tr><td colspan="14" class="hint">Δεν υπάρχουν ημερήσιες εγγραφές.</td></tr>';
+				auditDailyAll = d.daily || [];
+				renderAuditDaily();
 
 				table($("#auditDiffTbl"), [
 					["Family", "family"], ["Project", "project"], ["Frames", "frames"],
@@ -1088,6 +1398,10 @@
 	$("#auditDays").addEventListener("change", function () { loadAudit(false).catch(fail); });
 	$("#auditUser").addEventListener("change", function () { loadAudit(false).catch(fail); });
 	$("#auditReload").addEventListener("click", function () { loadAudit(true).catch(fail); });
+	(function () {
+		var el = $("#auditDailyQ");
+		if (el) el.addEventListener("input", function () { auditDailyQ = el.value; renderAuditDaily(); });
+	})();
 
 	var loaders = {
 		users: loadUsers,
