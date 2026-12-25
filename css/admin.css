@@ -416,10 +416,14 @@ td .hint { font-size: 11px; }
 /* ---- Families layout ---- */
 .famLayout {
 	display: grid;
-	grid-template-columns: minmax(280px, 38%) minmax(0, 1fr);
+	grid-template-columns: minmax(280px, 1fr) minmax(0, 1.15fr);
 	gap: 12px;
 	align-items: start;
 	min-height: 0;
+}
+/* When a family is open, pin a narrow master list and give the detail pane room to breathe */
+.famLayout.hasDetail {
+	grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
 }
 .famListPane, .famDetailPane {
 	min-width: 0;
@@ -428,22 +432,91 @@ td .hint { font-size: 11px; }
 	border-radius: var(--radius);
 	padding: 10px;
 }
-.famTblScroll { max-height: calc(100vh - var(--header-h) - 170px); }
+.famListScroll {
+	max-height: calc(100vh - var(--header-h) - 170px);
+	overflow: auto;
+	border: 1px solid var(--border-soft);
+	border-radius: 7px;
+	background: var(--bg-elev);
+	padding: 6px;
+}
+.famList {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.famCard {
+	display: block;
+	width: 100%;
+	margin: 0;
+	padding: 9px 10px;
+	border-radius: 7px;
+	border: 1px solid transparent;
+	background: var(--bg-row);
+	color: inherit;
+	cursor: pointer;
+	text-align: left;
+	transition: background 0.12s, border-color 0.12s;
+}
+.famCard:hover {
+	background: var(--bg-hover);
+	border-color: var(--border);
+}
+.famCard:focus-visible {
+	outline: none;
+	border-color: #7eb0c4;
+	box-shadow: 0 0 0 2px var(--focus);
+}
+.famCard.famSelected {
+	background: rgba(47, 111, 147, 0.28);
+	border-color: rgba(94, 176, 216, 0.45);
+	box-shadow: inset 3px 0 0 #5eb0d8;
+}
+.famCardTop {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px;
+}
+.famCardTitle {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 8px;
+	min-width: 0;
+	flex: 1;
+}
+.famCardName {
+	font-weight: 700;
+	font-size: 13.5px;
+	color: #f4f8fa;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	max-width: 100%;
+}
+.famCard .countPill {
+	margin: 0;
+	flex: 0 0 auto;
+}
+.famCardDel {
+	flex: 0 0 auto;
+	padding: 3px 8px;
+	font-size: 11px;
+	line-height: 1.3;
+}
+.famCardMeta {
+	margin-top: 5px;
+	font-size: 11px;
+	line-height: 1.35;
+	color: var(--text-dim);
+	overflow-wrap: anywhere;
+}
 .famDetailPane { max-height: calc(100vh - var(--header-h) - 110px); overflow: auto; }
 .famDetailPane > .card { margin: 0; border: 0; padding: 4px 6px 10px; background: transparent; box-shadow: none; }
 .famDetailPane h3 { margin: 0 0 10px; font-size: 18px; }
 .famDetailPane h4 { margin: 16px 0 8px; font-size: 13px; color: #c5d3da; text-transform: uppercase; letter-spacing: 0.04em; }
-#famTbl tr.famSelected td {
-	background: rgba(47, 111, 147, 0.28);
-}
-#famTbl .famMembersCell {
-	max-width: 220px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	color: var(--text-muted);
-	font-size: 12px;
-}
+#famTbl { display: none !important; }
 
 /* Member transfer picker */
 .memPicker {
@@ -868,10 +941,11 @@ td .hint { font-size: 11px; }
 		padding: 7px 10px;
 		font-size: 12px;
 	}
-	.famLayout {
+	.famLayout,
+	.famLayout.hasDetail {
 		grid-template-columns: 1fr;
 	}
-	.famTblScroll, .famDetailPane {
+	.famListScroll, .famDetailPane {
 		max-height: min(50vh, 420px);
 	}
 	.memPicker {

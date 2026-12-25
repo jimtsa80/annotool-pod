@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=9">
+<link rel="stylesheet" href="css/admin.css?v=10">
 </head>
 <body>
 <div class="admin-shell">
@@ -81,13 +81,15 @@
 				</div>
 				<button type="button" id="newFam" class="btnPrimary">+ Νέα family</button>
 			</div>
-			<div class="famLayout">
+			<div class="famLayout" id="famLayout">
 				<div class="famListPane">
 					<div class="filterBar stickyBar">
 						<input type="search" id="famQ" placeholder="Αναζήτηση family / μέλος…" autocomplete="off">
 					</div>
-					<div class="tableScroll famTblScroll" data-scroll="families">
-						<table id="famTbl"></table>
+					<div class="famListScroll" data-scroll="families">
+						<div id="famList" class="famList" role="list"></div>
+						<!-- legacy hook kept for any scripts that query #famTbl -->
+						<table id="famTbl" hidden></table>
 					</div>
 				</div>
 				<div id="famDetail" class="famDetailPane">
@@ -305,6 +307,6 @@
 		<div id="cropModalMeta" class="cropModalMeta"></div>
 	</div>
 </div>
-<script src="js/admin.js?v=14"></script>
+<script src="js/admin.js?v=15"></script>
 </body>
 </html>
