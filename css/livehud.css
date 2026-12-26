@@ -56,6 +56,13 @@
 #mainPart #box {
 	float: none;
 }
+#mainPart #aiReasonBar {
+	float: none;
+	width: 900px;
+}
+#mainPart.cols-folded #aiReasonBar {
+	width: 1290px;
+}
 #imagestools #btn_foldcols {
 	float: none;
 	border-radius: 4px;

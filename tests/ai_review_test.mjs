@@ -32,15 +32,18 @@ const exportsSrc = read("js/exports.js");
 const css = read("css/modern.css");
 
 /* ---- UI markup & cache bust ---- */
-t("ai review checkbox in index.html", /id="aiReviewOnly"/.test(html) && /Μόνο προς έλεγχο/.test(html));
+t("ai review filter in index.html", /id="aiReviewFilter"/.test(html) && /Προς έλεγχο/.test(html) && /data-ai-filter="relabel"/.test(html));
+t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
-t("webannotool cache bust v51", /webannotool\.js\?v=51/.test(html));
+t("webannotool cache bust v52", /webannotool\.js\?v=52/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v46", /modern\.css\?v=46/.test(html));
-t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css));
-t("aiReasonHint styles", /#aiReasonHint/.test(css) && /#aiReasonHintToggle/.test(css) && /text-overflow:\s*ellipsis/.test(css));
+t("modern.css cache bust v47", /modern\.css\?v=47/.test(html));
+t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css) && /\.ai-relabel/.test(css));
+t("aiReasonHint styles above canvas", /#aiReasonBar/.test(css) && /#aiReasonHint/.test(css) && /#aiReasonHintToggle/.test(css) && /text-overflow:\s*ellipsis/.test(css));
 t("hint strip is single-line", /#aiReasonHint[\s\S]*white-space:\s*nowrap/.test(css));
+t("hint bar is not absolute overlay", !/#aiReasonHint\s*\{[^}]*position:\s*absolute/.test(css));
+t("filter segment styles", /\.ai-filter-seg/.test(css) && /\.ai-filter-btn/.test(css));
 
 /* ---- livesync / exports wiring ---- */
 t("livesync blocks predictions on AI frames", /frameHasAiStatus\(imName\)/.test(livesync));
@@ -48,30 +51,33 @@ t("livesync exposes markReviewed", /markReviewed:\s*markReviewedMany/.test(lives
 t("exports attach ai fields on delivery", /annoAiAttachAll\(payload\.images\)/.test(exportsSrc));
 t("storeAnnotationImg preserves aiStatus", /prevAi/.test(src) && /a\.aiStatus = prevAi\.status/.test(src));
 t("storeAnnotationImg preserves aiReview", /d\.aiReview\s*=\s*_ar/.test(src) && /annoAiNormalizeReview/.test(src));
+t("storeAnnotationImg preserves aiOriginalLabel", /d\.aiOriginalLabel\s*=/.test(src));
 t("loadAnnotationImg restores aiReview", /poly\.annotation\.aiReview\s*=\s*_rev/.test(src) && /applyAiReviewStyle\(poly\)/.test(src));
+t("loadAnnotationImg restores aiOriginalLabel", /poly\.annotation\.aiOriginalLabel\s*=/.test(src));
 t("mergeAnnotationPayload ingests ai", /annoAiIngestImages\(data\.images\)/.test(src));
 t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFilterEnabled/.test(src));
 t("hint localStorage key", /annotool\.aiReasonHint/.test(src));
 t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
+t("bucket helper present", /function annoAiBucket\(/.test(src));
 
 /* ---- AnnoAi helpers via vm ---- */
 {
 	const stemChunk = extract(src, /function imageStem\(/, /\nfunction countGrouped\(/);
 	const aiChunk = extract(src, /function annoAiNormalizeStatus\(/, /\nfunction uniqueArr\(/);
-	// Trim window.AnnoAi assignment / DOM bind from the end of the ai chunk
 	const aiFns = aiChunk.replace(/\nwindow\.AnnoAi = \{[\s\S]*$/, "\n");
 
 	const ls = Object.create(null);
 	const documentStub = {
 		getElementById(id) {
-			if (id === "aiReviewOnly") return this._box;
 			if (id === "aiReviewWrap") return this._wrap;
-			if (id === "aiReviewOnlyLabel") return this._label;
+			if (id === "aiReviewFilter") return this._filter;
 			if (id === "aiMarkOkBtn") return this._btn;
 			if (id === "frameAiStatus") return this._badge;
 			if (id === "aiReasonHint") return this._hint;
 			if (id === "aiReasonHintToggle") return this._toggle;
+			if (id === "aiReasonBar") return this._bar;
 			if (id === "box") return this._boxEl;
+			if (id === "leftcol") return this._leftcol;
 			return null;
 		},
 		createElement(tag) {
@@ -84,21 +90,49 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 				title: "",
 				children: [],
 				style: {},
+				parentNode: null,
 				setAttribute(k, v) { this["data-" + k] = v; },
 				removeAttribute() {},
 				getAttribute() { return ""; },
 				addEventListener() {},
-				appendChild(child) { this.children.push(child); return child; },
+				appendChild(child) {
+					this.children.push(child);
+					child.parentNode = this;
+					return child;
+				},
+				insertBefore(child, ref) {
+					const i = this.children.indexOf(ref);
+					if (i >= 0) this.children.splice(i, 0, child);
+					else this.children.push(child);
+					child.parentNode = this;
+					return child;
+				},
 				querySelector(sel) {
 					if (sel === ".ai-reason-text") return this.children.find((c) => c.className === "ai-reason-text") || null;
+					if (sel === ".ai-filter-btn") return null;
 					return null;
+				},
+				querySelectorAll(sel) {
+					if (sel === ".ai-filter-btn") return this._btns || [];
+					return [];
+				},
+				classList: {
+					_owner: null,
+					toggle(name, on) {
+						const el = this._owner;
+						const parts = String(el.className || "").split(/\s+/).filter(Boolean);
+						const has = parts.indexOf(name) >= 0;
+						if (on && !has) parts.push(name);
+						if (!on && has) parts.splice(parts.indexOf(name), 1);
+						el.className = parts.join(" ");
+					}
 				}
 			};
+			el.classList._owner = el;
 			return el;
 		},
-		_box: { checked: true, addEventListener() {}, _aiBound: true },
 		_wrap: { hidden: true },
-		_label: { textContent: "" },
+		_filter: null,
 		_btn: { hidden: true, disabled: false, title: "", addEventListener() {}, _aiBound: true },
 		_badge: {
 			hidden: true,
@@ -110,23 +144,71 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 		},
 		_hint: null,
 		_toggle: null,
+		_bar: null,
 		_boxEl: {
+			style: { width: "640px" },
+			offsetWidth: 640,
+			parentNode: null,
 			appendChild(child) {
-				if (child && child.id === "aiReasonHint") documentStub._hint = child;
-				if (child && child.id === "aiReasonHintToggle") documentStub._toggle = child;
 				if (child && child.id === "frameAiStatus") documentStub._badge = child;
 				return child;
+			}
+		},
+		_leftcol: {
+			children: [],
+			appendChild(child) {
+				this.children.push(child);
+				child.parentNode = this;
+				return child;
+			},
+			insertBefore(child, ref) {
+				return this.appendChild(child);
 			}
 		},
 		readyState: "complete",
 		addEventListener() {}
 	};
+	documentStub._boxEl.parentNode = documentStub._leftcol;
+	documentStub._bar = documentStub.createElement("div");
+	documentStub._bar.id = "aiReasonBar";
+	documentStub._bar.hidden = true;
+	documentStub._toggle = documentStub.createElement("button");
+	documentStub._toggle.id = "aiReasonHintToggle";
+	documentStub._toggle.hidden = true;
+	documentStub._toggle._aiBound = false;
+	documentStub._hint = documentStub.createElement("div");
+	documentStub._hint.id = "aiReasonHint";
+	documentStub._hint.hidden = true;
+	documentStub._hint.appendChild(Object.assign(documentStub.createElement("span"), { className: "ai-reason-label", textContent: "AI:" }));
+	documentStub._hint.appendChild(Object.assign(documentStub.createElement("span"), { className: "ai-reason-text", textContent: "" }));
+	documentStub._bar.appendChild(documentStub._toggle);
+	documentStub._bar.appendChild(documentStub._hint);
+	documentStub._filter = documentStub.createElement("span");
+	documentStub._filter.id = "aiReviewFilter";
+	documentStub._filter._btns = ["all", "needs", "relabel", "ok"].map((mode) => {
+		const b = documentStub.createElement("button");
+		b.getAttribute = (k) => (k === "data-ai-filter" ? mode : "");
+		b.setAttribute("data-ai-filter", mode);
+		b.classList = {
+			_owner: b,
+			toggle(name, on) {
+				const parts = String(b.className || "").split(/\s+/).filter(Boolean);
+				const has = parts.indexOf(name) >= 0;
+				if (on && !has) parts.push(name);
+				if (!on && has) parts.splice(parts.indexOf(name), 1);
+				b.className = parts.join(" ");
+			}
+		};
+		return b;
+	});
+	documentStub._filter.querySelectorAll = (sel) => (sel === ".ai-filter-btn" ? documentStub._filter._btns : []);
 
 	const sandbox = {
 		console,
 		Object,
 		String,
 		Math,
+		Array,
 		document: documentStub,
 		localStorage: {
 			getItem(k) { return Object.prototype.hasOwnProperty.call(ls, k) ? ls[k] : null; },
@@ -135,10 +217,11 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 		},
 		window: { AnnoNoTraining: () => false },
 		brd: null,
-		imIndices: ["00001", "00002", "00003", "00004", "00005"],
+		imIndices: ["00001", "00002", "00003", "00004", "00005", "00006"],
 		imName: "00001",
 		imIndex: 0,
 		imReadFlag: false,
+		allAnnotations: { images: {} },
 		Noty: function () { return { show() {} }; },
 		performance: { now: () => 0 }
 	};
@@ -148,11 +231,12 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 	vm.runInContext(stemChunk + "\n" + aiFns, sandbox);
 
 	const {
-		annoAiClear, annoAiIngestImages, annoAiOf, annoAiHasAny, annoAiCounts,
+		annoAiClear, annoAiIngestImages, annoAiOf, annoAiHasAny, annoAiCounts, annoAiBucket,
 		annoAiAutoOkNames, annoAiFilterEnabled, framePassesAiFilter, annoAiAttachAll,
 		annoAiApplyToEntry, annoAiNormalizeStatus, annoAiNormalizeReview, boxNeedsAiAttention,
 		applyAiReviewStyle, clearAiReviewOnEdit, paintFrameAiBadge, paintFrameAiReasonHint,
-		annoAiHintVisiblePref, annoAiSetHintVisiblePref, imageStem
+		annoAiHintVisiblePref, annoAiSetHintVisiblePref, annoAiGetFilter, annoAiSetFilter,
+		imageStem
 	} = sandbox;
 
 	t("imageStem helper present", imageStem("cam/00012") === "00012");
@@ -170,13 +254,17 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 		"00001": {
 			imageName: "00001",
 			aiStatus: "auto_ok",
-			annotations: [{ brand: "Nike", tpoint: "LED", hits: 1, startPoint: [0, 0], diagPoint: [10, 10] }]
+			annotations: [{ brand: "Nike", tpoint: "LED", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "ok" }]
 		},
 		"00002": {
 			imageName: "00002",
 			aiStatus: "needs_review",
-			aiReason: "missing: Mirra Andreeva  - Nike|Visor",
-			annotations: [{ brand: "Adidas", tpoint: "Board", hits: 1, startPoint: [0, 0], diagPoint: [10, 10] }]
+			aiReason: "missing: Mirra Andreeva  - Nike|Visor; uncertain #2 (Nike)",
+			annotations: [
+				{ brand: "Adidas", tpoint: "Board", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "ok" },
+				{ brand: "Nike", tpoint: "Visor", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "uncertain" },
+				{ brand: "Puma", tpoint: "Shirt", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "relabel", aiOriginalLabel: "Reebok|Shirt" }
+			]
 		},
 		"00003": {
 			imageName: "00003",
@@ -186,14 +274,21 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 		"00004": {
 			imageName: "00004",
 			aiStatus: "needs_review",
-			aiReason: "relabel #2",
-			annotations: [{ brand: "Puma", tpoint: "Shirt", hits: 1, startPoint: [0, 0], diagPoint: [10, 10] }]
+			aiReason: "relabel #1 OldBrand -> NewBrand",
+			annotations: [{ brand: "NewBrand", tpoint: "Shirt", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "relabel", aiOriginalLabel: "OldBrand|Shirt" }]
 		},
 		"00005": {
 			imageName: "00005",
 			annotations: [{ brand: "X", tpoint: "Y", hits: 1, startPoint: [0, 0], diagPoint: [10, 10] }]
+		},
+		"00006": {
+			imageName: "00006",
+			aiStatus: "needs_review",
+			aiReason: "uncertain #1 (X)",
+			annotations: [{ brand: "X", tpoint: "Y", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "uncertain" }]
 		}
 	};
+	sandbox.allAnnotations.images = mixed;
 	annoAiIngestImages(mixed);
 	t("mixed JSON detected", annoAiHasAny());
 	t("normalize rejects junk", annoAiNormalizeStatus("maybe") === "" && annoAiNormalizeStatus("auto_ok") === "auto_ok");
@@ -202,17 +297,35 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 	t("of empty auto_ok kept", annoAiOf("00003").status === "auto_ok");
 	t("of plain frame null", annoAiOf("00005") == null);
 
+	t("bucket auto_ok", annoAiBucket("00001") === "ok");
+	t("bucket mixed needs (relabel+missing)", annoAiBucket("00002") === "needs");
+	t("bucket pure relabel", annoAiBucket("00004") === "relabel");
+	t("bucket pure uncertain", annoAiBucket("00006") === "needs");
+	t("bucket plain empty", annoAiBucket("00005") === "");
+
 	const counts = annoAiCounts();
-	t("counts needs/total", counts.needs === 2 && counts.total === 4);
+	t("counts partition", counts.ok === 2 && counts.needs === 2 && counts.relabel === 1 && counts.total === 5);
+	t("counts mutually exclusive", counts.ok + counts.needs + counts.relabel === counts.total);
 
-	documentStub._box.checked = true;
-	t("filter enabled when checked", annoAiFilterEnabled());
-	t("filter skips auto_ok", framePassesAiFilter("00001") === false);
-	t("filter keeps needs_review", framePassesAiFilter("00002") === true);
-	t("filter keeps plain (no ai) as skip when filter on", framePassesAiFilter("00005") === false);
+	annoAiSetFilter("needs");
+	t("filter needs enabled", annoAiFilterEnabled() && annoAiGetFilter() === "needs");
+	t("filter needs skips auto_ok", framePassesAiFilter("00001") === false);
+	t("filter needs keeps needs", framePassesAiFilter("00002") === true);
+	t("filter needs skips relabel-only", framePassesAiFilter("00004") === false);
+	t("filter needs keeps uncertain", framePassesAiFilter("00006") === true);
+	t("filter needs skips plain", framePassesAiFilter("00005") === false);
 
-	documentStub._box.checked = false;
-	t("filter off visits all", !annoAiFilterEnabled() && framePassesAiFilter("00001") === true);
+	annoAiSetFilter("relabel");
+	t("filter relabel keeps pure relabel", framePassesAiFilter("00004") === true);
+	t("filter relabel skips mixed", framePassesAiFilter("00002") === false);
+	t("filter relabel skips ok", framePassesAiFilter("00001") === false);
+
+	annoAiSetFilter("ok");
+	t("filter ok keeps auto_ok", framePassesAiFilter("00001") === true && framePassesAiFilter("00003") === true);
+	t("filter ok skips needs", framePassesAiFilter("00002") === false);
+
+	annoAiSetFilter("all");
+	t("filter all visits everything", !annoAiFilterEnabled() && framePassesAiFilter("00001") === true && framePassesAiFilter("00005") === true);
 
 	const autos = annoAiAutoOkNames();
 	t("autoOk names", autos.length === 2 && autos.indexOf("00001") >= 0 && autos.indexOf("00003") >= 0);
@@ -229,9 +342,13 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 	t("attach on export auto_ok", exported["00001"].aiStatus === "auto_ok");
 	t("attach on export needs_review", exported["00002"].aiStatus === "needs_review");
 
-	t("normalizeReview accepts known", annoAiNormalizeReview("uncertain") === "uncertain" && annoAiNormalizeReview("relabeled") === "relabeled");
+	t("normalizeReview maps relabeled→relabel", annoAiNormalizeReview("relabeled") === "relabel");
+	t("normalizeReview accepts relabel/uncertain", annoAiNormalizeReview("relabel") === "relabel" && annoAiNormalizeReview("uncertain") === "uncertain");
+	t("normalizeReview accepts extended", annoAiNormalizeReview("relabel_suggested") === "relabel_suggested" && annoAiNormalizeReview("relabel_invalid") === "relabel_invalid");
 	t("normalizeReview rejects junk", annoAiNormalizeReview("maybe") === "" && annoAiNormalizeReview("OK") === "");
-	t("needsAttention uncertain/relabeled", boxNeedsAiAttention({ aiReview: "uncertain" }) && boxNeedsAiAttention({ annotation: { aiReview: "relabeled" } }));
+	t("needsAttention uncertain/relabel", boxNeedsAiAttention({ aiReview: "uncertain" }) && boxNeedsAiAttention({ annotation: { aiReview: "relabel" } }));
+	t("needsAttention relabeled alias", boxNeedsAiAttention({ aiReview: "relabeled" }));
+	t("needsAttention relabel_suggested", boxNeedsAiAttention({ aiReview: "relabel_suggested" }));
 	t("needsAttention skips ok", !boxNeedsAiAttention({ aiReview: "ok" }) && !boxNeedsAiAttention({ aiReview: "not_checked" }));
 
 	function mockBorder() {
@@ -246,6 +363,9 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 	const flagged = mockPoly("uncertain");
 	applyAiReviewStyle(flagged);
 	t("dashed amber on uncertain", flagged.borders[0].attrs.dash === 2 && flagged.borders[0].attrs.strokeColor === "#e6a100");
+	const relabelBox = mockPoly("relabel");
+	applyAiReviewStyle(relabelBox);
+	t("dashed amber on relabel", relabelBox.borders[0].attrs.dash === 2 && relabelBox.borders[0].attrs.strokeColor === "#e6a100");
 	const okBox = mockPoly("ok");
 	applyAiReviewStyle(okBox);
 	t("solid default on ok", okBox.borders[0].attrs.dash === 0 && okBox.borders[0].attrs.strokeColor === "#4fe2ff");
@@ -256,27 +376,37 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 	t("clearAiReviewOnEdit drops flag", !flagged.annotation.aiReview && flagged.borders[0].attrs.dash === 0);
 
 	sandbox.imName = "00002";
+	annoAiSetFilter("needs");
 	paintFrameAiBadge();
 	t("hint strip shown on needs_review", documentStub._hint && documentStub._hint.hidden === false);
+	t("hint bar reserved", documentStub._bar && documentStub._bar.hidden === false);
 	t("hint toggle shown", documentStub._toggle && documentStub._toggle.hidden === false);
 	const hintText = documentStub._hint && documentStub._hint.querySelector(".ai-reason-text");
 	t("hint text has reason", hintText && /Mirra/.test(hintText.textContent));
 	t("hint pref default on", annoAiHintVisiblePref() === true);
+	t("badge Έλεγχος on mixed", documentStub._badge.textContent === "Έλεγχος" && documentStub._badge.className === "ai-review");
 	annoAiSetHintVisiblePref(false);
 	paintFrameAiReasonHint();
 	t("hint hide persisted", annoAiHintVisiblePref() === false && documentStub._hint.hidden === true);
 	t("hint toggle remains for re-show", documentStub._toggle.hidden === false);
+	t("bar still reserved when hint hidden", documentStub._bar.hidden === false);
 	annoAiSetHintVisiblePref(true);
 	paintFrameAiReasonHint();
 	t("hint show again", documentStub._hint.hidden === false);
 
+	sandbox.imName = "00004";
+	paintFrameAiBadge();
+	t("badge Relabel on pure relabel", documentStub._badge.textContent === "Relabel" && documentStub._badge.className === "ai-relabel");
+
 	sandbox.imName = "00001";
 	paintFrameAiBadge();
-	t("auto_ok hides hint", documentStub._hint.hidden === true && documentStub._toggle.hidden === true);
+	t("auto_ok hides hint text", documentStub._hint.hidden === true && documentStub._toggle.hidden === true);
+	t("auto_ok keeps reserved bar", documentStub._bar.hidden === false);
+	t("badge AI OK", documentStub._badge.textContent === "AI OK");
 
 	sandbox.imName = "00005";
 	paintFrameAiBadge();
-	t("plain frame hides hint", documentStub._hint.hidden === true && documentStub._toggle.hidden === true);
+	t("plain frame hides badge", documentStub._badge.hidden === true);
 }
 
 /* ---- navigation seek with AI filter (seekCombo / first / last) ---- */
@@ -290,12 +420,11 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 		/\nvar carryStickyFrom/
 	);
 
-	const box = { checked: true };
 	const sandbox = {
 		console, Object, String, Math, Array,
-		document: { getElementById: (id) => (id === "aiReviewOnly" ? box : null) },
+		document: { getElementById: () => null },
 		window: {},
-		imIndices: ["00001", "00002", "00003", "00004", "00005"],
+		imIndices: ["00001", "00002", "00003", "00004", "00005", "00006"],
 		allAnnotations: { images: {} },
 		brd: { renderer: true },
 		Noty: function () { return { show() {} }; }
@@ -303,7 +432,6 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 	vm.createContext(sandbox);
 	vm.runInContext(
 		stemChunk + "\n" + aiFns + "\n" +
-		// stubs for combo filter pieces used by seekCombo
 		`function activeNavCombos(){return null;}
 		 function imageHasAnyCombo(){return true;}
 		 function imageHasCombo(){return true;}
@@ -313,25 +441,35 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 		sandbox
 	);
 
+	sandbox.allAnnotations.images = {
+		"00001": { aiStatus: "auto_ok", annotations: [{ aiReview: "ok" }] },
+		"00002": { aiStatus: "needs_review", aiReason: "missing: X", annotations: [{ aiReview: "ok" }] },
+		"00003": { aiStatus: "auto_ok", annotations: [] },
+		"00004": { aiStatus: "needs_review", aiReason: "relabel #1 A -> B", annotations: [{ aiReview: "relabel" }] },
+		"00005": { aiStatus: "auto_ok", annotations: [] },
+		"00006": { aiStatus: "needs_review", aiReason: "uncertain #1 (Y)", annotations: [{ aiReview: "uncertain" }] }
+	};
 	sandbox.annoAiClear();
-	sandbox.annoAiIngestImages({
-		"00001": { aiStatus: "auto_ok", annotations: [{}] },
-		"00002": { aiStatus: "needs_review", annotations: [{}] },
-		"00003": { aiStatus: "auto_ok", annotations: [{}] },
-		"00004": { aiStatus: "needs_review", annotations: [{}] },
-		"00005": { aiStatus: "auto_ok", annotations: [{}] }
-	});
-	box.checked = true;
-	t("first needs_review is 00002", sandbox.firstComboIndex() === 1);
-	t("last needs_review is 00004", sandbox.lastComboIndex() === 3);
-	t("seek next from 0 -> 1", sandbox.seekCombo(0, 1) === 1);
-	t("seek next from 1 -> 3", sandbox.seekCombo(1, 1) === 3);
-	t("seek next from 3 -> -1", sandbox.seekCombo(3, 1) === -1);
-	t("seek prev from 3 -> 1", sandbox.seekCombo(3, -1) === 1);
+	sandbox.annoAiIngestImages(sandbox.allAnnotations.images);
 
-	box.checked = false;
-	t("filter off first is 0", sandbox.firstComboIndex() === 0);
-	t("filter off seek next from 0 -> 1", sandbox.seekCombo(0, 1) === 1);
+	sandbox.annoAiSetFilter("needs");
+	t("first needs is 00002", sandbox.firstComboIndex() === 1);
+	t("last needs is 00006", sandbox.lastComboIndex() === 5);
+	t("seek next needs 0 -> 1", sandbox.seekCombo(0, 1) === 1);
+	t("seek next needs 1 -> 5", sandbox.seekCombo(1, 1) === 5);
+	t("seek next needs skips relabel", sandbox.seekCombo(1, 1) !== 3);
+
+	sandbox.annoAiSetFilter("relabel");
+	t("first relabel is 00004", sandbox.firstComboIndex() === 3);
+	t("last relabel is 00004", sandbox.lastComboIndex() === 3);
+
+	sandbox.annoAiSetFilter("ok");
+	t("first ok is 00001", sandbox.firstComboIndex() === 0);
+	t("seek next ok 0 -> 2", sandbox.seekCombo(0, 1) === 2);
+
+	sandbox.annoAiSetFilter("all");
+	t("filter all first is 0", sandbox.firstComboIndex() === 0);
+	t("filter all seek next from 0 -> 1", sandbox.seekCombo(0, 1) === 1);
 }
 
 console.log("\n" + ok + " assertions passed");

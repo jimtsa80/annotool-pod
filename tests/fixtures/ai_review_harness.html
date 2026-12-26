@@ -6,7 +6,10 @@
 <link rel="stylesheet" href="../../css/modern.css">
 <style>
 body { margin: 24px; background: #1a242c; color: #fff; font-family: "Didact Gothic", sans-serif; }
-#box { position: relative; width: 640px; height: 360px; background: #0d1418; border: 1px solid #345; margin-top: 16px; }
+#title-row { position: relative; z-index: 2; }
+#leftcol { position: relative; z-index: 1; width: 640px; margin-top: 12px; clear: both; }
+#box { position: relative; width: 640px; height: 360px; background: #0d1418; border: 1px solid #345; float: none; }
+#aiReasonBar { width: 640px; }
 #log { margin-top: 16px; white-space: pre-wrap; font: 13px/1.4 monospace; background: #111; padding: 12px; max-height: 200px; overflow: auto; }
 #export { margin: 12px 0; }
 #title-row { background: #243842; padding: 8px 12px; border-radius: 6px; }
@@ -47,15 +50,26 @@ body { margin: 24px; background: #1a242c; color: #fff; font-family: "Didact Goth
 		<button id="prevButton" type="button">Prev</button>
 		<span id="cur">00001</span>
 		<button id="nextButton" type="button">Next</button>
-		<span id="aiReviewWrap" hidden>
-			<label id="aiReviewOnlyToggle" for="aiReviewOnly">
-				<input id="aiReviewOnly" type="checkbox" checked>
-				<span id="aiReviewOnlyLabel">Μόνο προς έλεγχο</span>
-			</label>
+		<span id="aiReviewWrap" hidden title="φίλτρο καρέ με AI review">
+			<span id="aiReviewFilter" class="ai-filter-seg" role="group" aria-label="Φίλτρο AI">
+				<button type="button" class="ai-filter-btn" data-ai-filter="all">Όλα</button>
+				<button type="button" class="ai-filter-btn" data-ai-filter="needs">Προς έλεγχο</button>
+				<button type="button" class="ai-filter-btn" data-ai-filter="relabel">Relabel</button>
+				<button type="button" class="ai-filter-btn" data-ai-filter="ok">AI OK</button>
+			</span>
 		</span>
 	</span>
 </div>
-<div id="box"></div>
+<div id="leftcol">
+	<div id="aiReasonBar" hidden aria-live="polite">
+		<button type="button" id="aiReasonHintToggle" hidden aria-label="Εμφάνιση/απόκρυψη αιτίας AI"></button>
+		<div id="aiReasonHint" hidden role="status">
+			<span class="ai-reason-label">AI:</span>
+			<span class="ai-reason-text"></span>
+		</div>
+	</div>
+	<div id="box"></div>
+</div>
 <pre id="log"></pre>
 
 <script>
@@ -91,7 +105,7 @@ window.AnnoSync = {
 <script src="../../js/webannotool.js"></script>
 <script>
 brd = { renderer: true, objectsList: [] };
-imIndices = ["00001", "00002", "00003", "00004", "00005"];
+imIndices = ["00001", "00002", "00003", "00004", "00005", "00006"];
 imIndex = 0;
 imName = imIndices[0];
 imReadFlag = false;
@@ -139,7 +153,8 @@ function paintMockBoxes(anns) {
 			brand: a.brand || "",
 			tpoint: a.tpoint || "",
 			hits: a.hits || 1,
-			aiReview: a.aiReview
+			aiReview: a.aiReview,
+			aiOriginalLabel: a.aiOriginalLabel
 		}, a.startPoint, a.diagPoint);
 		if (typeof applyAiReviewStyle === "function") applyAiReviewStyle(poly);
 		brd.objectsList.push(poly);
@@ -196,6 +211,7 @@ function logLine(s) {
 
 window.__harnessLoadAi = function () {
 	try { localStorage.removeItem("annotool.aiReasonHint"); } catch (e) {}
+	imIndices = ["00001", "00002", "00003", "00004", "00005", "00006"];
 	var mixed = {
 		"00001": {
 			imageName: "00001", aiStatus: "auto_ok",
@@ -205,11 +221,11 @@ window.__harnessLoadAi = function () {
 		},
 		"00002": {
 			imageName: "00002", aiStatus: "needs_review",
-			aiReason: "missing: Mirra Andreeva  - Nike|Visor",
+			aiReason: "missing: Mirra Andreeva  - Nike|Visor; uncertain #2 (Nike)",
 			annotations: [
 				{ brand: "Adidas", tpoint: "Board", hits: 1, startPoint: [40, 100], diagPoint: [160, 180], aiReview: "ok" },
 				{ brand: "Nike", tpoint: "Visor", hits: 1, startPoint: [220, 90], diagPoint: [340, 170], aiReview: "uncertain" },
-				{ brand: "Puma", tpoint: "Shirt", hits: 1, startPoint: [400, 120], diagPoint: [520, 200], aiReview: "relabeled" }
+				{ brand: "Puma", tpoint: "Shirt", hits: 1, startPoint: [400, 120], diagPoint: [520, 200], aiReview: "relabel", aiOriginalLabel: "Reebok|Shirt" }
 			]
 		},
 		"00003": {
@@ -219,9 +235,10 @@ window.__harnessLoadAi = function () {
 			]
 		},
 		"00004": {
-			imageName: "00004", aiStatus: "needs_review", aiReason: "relabel #2",
+			imageName: "00004", aiStatus: "needs_review",
+			aiReason: "relabel #1 OldBrand -> NewBrand",
 			annotations: [
-				{ brand: "X", tpoint: "Y", hits: 1, startPoint: [80, 80], diagPoint: [180, 160], aiReview: "uncertain" }
+				{ brand: "NewBrand", tpoint: "Y", hits: 1, startPoint: [80, 80], diagPoint: [180, 160], aiReview: "relabel", aiOriginalLabel: "OldBrand|Y" }
 			]
 		},
 		"00005": {
@@ -229,23 +246,30 @@ window.__harnessLoadAi = function () {
 			annotations: [
 				{ brand: "Y", tpoint: "Z", hits: 1, startPoint: [50, 50], diagPoint: [150, 130] }
 			]
+		},
+		"00006": {
+			imageName: "00006", aiStatus: "needs_review",
+			aiReason: "uncertain #1 (X)",
+			annotations: [
+				{ brand: "X", tpoint: "Y", hits: 1, startPoint: [70, 70], diagPoint: [170, 150], aiReview: "uncertain" }
+			]
 		}
 	};
 	allAnnotations.images = mixed;
 	annoAiClear();
 	annoAiIngestImages(mixed);
-	var box = document.getElementById("aiReviewOnly");
-	if (box) box.checked = true;
+	annoAiSetFilter("needs");
 	syncAiReviewUi();
 	jumpToAiFilteredIfNeeded();
 	paintFrameAiBadge();
 	loadImg(imIndex);
-	logLine("loaded AI json; filter=" + annoAiFilterEnabled() + " counts=" + JSON.stringify(annoAiCounts()) + " frame=" + imName);
+	logLine("loaded AI json; filter=" + annoAiGetFilter() + " counts=" + JSON.stringify(annoAiCounts()) + " frame=" + imName);
 };
 
 window.__harnessLoadPlain = function () {
 	try { localStorage.removeItem("annotool.aiReasonHint"); } catch (e) {}
 	annoAiClear();
+	imIndices = ["00001"];
 	allAnnotations.images = {
 		"00001": { imageName: "00001", annotations: [{ brand: "Nike", tpoint: "LED", hits: 1, startPoint: [40, 80], diagPoint: [140, 140] }] }
 	};
@@ -273,20 +297,30 @@ window.__harnessRoundtripAiReview = function () {
 			tpoint: a.tpoint,
 			hits: a.hits,
 			aiReview: a.aiReview,
+			aiOriginalLabel: a.aiOriginalLabel,
 			timestamp: "2026-01-01T00:00:00.000Z"
 		}, a.startPoint, a.diagPoint);
 		brd.objectsList.push(poly);
 	});
 	storeAnnotationImg();
 	return (allAnnotations.images["00002"].annotations || []).map(function (a) {
-		return { brand: a.brand, aiReview: a.aiReview || null };
+		return { brand: a.brand, aiReview: a.aiReview || null, aiOriginalLabel: a.aiOriginalLabel || null };
 	});
+};
+
+window.__harnessSetFilter = function (mode) {
+	annoAiSetFilter(mode);
+	syncAiReviewUi();
+	jumpToAiFilteredIfNeeded();
+	loadImg(imIndex);
 };
 
 window.__harnessState = function () {
 	var badge = document.getElementById("frameAiStatus");
 	var hint = document.getElementById("aiReasonHint");
 	var toggle = document.getElementById("aiReasonHintToggle");
+	var bar = document.getElementById("aiReasonBar");
+	var box = document.getElementById("box");
 	var mocks = Array.prototype.slice.call(document.querySelectorAll(".mock-box")).map(function (el) {
 		return {
 			flagged: el.className.indexOf("ai-flagged") >= 0,
@@ -301,22 +335,42 @@ window.__harnessState = function () {
 			strokeColor: b.strokeColor
 		};
 	});
+	var filterBtns = Array.prototype.slice.call(document.querySelectorAll(".ai-filter-btn")).map(function (el) {
+		return {
+			mode: el.getAttribute("data-ai-filter"),
+			text: el.textContent,
+			active: el.className.indexOf("active") >= 0
+		};
+	});
+	var barRect = bar ? bar.getBoundingClientRect() : null;
+	var boxRect = box ? box.getBoundingClientRect() : null;
+	var overlap = false;
+	if (barRect && boxRect && !bar.hidden) {
+		overlap = !(barRect.bottom <= boxRect.top + 0.5 || boxRect.bottom <= barRect.top + 0.5 ||
+			barRect.right <= boxRect.left + 0.5 || boxRect.right <= barRect.left + 0.5);
+	}
 	return {
 		wrapHidden: !!document.getElementById("aiReviewWrap").hidden,
 		btnHidden: !!document.getElementById("aiMarkOkBtn").hidden,
-		label: document.getElementById("aiReviewOnlyLabel").textContent,
-		filter: document.getElementById("aiReviewOnly").checked,
+		filterMode: typeof annoAiGetFilter === "function" ? annoAiGetFilter() : "",
+		filterBtns: filterBtns,
+		counts: typeof annoAiCounts === "function" ? annoAiCounts() : null,
+		buckets: imIndices.map(function (n) { return { name: n, bucket: annoAiBucket(n) }; }),
 		frame: imName,
 		badgeText: badge ? badge.textContent : "",
 		badgeClass: badge ? badge.className : "",
 		badgeHidden: badge ? !!badge.hidden : true,
 		badgeTitle: badge ? badge.title : "",
+		barHidden: bar ? !!bar.hidden : true,
 		hintHidden: hint ? !!hint.hidden : true,
 		hintText: hint && hint.querySelector(".ai-reason-text") ? hint.querySelector(".ai-reason-text").textContent : "",
 		hintTitle: hint ? hint.title : "",
 		toggleHidden: toggle ? !!toggle.hidden : true,
 		toggleText: toggle ? toggle.textContent : "",
 		hintPref: typeof annoAiHintVisiblePref === "function" ? annoAiHintVisiblePref() : true,
+		hintOverlapsBox: overlap,
+		barBottom: barRect ? barRect.bottom : null,
+		boxTop: boxRect ? boxRect.top : null,
 		mocks: mocks,
 		styles: styles,
 		reviewed: AnnoSync.status().reviewed.slice(),
