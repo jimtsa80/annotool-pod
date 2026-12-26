@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=11">
+<link rel="stylesheet" href="css/admin.css?v=12">
 </head>
 <body>
 <div class="admin-shell">
@@ -236,6 +236,51 @@
 				</div>
 			</div>
 
+			<div class="panelBlock aiBriefBlock">
+				<div class="aiBriefHead">
+					<div>
+						<h3>Auto-Brief</h3>
+						<p class="paneSub aiBriefSub">Οδηγίες για το επιλεγμένο family από διορθωμένο .json (briefs/&lt;family&gt;.txt)</p>
+					</div>
+					<span id="aiBriefStatusPill" class="aiBatchPill badge-idle" role="status">Brief: —</span>
+				</div>
+				<div class="filterBar aiBatchFields aiBriefFields">
+					<label class="aiBatchField grow">Διορθωμένο .json (ανθρώπινη επιμέλεια)
+						<span class="aiBatchFieldRow">
+							<input id="aiBriefJsonPath" type="text" placeholder="C:\data\…\corrected.json" autocomplete="off">
+							<button type="button" id="aiBriefBrowseJson">Επιλογή αρχείου</button>
+						</span>
+					</label>
+					<label class="aiBatchField grow">Φάκελος εικόνων (προαιρετικό)
+						<span class="aiBatchFieldRow">
+							<input id="aiBriefImagesDir" type="text" placeholder="κενό → αυτόματη ανίχνευση από τον φάκελο του JSON" autocomplete="off">
+							<button type="button" id="aiBriefBrowseImages">Επιλογή φακέλου</button>
+						</span>
+					</label>
+				</div>
+				<div class="btnRow aiBriefActions">
+					<button type="button" id="aiBriefUpdate" class="btnPrimary">Ενημέρωση Brief</button>
+					<span id="aiBriefMsg" class="hint"></span>
+				</div>
+				<div class="aiBriefProgress" id="aiBriefProgressWrap" hidden>
+					<div class="aiBatchStageRow">
+						<span id="aiBriefStage" class="aiBatchStage">—</span>
+						<span id="aiBriefPct" class="aiBatchPct">0%</span>
+					</div>
+					<div class="aiBatchBar aiBriefBar" aria-hidden="true"><span id="aiBriefBarFill"></span></div>
+				</div>
+				<div id="aiBriefSummary" class="aiBatchSuccess" hidden></div>
+				<details class="collapsible aiBriefEditor" id="aiBriefEditorDetails">
+					<summary>Προβολή / Επεξεργασία Brief</summary>
+					<textarea id="aiBriefEditor" class="aiBriefTextarea" rows="12" spellcheck="false" placeholder="Το brief του επιλεγμένου family εμφανίζεται εδώ…"></textarea>
+					<div class="btnRow aiBriefEditorActions">
+						<button type="button" id="aiBriefSave" class="btnPrimary">Αποθήκευση Brief</button>
+						<button type="button" id="aiBriefReload">Ανανέωση από δίσκο</button>
+						<span id="aiBriefSaveMsg" class="hint"></span>
+					</div>
+				</details>
+			</div>
+
 			<div class="panelBlock aiBatchProgressBlock">
 				<h3>Πρόοδος</h3>
 				<div class="aiBatchStageRow">
@@ -398,7 +443,7 @@
 		<div id="cropModalMeta" class="cropModalMeta"></div>
 	</div>
 </div>
-<script src="js/admin.js?v=16"></script>
-<script src="js/admin-ai-batch.js?v=1"></script>
+<script src="js/admin.js?v=17"></script>
+<script src="js/admin-ai-batch.js?v=2"></script>
 </body>
 </html>

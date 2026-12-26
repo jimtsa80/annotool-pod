@@ -1108,6 +1108,45 @@ td .hint { font-size: 11px; }
 #aiBatchJobsTbl .jobStatus.error { color: var(--bad); }
 #aiBatchJobsTbl .jobStatus.canceled { color: var(--warn); }
 
+/* ---- Auto-Brief (AI Batch) ---- */
+.aiBriefBlock { margin-bottom: 12px; }
+.aiBriefHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 10px 16px;
+	margin-bottom: 12px;
+}
+.aiBriefHead h3 { margin: 0 0 4px; }
+.aiBriefSub { margin: 0; max-width: 42rem; }
+.aiBriefFields { margin-bottom: 10px; }
+.aiBriefActions { margin: 0 0 10px; }
+.aiBriefProgress { margin: 0 0 10px; }
+.aiBriefBar { margin-bottom: 0; }
+.aiBriefEditor { margin: 10px 0 0; }
+.aiBriefTextarea {
+	display: block;
+	width: 100%;
+	min-height: 180px;
+	resize: vertical;
+	box-sizing: border-box;
+	padding: 10px 12px;
+	background: var(--bg-elev);
+	border: 1px solid var(--border-soft);
+	border-radius: 6px;
+	color: var(--text);
+	font-family: var(--mono);
+	font-size: 12px;
+	line-height: 1.45;
+	white-space: pre-wrap;
+}
+.aiBriefTextarea:focus {
+	outline: none;
+	border-color: rgba(126, 184, 220, 0.55);
+}
+.aiBriefEditorActions { margin: 10px 0 0; }
+
 /* ---- Responsive ---- */
 @media (max-width: 960px) {
 	.admin-body {

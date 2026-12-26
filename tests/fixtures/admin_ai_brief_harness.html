@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>admin AI brief harness</title>
+<link rel="stylesheet" href="../../css/admin.css">
+<style>
+body { margin: 0; background: #0f1419; color: #e8eef2; font-family: system-ui, sans-serif; }
+.harness { max-width: 960px; margin: 16px auto; padding: 0 12px 40px; }
+</style>
+</head>
+<body>
+<div class="harness">
+	<section data-pane="ai-batch" class="pane">
+		<div class="paneHead">
+			<div>
+				<h2>AI Batch</h2>
+				<p class="paneSub">Harness για Auto-Brief</p>
+			</div>
+		</div>
+
+		<div class="toolbarCard aiBatchRunnerBar">
+			<label class="aiBatchUrlLabel">Runner URL
+				<input id="aiBatchRunnerUrl" type="url" value="http://127.0.0.1:8765" autocomplete="off">
+			</label>
+			<button type="button" id="aiBatchHealthBtn">Έλεγχος</button>
+			<span id="aiBatchHealthPill" class="aiBatchPill badge-idle" role="status">Local Runner: —</span>
+			<span id="aiBatchHealthHint" class="hint"></span>
+		</div>
+
+		<div class="panelBlock aiBatchForm">
+			<h3>Νέα εκτέλεση</h3>
+			<div class="filterBar aiBatchFields">
+				<label class="aiBatchField grow">Family (μοντέλο)
+					<span class="aiBatchFieldRow">
+						<select id="aiBatchFamily">
+							<option value="RLWC">RLWC · v1</option>
+							<option value="SerieA">SerieA · v2</option>
+						</select>
+						<button type="button" id="aiBatchFamRefresh" title="Ανανέωση families">↻</button>
+					</span>
+				</label>
+			</div>
+			<div class="btnRow aiBatchActions">
+				<button type="button" id="aiBatchRun" class="btnPrimary">Εκτέλεση</button>
+				<button type="button" id="aiBatchCancel" class="danger" disabled>Ακύρωση</button>
+				<span id="aiBatchFormMsg" class="hint"></span>
+			</div>
+		</div>
+
+		<div class="panelBlock aiBriefBlock">
+			<div class="aiBriefHead">
+				<div>
+					<h3>Auto-Brief</h3>
+					<p class="paneSub aiBriefSub">Οδηγίες για το επιλεγμένο family από διορθωμένο .json (briefs/&lt;family&gt;.txt)</p>
+				</div>
+				<span id="aiBriefStatusPill" class="aiBatchPill badge-idle" role="status">Brief: —</span>
+			</div>
+			<div class="filterBar aiBatchFields aiBriefFields">
+				<label class="aiBatchField grow">Διορθωμένο .json (ανθρώπινη επιμέλεια)
+					<span class="aiBatchFieldRow">
+						<input id="aiBriefJsonPath" type="text" placeholder="C:\data\…\corrected.json" autocomplete="off">
+						<button type="button" id="aiBriefBrowseJson">Επιλογή αρχείου</button>
+					</span>
+				</label>
+				<label class="aiBatchField grow">Φάκελος εικόνων (προαιρετικό)
+					<span class="aiBatchFieldRow">
+						<input id="aiBriefImagesDir" type="text" placeholder="κενό → αυτόματη ανίχνευση από τον φάκελο του JSON" autocomplete="off">
+						<button type="button" id="aiBriefBrowseImages">Επιλογή φακέλου</button>
+					</span>
+				</label>
+			</div>
+			<div class="btnRow aiBriefActions">
+				<button type="button" id="aiBriefUpdate" class="btnPrimary">Ενημέρωση Brief</button>
+				<span id="aiBriefMsg" class="hint"></span>
+			</div>
+			<div class="aiBriefProgress" id="aiBriefProgressWrap" hidden>
+				<div class="aiBatchStageRow">
+					<span id="aiBriefStage" class="aiBatchStage">—</span>
+					<span id="aiBriefPct" class="aiBatchPct">0%</span>
+				</div>
+				<div class="aiBatchBar aiBriefBar" aria-hidden="true"><span id="aiBriefBarFill"></span></div>
+			</div>
+			<div id="aiBriefSummary" class="aiBatchSuccess" hidden></div>
+			<details class="collapsible aiBriefEditor" id="aiBriefEditorDetails" open>
+				<summary>Προβολή / Επεξεργασία Brief</summary>
+				<textarea id="aiBriefEditor" class="aiBriefTextarea" rows="12" spellcheck="false" placeholder="Το brief του επιλεγμένου family εμφανίζεται εδώ…"></textarea>
+				<div class="btnRow aiBriefEditorActions">
+					<button type="button" id="aiBriefSave" class="btnPrimary">Αποθήκευση Brief</button>
+					<button type="button" id="aiBriefReload">Ανανέωση από δίσκο</button>
+					<span id="aiBriefSaveMsg" class="hint"></span>
+				</div>
+			</details>
+		</div>
+
+		<div class="panelBlock aiBatchProgressBlock">
+			<h3>Πρόοδος</h3>
+			<div class="aiBatchStageRow">
+				<span id="aiBatchStage" class="aiBatchStage">—</span>
+				<span id="aiBatchPct" class="aiBatchPct">0%</span>
+			</div>
+			<div class="aiBatchBar" aria-hidden="true"><span id="aiBatchBarFill"></span></div>
+			<div id="aiBatchSuccess" class="aiBatchSuccess" hidden></div>
+			<div id="aiBatchError" class="aiBatchError" hidden></div>
+			<details class="collapsible open aiBatchLogDetails" open>
+				<summary>Live log</summary>
+				<pre id="aiBatchLog" class="aiBatchLog"></pre>
+			</details>
+		</div>
+
+		<div class="panelBlock">
+			<div class="aiBatchRecentHead">
+				<h3>Πρόσφατες εκτελέσεις</h3>
+				<button type="button" id="aiBatchJobsRefresh">Ανανέωση</button>
+			</div>
+			<div class="tableScroll shortScroll" data-scroll="aiBatchJobs">
+				<table id="aiBatchJobsTbl"></table>
+			</div>
+		</div>
+	</section>
+</div>
+
+<script>
+window.AnnoAdminBridge = {
+	base: function () { return "http://pod.test"; },
+	token: function () { return "tok"; },
+	api: function (method, path) {
+		if (path === "/admin/families") {
+			return Promise.resolve([
+				{ name: "RLWC", model_version: 1 },
+				{ name: "SerieA", model_version: 2 }
+			]);
+		}
+		return Promise.reject(new Error("unexpected api " + path));
+	},
+	fail: function (e) { console.error(e); },
+	esc: function (s) {
+		return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+			return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+		});
+	}
+};
+</script>
+<script src="../../js/admin-ai-batch.js"></script>
+<script>
+window.__harnessReady = function () {
+	return !!(window.AnnoAiBatch && typeof window.AnnoAiBatch.onShow === "function");
+};
+</script>
+</body>
+</html>
