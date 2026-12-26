@@ -35,15 +35,17 @@ const css = read("css/modern.css");
 t("ai review filter in index.html", /id="aiReviewFilter"/.test(html) && /Προς έλεγχο/.test(html) && /data-ai-filter="relabel"/.test(html));
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
-t("webannotool cache bust v52", /webannotool\.js\?v=52/.test(html));
+t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
+t("webannotool cache bust v53", /webannotool\.js\?v=53/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v47", /modern\.css\?v=47/.test(html));
+t("modern.css cache bust v48", /modern\.css\?v=48/.test(html));
 t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css) && /\.ai-relabel/.test(css));
 t("aiReasonHint styles above canvas", /#aiReasonBar/.test(css) && /#aiReasonHint/.test(css) && /#aiReasonHintToggle/.test(css) && /text-overflow:\s*ellipsis/.test(css));
 t("hint strip is single-line", /#aiReasonHint[\s\S]*white-space:\s*nowrap/.test(css));
 t("hint bar is not absolute overlay", !/#aiReasonHint\s*\{[^}]*position:\s*absolute/.test(css));
 t("filter segment styles", /\.ai-filter-seg/.test(css) && /\.ai-filter-btn/.test(css));
+t("undo modal styles", /#aiUndoModal/.test(css) && /\.ai-undo-panel/.test(css) && /\.ai-undo-btn/.test(css));
 
 /* ---- livesync / exports wiring ---- */
 t("livesync blocks predictions on AI frames", /frameHasAiStatus\(imName\)/.test(livesync));
@@ -52,13 +54,16 @@ t("exports attach ai fields on delivery", /annoAiAttachAll\(payload\.images\)/.t
 t("storeAnnotationImg preserves aiStatus", /prevAi/.test(src) && /a\.aiStatus = prevAi\.status/.test(src));
 t("storeAnnotationImg preserves aiReview", /d\.aiReview\s*=\s*_ar/.test(src) && /annoAiNormalizeReview/.test(src));
 t("storeAnnotationImg preserves aiOriginalLabel", /d\.aiOriginalLabel\s*=/.test(src));
+t("storeAnnotationImg preserves aiDeleted", /prevDeleted/.test(src) && /a\.aiDeleted = prevDeleted/.test(src));
 t("loadAnnotationImg restores aiReview", /poly\.annotation\.aiReview\s*=\s*_rev/.test(src) && /applyAiReviewStyle\(poly\)/.test(src));
 t("loadAnnotationImg restores aiOriginalLabel", /poly\.annotation\.aiOriginalLabel\s*=/.test(src));
 t("mergeAnnotationPayload ingests ai", /annoAiIngestImages\(data\.images\)/.test(src));
+t("mergeAnnotationPayload keeps aiDeleted", /incomingDeleted/.test(src) && /aiDeleted = incomingDeleted/.test(src));
 t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFilterEnabled/.test(src));
 t("hint localStorage key", /annotool\.aiReasonHint/.test(src));
 t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 t("bucket helper present", /function annoAiBucket\(/.test(src));
+t("undo helpers present", /function annoAiUndoFrame\(/.test(src) && /function annoAiUndoRelabelPair\(/.test(src) && /function annoAiUndoDeletedLabel\(/.test(src) && /function annoAiUndoAllChanges\(/.test(src));
 
 /* ---- AnnoAi helpers via vm ---- */
 {
@@ -236,7 +241,9 @@ t("bucket helper present", /function annoAiBucket\(/.test(src));
 		annoAiApplyToEntry, annoAiNormalizeStatus, annoAiNormalizeReview, boxNeedsAiAttention,
 		applyAiReviewStyle, clearAiReviewOnEdit, paintFrameAiBadge, paintFrameAiReasonHint,
 		annoAiHintVisiblePref, annoAiSetHintVisiblePref, annoAiGetFilter, annoAiSetFilter,
-		imageStem
+		annoAiNormalizeDeleted, annoAiChangeCount, annoAiCollectChanges, annoAiFrameHasUndoable,
+		annoAiUndoFrame, annoAiUndoRelabelPair, annoAiUndoDeletedLabel, annoAiUndoAllChanges,
+		annoAiFrameDeleted, imageStem
 	} = sandbox;
 
 	t("imageStem helper present", imageStem("cam/00012") === "00012");
@@ -407,6 +414,107 @@ t("bucket helper present", /function annoAiBucket\(/.test(src));
 	sandbox.imName = "00005";
 	paintFrameAiBadge();
 	t("plain frame hides badge", documentStub._badge.hidden === true);
+
+	/* ---- Undo AI: relabels + aiDeleted ---- */
+	const undoData = {
+		"u01": {
+			imageName: "u01",
+			aiStatus: "needs_review",
+			aiReason: "relabel #1 OldA|Y -> NewA|Y; delete #1 (Hero|Stumps)",
+			annotations: [
+				{ brand: "NewA", tpoint: "Y", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "relabel", aiOriginalLabel: "OldA|Y" },
+				{ brand: "Keep", tpoint: "Z", hits: 1, startPoint: [20, 20], diagPoint: [30, 30], aiReview: "ok" }
+			],
+			aiDeleted: [
+				{ brand: "Hero", tpoint: "Stumps", hits: 1, startPoint: [40, 40], diagPoint: [80, 80], aiReview: "deleted" }
+			]
+		},
+		"u02": {
+			imageName: "u02",
+			aiStatus: "needs_review",
+			aiReason: "relabel #1 OldA|Y -> NewA|Y; relabel #2 Castore|Arm -> Castore|Sleeve",
+			annotations: [
+				{ brand: "NewA", tpoint: "Y", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "relabel", aiOriginalLabel: "OldA|Y" },
+				{ brand: "Castore", tpoint: "Sleeve", hits: 1, startPoint: [12, 12], diagPoint: [22, 22], aiReview: "relabel", aiOriginalLabel: "Castore|Arm" }
+			]
+		},
+		"u03": {
+			imageName: "u03",
+			aiStatus: "needs_review",
+			aiReason: "delete #1 (Hero|Stumps); delete #2 (Other|Board)",
+			annotations: [
+				{ brand: "Safe", tpoint: "LED", hits: 1, startPoint: [1, 1], diagPoint: [5, 5], aiReview: "ok" }
+			],
+			aiDeleted: [
+				{ x: 10, y: 10, width: 20, height: 15, label: "Hero|Stumps", aiReview: "deleted" },
+				{ brand: "Other", tpoint: "Board", hits: 1, startPoint: [50, 50], diagPoint: [70, 70], aiReview: "deleted" }
+			]
+		},
+		"u04": {
+			imageName: "u04",
+			aiStatus: "auto_ok",
+			annotations: [{ brand: "Ok", tpoint: "X", hits: 1, startPoint: [0, 0], diagPoint: [2, 2], aiReview: "ok" }]
+		}
+	};
+	sandbox.imIndices = ["u01", "u02", "u03", "u04"];
+	sandbox.allAnnotations.images = undoData;
+	annoAiClear();
+	annoAiIngestImages(undoData);
+	t("aiDeleted normalized from xywh", (() => {
+		const d = annoAiFrameDeleted("u03");
+		return d.length === 2 && Array.isArray(d[0].startPoint) && d[0].brand === "Hero" && d[0].tpoint === "Stumps";
+	})());
+	t("changeCount counts relabels+deletes", annoAiChangeCount() === 6);
+	t("frameHasUndoable on u01", annoAiFrameHasUndoable("u01") === true);
+	t("frameHasUndoable false on auto_ok", annoAiFrameHasUndoable("u04") === false);
+	const collected = annoAiCollectChanges();
+	t("collect relabel pairs", collected.relabels.length === 2 && collected.relabels.some((r) => r.from === "OldA|Y" && r.to === "NewA|Y" && r.count === 2));
+	t("collect delete labels", collected.deletes.some((d) => d.label === "Hero|Stumps" && d.count === 2) && collected.deletes.some((d) => d.label === "Other|Board" && d.count === 1));
+
+	sandbox.imName = "u01";
+	const nFrame = annoAiUndoFrame("u01");
+	t("frame undo restores relabel+delete", nFrame === 2);
+	t("frame undo restored brand", undoData.u01.annotations.some((a) => a.brand === "OldA" && a.tpoint === "Y" && a.aiReview === "ok" && !a.aiOriginalLabel));
+	t("frame undo cleared aiDeleted", !undoData.u01.aiDeleted || undoData.u01.aiDeleted.length === 0);
+	t("frame undo rebuilt auto_ok", annoAiOf("u01").status === "auto_ok");
+	t("frame undo updated counts", annoAiChangeCount() === 4);
+
+	const nPair = annoAiUndoRelabelPair("OldA|Y", "NewA|Y");
+	t("bulk undo one relabel pair", nPair === 1);
+	t("other relabel pair untouched", undoData.u02.annotations.some((a) => a.brand === "Castore" && a.tpoint === "Sleeve" && a.aiOriginalLabel === "Castore|Arm"));
+	t("pair undo restored OldA on u02", undoData.u02.annotations.some((a) => a.brand === "OldA" && a.tpoint === "Y" && a.aiReview === "ok"));
+
+	const nDel = annoAiUndoDeletedLabel("Hero|Stumps");
+	t("bulk restore one deleted label", nDel === 1);
+	t("other deleted label untouched", (undoData.u03.aiDeleted || []).some((d) => d.brand === "Other" && d.tpoint === "Board"));
+	t("Hero restored into annotations", undoData.u03.annotations.some((a) => a.brand === "Hero" && a.tpoint === "Stumps" && a.aiReview === "ok"));
+
+	const beforeAll = annoAiChangeCount();
+	t("remaining changes before undo-all", beforeAll === 2);
+	const nAll = annoAiUndoAllChanges();
+	t("bulk undo all remaining", nAll === 2 && annoAiChangeCount() === 0);
+	t("castore restored after undo-all", undoData.u02.annotations.some((a) => a.brand === "Castore" && a.tpoint === "Arm" && a.aiReview === "ok"));
+	t("other board restored after undo-all", undoData.u03.annotations.some((a) => a.brand === "Other" && a.tpoint === "Board"));
+	t("no aiDeleted left", !undoData.u03.aiDeleted || undoData.u03.aiDeleted.length === 0);
+
+	/* import/export attach keeps aiDeleted on payload images */
+	const exportRound = {
+		"e1": {
+			imageName: "e1",
+			aiStatus: "needs_review",
+			aiReason: "delete #1 (A|B)",
+			annotations: [{ brand: "X", tpoint: "Y", hits: 1, startPoint: [0, 0], diagPoint: [1, 1], aiReview: "ok" }],
+			aiDeleted: [{ brand: "A", tpoint: "B", hits: 1, startPoint: [2, 2], diagPoint: [4, 4], aiReview: "deleted" }]
+		}
+	};
+	annoAiClear();
+	sandbox.allAnnotations.images = exportRound;
+	sandbox.imIndices = ["e1"];
+	annoAiIngestImages(exportRound);
+	annoAiAttachAll(exportRound);
+	t("export attach keeps aiDeleted", Array.isArray(exportRound.e1.aiDeleted) && exportRound.e1.aiDeleted.length === 1 && exportRound.e1.aiStatus === "needs_review");
+	const xy = annoAiNormalizeDeleted({ x: 5, y: 6, width: 7, height: 8, label: "Brand|Loc" });
+	t("normalizeDeleted xywh", xy && xy.startPoint[0] === 5 && xy.diagPoint[0] === 12 && xy.brand === "Brand" && xy.tpoint === "Loc");
 }
 
 /* ---- navigation seek with AI filter (seekCombo / first / last) ---- */

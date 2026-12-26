@@ -57,6 +57,8 @@ body { margin: 24px; background: #1a242c; color: #fff; font-family: "Didact Goth
 				<button type="button" class="ai-filter-btn" data-ai-filter="relabel">Relabel</button>
 				<button type="button" class="ai-filter-btn" data-ai-filter="ok">AI OK</button>
 			</span>
+			<button type="button" id="aiUndoBtn" class="ai-undo-btn" hidden title="Αναίρεση relabel / επαναφορά διαγραφών AI">Αναίρεση AI</button>
+			<button type="button" id="aiUndoFrameBtn" class="ai-undo-frame-btn" hidden title="Αναίρεση όλων των AI αλλαγών στο τρέχον καρέ">Αναίρεση αλλαγών frame</button>
 		</span>
 	</span>
 </div>
@@ -221,11 +223,14 @@ window.__harnessLoadAi = function () {
 		},
 		"00002": {
 			imageName: "00002", aiStatus: "needs_review",
-			aiReason: "missing: Mirra Andreeva  - Nike|Visor; uncertain #2 (Nike)",
+			aiReason: "missing: Mirra Andreeva  - Nike|Visor; uncertain #2 (Nike); relabel #1 Reebok|Shirt -> Puma|Shirt; delete #1 (Hero|Stumps)",
 			annotations: [
 				{ brand: "Adidas", tpoint: "Board", hits: 1, startPoint: [40, 100], diagPoint: [160, 180], aiReview: "ok" },
 				{ brand: "Nike", tpoint: "Visor", hits: 1, startPoint: [220, 90], diagPoint: [340, 170], aiReview: "uncertain" },
 				{ brand: "Puma", tpoint: "Shirt", hits: 1, startPoint: [400, 120], diagPoint: [520, 200], aiReview: "relabel", aiOriginalLabel: "Reebok|Shirt" }
+			],
+			aiDeleted: [
+				{ brand: "Hero", tpoint: "Stumps", hits: 1, startPoint: [100, 200], diagPoint: [180, 280], aiReview: "deleted" }
 			]
 		},
 		"00003": {
@@ -236,9 +241,10 @@ window.__harnessLoadAi = function () {
 		},
 		"00004": {
 			imageName: "00004", aiStatus: "needs_review",
-			aiReason: "relabel #1 OldBrand -> NewBrand",
+			aiReason: "relabel #1 OldBrand|Y -> NewBrand|Y; relabel #2 Castore|Arm -> Castore|Sleeve",
 			annotations: [
-				{ brand: "NewBrand", tpoint: "Y", hits: 1, startPoint: [80, 80], diagPoint: [180, 160], aiReview: "relabel", aiOriginalLabel: "OldBrand|Y" }
+				{ brand: "NewBrand", tpoint: "Y", hits: 1, startPoint: [80, 80], diagPoint: [180, 160], aiReview: "relabel", aiOriginalLabel: "OldBrand|Y" },
+				{ brand: "Castore", tpoint: "Sleeve", hits: 1, startPoint: [200, 80], diagPoint: [300, 160], aiReview: "relabel", aiOriginalLabel: "Castore|Arm" }
 			]
 		},
 		"00005": {
@@ -249,9 +255,12 @@ window.__harnessLoadAi = function () {
 		},
 		"00006": {
 			imageName: "00006", aiStatus: "needs_review",
-			aiReason: "uncertain #1 (X)",
+			aiReason: "uncertain #1 (X); delete #1 (Other|Board)",
 			annotations: [
 				{ brand: "X", tpoint: "Y", hits: 1, startPoint: [70, 70], diagPoint: [170, 150], aiReview: "uncertain" }
+			],
+			aiDeleted: [
+				{ x: 30, y: 40, width: 50, height: 40, label: "Other|Board", aiReview: "deleted" }
 			]
 		}
 	};
@@ -263,7 +272,7 @@ window.__harnessLoadAi = function () {
 	jumpToAiFilteredIfNeeded();
 	paintFrameAiBadge();
 	loadImg(imIndex);
-	logLine("loaded AI json; filter=" + annoAiGetFilter() + " counts=" + JSON.stringify(annoAiCounts()) + " frame=" + imName);
+	logLine("loaded AI json; filter=" + annoAiGetFilter() + " counts=" + JSON.stringify(annoAiCounts()) + " frame=" + imName + " changes=" + annoAiChangeCount());
 };
 
 window.__harnessLoadPlain = function () {
@@ -303,9 +312,47 @@ window.__harnessRoundtripAiReview = function () {
 		brd.objectsList.push(poly);
 	});
 	storeAnnotationImg();
-	return (allAnnotations.images["00002"].annotations || []).map(function (a) {
-		return { brand: a.brand, aiReview: a.aiReview || null, aiOriginalLabel: a.aiOriginalLabel || null };
-	});
+	return {
+		annotations: (allAnnotations.images["00002"].annotations || []).map(function (a) {
+			return { brand: a.brand, aiReview: a.aiReview || null, aiOriginalLabel: a.aiOriginalLabel || null };
+		}),
+		aiDeleted: (allAnnotations.images["00002"].aiDeleted || []).map(function (a) {
+			return { brand: a.brand, tpoint: a.tpoint, aiReview: a.aiReview || null };
+		})
+	};
+};
+
+window.__harnessUndoSnapshot = function () {
+	var name, out = {}, frame;
+	for (name in allAnnotations.images) {
+		if (!Object.prototype.hasOwnProperty.call(allAnnotations.images, name)) continue;
+		frame = allAnnotations.images[name];
+		out[name] = {
+			aiStatus: frame.aiStatus || null,
+			aiReason: frame.aiReason || "",
+			annotations: (frame.annotations || []).map(function (a) {
+				return {
+					brand: a.brand,
+					tpoint: a.tpoint,
+					aiReview: a.aiReview || null,
+					aiOriginalLabel: a.aiOriginalLabel || null
+				};
+			}),
+			aiDeleted: (frame.aiDeleted || []).map(function (a) {
+				return { brand: a.brand, tpoint: a.tpoint, label: a.label || null };
+			})
+		};
+	}
+	return {
+		changes: typeof annoAiChangeCount === "function" ? annoAiChangeCount() : 0,
+		counts: typeof annoAiCounts === "function" ? annoAiCounts() : null,
+		collected: typeof annoAiCollectChanges === "function" ? annoAiCollectChanges() : null,
+		frames: out,
+		undoBtnHidden: !!document.getElementById("aiUndoBtn").hidden,
+		undoBtnText: document.getElementById("aiUndoBtn").textContent,
+		frameBtnHidden: !!document.getElementById("aiUndoFrameBtn").hidden,
+		modalHidden: document.getElementById("aiUndoModal") ? !!document.getElementById("aiUndoModal").hidden : true
+	};
 };
 
 window.__harnessSetFilter = function (mode) {
@@ -352,9 +399,13 @@ window.__harnessState = function () {
 	return {
 		wrapHidden: !!document.getElementById("aiReviewWrap").hidden,
 		btnHidden: !!document.getElementById("aiMarkOkBtn").hidden,
+		undoBtnHidden: !!document.getElementById("aiUndoBtn").hidden,
+		undoBtnText: document.getElementById("aiUndoBtn").textContent,
+		frameBtnHidden: !!document.getElementById("aiUndoFrameBtn").hidden,
 		filterMode: typeof annoAiGetFilter === "function" ? annoAiGetFilter() : "",
 		filterBtns: filterBtns,
 		counts: typeof annoAiCounts === "function" ? annoAiCounts() : null,
+		changeCount: typeof annoAiChangeCount === "function" ? annoAiChangeCount() : 0,
 		buckets: imIndices.map(function (n) { return { name: n, bucket: annoAiBucket(n) }; }),
 		frame: imName,
 		badgeText: badge ? badge.textContent : "",
