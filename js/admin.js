@@ -1403,6 +1403,17 @@
 		if (el) el.addEventListener("input", function () { auditDailyQ = el.value; renderAuditDaily(); });
 	})();
 
+	window.AnnoAdminBridge = {
+		base: base,
+		token: function () { return ls(TOKEN_KEY) || ""; },
+		api: api,
+		fail: fail,
+		esc: esc
+	};
+	if (window.AnnoAiBatch && typeof window.AnnoAiBatch.init === "function") {
+		window.AnnoAiBatch.init(window.AnnoAdminBridge);
+	}
+
 	var loaders = {
 		users: loadUsers,
 		families: function () { return loadUsers().then(loadFamilies); },
@@ -1411,6 +1422,11 @@
 		audit: function () { return loadAudit(false); },
 		activity: loadActivity,
 		jobs: loadJobs,
+		"ai-batch": function () {
+			return (window.AnnoAiBatch && window.AnnoAiBatch.onShow)
+				? window.AnnoAiBatch.onShow()
+				: Promise.resolve();
+		},
 		storage: loadStorage
 	};
 	var tab = "users", jobsTimer = null;
@@ -1449,7 +1465,10 @@
 				stopHealthTimer();
 			}
 			if (prev === "csi" && tab !== "csi") revokeCropUrls();
-			loaders[tab]().catch(fail);
+			if (prev === "ai-batch" && tab !== "ai-batch" && window.AnnoAiBatch && window.AnnoAiBatch.onHide) {
+				window.AnnoAiBatch.onHide();
+			}
+			(loaders[tab] || function () { return Promise.resolve(); })().catch(fail);
 			if (tab === "health") syncHealthTimer();
 			else stopHealthTimer();
 		});

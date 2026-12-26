@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=10">
+<link rel="stylesheet" href="css/admin.css?v=11">
 </head>
 <body>
 <div class="admin-shell">
@@ -38,6 +38,7 @@
 		<button type="button" data-tab="audit">Audit</button>
 		<button type="button" data-tab="activity">Δραστηριότητα</button>
 		<button type="button" data-tab="jobs">Jobs / Status</button>
+		<button type="button" data-tab="ai-batch">AI Batch</button>
 		<button type="button" data-tab="storage">Χώρος</button>
 	</nav>
 
@@ -169,6 +170,96 @@
 				</div>
 			</div>
 			<div id="jobs" class="jobsGrid"></div>
+		</section>
+
+		<section data-pane="ai-batch" class="pane" hidden>
+			<div class="paneHead">
+				<div>
+					<h2>AI Batch</h2>
+					<p class="paneSub">Τοπική εκτέλεση YOLO + Gemini στο PC σου μέσω Local Runner</p>
+				</div>
+			</div>
+
+			<div class="toolbarCard aiBatchRunnerBar">
+				<label class="aiBatchUrlLabel">Runner URL
+					<input id="aiBatchRunnerUrl" type="url" placeholder="http://127.0.0.1:8765" autocomplete="off">
+				</label>
+				<button type="button" id="aiBatchHealthBtn">Έλεγχος</button>
+				<span id="aiBatchHealthPill" class="aiBatchPill badge-idle" role="status">Local Runner: —</span>
+				<span id="aiBatchHealthHint" class="hint"></span>
+			</div>
+
+			<div class="panelBlock aiBatchForm">
+				<h3>Νέα εκτέλεση</h3>
+				<div class="filterBar aiBatchFields">
+					<label class="aiBatchField grow">Family (μοντέλο)
+						<span class="aiBatchFieldRow">
+							<select id="aiBatchFamily"></select>
+							<button type="button" id="aiBatchFamRefresh" title="Ανανέωση families">↻</button>
+						</span>
+					</label>
+					<label class="aiBatchField grow">Φάκελος clusters (ή μεμονωμένο cluster)
+						<span class="aiBatchFieldRow">
+							<input id="aiBatchClusterDir" type="text" placeholder="C:\data\clusters\…" autocomplete="off">
+							<button type="button" id="aiBatchBrowseCluster">Επιλογή φακέλου</button>
+						</span>
+					</label>
+					<label class="aiBatchField grow">Φάκελος εξόδου (out_dir, προαιρετικό)
+						<span class="aiBatchFieldRow">
+							<input id="aiBatchOutDir" type="text" placeholder="κενό → &lt;cluster_dir&gt;/_ai_out" autocomplete="off">
+							<button type="button" id="aiBatchBrowseOut">Επιλογή</button>
+						</span>
+					</label>
+					<label class="aiBatchField grow">Brief (.xlsx / .txt, προαιρετικό)
+						<span class="aiBatchFieldRow">
+							<input id="aiBatchBrief" type="text" placeholder="προαιρετικό brief…" autocomplete="off">
+							<button type="button" id="aiBatchBrowseBrief">Επιλογή αρχείου</button>
+						</span>
+					</label>
+					<label class="aiBatchField">Μοντέλο Gemini
+						<select id="aiBatchModel">
+							<option value="gemini-3-flash-preview" selected>gemini-3-flash-preview (προεπιλογή — πιο αυστηρό)</option>
+							<option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (πιο οικονομικό)</option>
+						</select>
+					</label>
+					<label class="aiBatchField">Confidence threshold
+						<input id="aiBatchConf" type="number" class="numInput" value="0.25" min="0" max="1" step="0.01">
+					</label>
+					<label class="aiBatchField aiBatchCheck">
+						<input id="aiBatchDryRun" type="checkbox"> Μόνο δοκιμή (χωρίς κλήση Gemini)
+					</label>
+				</div>
+				<div class="btnRow aiBatchActions">
+					<button type="button" id="aiBatchRun" class="btnPrimary">Εκτέλεση</button>
+					<button type="button" id="aiBatchCancel" class="danger" disabled>Ακύρωση</button>
+					<span id="aiBatchFormMsg" class="hint"></span>
+				</div>
+			</div>
+
+			<div class="panelBlock aiBatchProgressBlock">
+				<h3>Πρόοδος</h3>
+				<div class="aiBatchStageRow">
+					<span id="aiBatchStage" class="aiBatchStage">—</span>
+					<span id="aiBatchPct" class="aiBatchPct">0%</span>
+				</div>
+				<div class="aiBatchBar" aria-hidden="true"><span id="aiBatchBarFill"></span></div>
+				<div id="aiBatchSuccess" class="aiBatchSuccess" hidden></div>
+				<div id="aiBatchError" class="aiBatchError" hidden></div>
+				<details class="collapsible open aiBatchLogDetails" open>
+					<summary>Live log</summary>
+					<pre id="aiBatchLog" class="aiBatchLog"></pre>
+				</details>
+			</div>
+
+			<div class="panelBlock">
+				<div class="aiBatchRecentHead">
+					<h3>Πρόσφατες εκτελέσεις</h3>
+					<button type="button" id="aiBatchJobsRefresh">Ανανέωση</button>
+				</div>
+				<div class="tableScroll shortScroll" data-scroll="aiBatchJobs">
+					<table id="aiBatchJobsTbl"></table>
+				</div>
+			</div>
 		</section>
 
 		<section data-pane="storage" class="pane" hidden>
@@ -307,6 +398,7 @@
 		<div id="cropModalMeta" class="cropModalMeta"></div>
 	</div>
 </div>
-<script src="js/admin.js?v=15"></script>
+<script src="js/admin.js?v=16"></script>
+<script src="js/admin-ai-batch.js?v=1"></script>
 </body>
 </html>
