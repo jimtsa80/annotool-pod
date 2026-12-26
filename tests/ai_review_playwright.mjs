@@ -30,6 +30,8 @@ await page.evaluate(() => window.__harnessLoadPlain());
 let st = await page.evaluate(() => window.__harnessState());
 t("plain: wrap hidden", st.wrapHidden === true);
 t("plain: mark button hidden", st.btnHidden === true);
+t("plain: undo button hidden", st.undoBtnHidden === true);
+t("plain: frame undo hidden", st.frameBtnHidden === true);
 t("plain: badge hidden", st.badgeHidden === true);
 t("plain: bar hidden", st.barHidden === true);
 t("plain: hint hidden", st.hintHidden === true);
@@ -43,8 +45,11 @@ await page.evaluate(() => window.__harnessLoadAi());
 st = await page.evaluate(() => window.__harnessState());
 t("ai: wrap visible", st.wrapHidden === false);
 t("ai: mark button visible", st.btnHidden === false);
+t("ai: undo button visible", st.undoBtnHidden === false && /Αναίρεση AI \(5\)/.test(st.undoBtnText));
+t("ai: frame undo visible on needs frame", st.frameBtnHidden === false);
 t("ai: default filter needs", st.filterMode === "needs");
 t("ai: counts partition", st.counts && st.counts.ok === 3 && st.counts.needs === 2 && st.counts.relabel === 1 && st.counts.total === 6);
+t("ai: changeCount relabels+deletes", st.changeCount === 5);
 t("ai: filter buttons show counts", st.filterBtns.some((b) => b.mode === "needs" && /Προς έλεγχο \(2\)/.test(b.text) && b.active));
 t("ai: jumped to first needs", st.frame === "00002");
 t("ai: badge Έλεγχος", st.badgeText === "Έλεγχος" && st.badgeClass === "ai-review");
@@ -106,16 +111,17 @@ await page.evaluate(() => { window.loadNextImg(); window.loadNextImg(); });
 st = await page.evaluate(() => window.__harnessState());
 t("ai: all filter can leave auto_ok path", st.filterMode === "all");
 
-// Round-trip aiReview + aiOriginalLabel through storeAnnotationImg
+// Round-trip aiReview + aiOriginalLabel + aiDeleted through storeAnnotationImg
 await page.evaluate(() => window.__harnessLoadAi());
 const roundtrip = await page.evaluate(() => window.__harnessRoundtripAiReview());
-t("ai: store preserves aiReview", Array.isArray(roundtrip) && roundtrip.length === 3);
+t("ai: store preserves aiReview", Array.isArray(roundtrip.annotations) && roundtrip.annotations.length === 3);
 t("ai: store keeps ok/uncertain/relabel",
-	roundtrip.some((r) => r.aiReview === "ok") &&
-	roundtrip.some((r) => r.aiReview === "uncertain") &&
-	roundtrip.some((r) => r.aiReview === "relabel")
+	roundtrip.annotations.some((r) => r.aiReview === "ok") &&
+	roundtrip.annotations.some((r) => r.aiReview === "uncertain") &&
+	roundtrip.annotations.some((r) => r.aiReview === "relabel")
 );
-t("ai: store keeps aiOriginalLabel", roundtrip.some((r) => r.aiOriginalLabel === "Reebok|Shirt"));
+t("ai: store keeps aiOriginalLabel", roundtrip.annotations.some((r) => r.aiOriginalLabel === "Reebok|Shirt"));
+t("ai: store keeps aiDeleted", Array.isArray(roundtrip.aiDeleted) && roundtrip.aiDeleted.length === 1 && roundtrip.aiDeleted[0].brand === "Hero");
 
 // Bulk mark reviewed
 await page.click("#aiMarkOkBtn");
@@ -123,6 +129,60 @@ st = await page.evaluate(() => window.__harnessState());
 t("ai: bulk reviewed 3 auto_ok", st.reviewed.length === 3);
 t("ai: reviewed names are auto_ok", st.reviewed.every((n) => st.autoOk.includes(n) || ["00001", "00003", "00005"].includes(n)));
 await page.screenshot({ path: path.join(artifacts, "ai-review-bulk-marked.png") });
+
+// ---- Undo AI changes ----
+await page.evaluate(() => window.__harnessLoadAi());
+await page.evaluate(() => { imName = "00002"; imIndex = 1; loadImg(1); syncAiReviewUi(); });
+let snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("undo: initial changeCount 5", snap.changes === 5);
+t("undo: toolbar shows count", !snap.undoBtnHidden && /Αναίρεση AI \(5\)/.test(snap.undoBtnText));
+
+// 1) Current-frame undo: relabel + restore aiDeleted
+const frameN = await page.evaluate(() => annoAiUndoFrame("00002"));
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+st = await page.evaluate(() => window.__harnessState());
+t("undo: frame undoes 2 changes", frameN === 2);
+t("undo: frame restored Reebok label", snap.frames["00002"].annotations.some((a) => a.brand === "Reebok" && a.tpoint === "Shirt" && a.aiReview === "ok" && !a.aiOriginalLabel));
+t("undo: frame restored Hero from aiDeleted", snap.frames["00002"].annotations.some((a) => a.brand === "Hero" && a.tpoint === "Stumps"));
+t("undo: frame aiDeleted cleared", snap.frames["00002"].aiDeleted.length === 0);
+t("undo: uncertain kept after frame undo", snap.frames["00002"].annotations.some((a) => a.brand === "Nike" && a.aiReview === "uncertain"));
+t("undo: filter counts after frame undo", st.counts && st.counts.needs >= 1);
+t("undo: changeCount after frame", snap.changes === 3);
+await page.screenshot({ path: path.join(artifacts, "ai-undo-frame.png") });
+
+// 2) Bulk undo one Old→New pair, leave other pairs
+const pairN = await page.evaluate(() => annoAiUndoRelabelPair("OldBrand|Y", "NewBrand|Y"));
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("undo: pair undoes 1", pairN === 1);
+t("undo: OldBrand restored", snap.frames["00004"].annotations.some((a) => a.brand === "OldBrand" && a.tpoint === "Y" && a.aiReview === "ok"));
+t("undo: Castore pair untouched", snap.frames["00004"].annotations.some((a) => a.brand === "Castore" && a.tpoint === "Sleeve" && a.aiOriginalLabel === "Castore|Arm"));
+
+// 3) Bulk restore one deleted label, leave others
+const delN = await page.evaluate(() => annoAiUndoDeletedLabel("Other|Board"));
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("undo: deleted label restores 1", delN === 1);
+t("undo: Other|Board restored", snap.frames["00006"].annotations.some((a) => a.brand === "Other" && a.tpoint === "Board" && a.aiReview === "ok"));
+t("undo: 00006 aiDeleted cleared", snap.frames["00006"].aiDeleted.length === 0);
+t("undo: Castore still pending", snap.frames["00004"].annotations.some((a) => a.aiOriginalLabel === "Castore|Arm"));
+t("undo: changeCount before all", snap.changes === 1);
+
+// 4) Bulk undo ALL remaining AI changes
+await page.click("#aiUndoBtn");
+st = await page.evaluate(() => window.__harnessState());
+const modalOpen = await page.evaluate(() => {
+	const modal = document.getElementById("aiUndoModal");
+	return modal && !modal.hidden;
+});
+t("undo: modal opens", modalOpen === true);
+await page.screenshot({ path: path.join(artifacts, "ai-undo-modal.png") });
+await page.click("#aiUndoAllBtn");
+await page.click("#aiUndoConfirmYes");
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("undo: all cleared", snap.changes === 0);
+t("undo: Castore restored by undo-all", snap.frames["00004"].annotations.some((a) => a.brand === "Castore" && a.tpoint === "Arm" && a.aiReview === "ok"));
+t("undo: toolbar hidden when none left", snap.undoBtnHidden === true);
+t("undo: modal closed", snap.modalHidden === true);
+await page.screenshot({ path: path.join(artifacts, "ai-undo-all-done.png") });
 
 await browser.close();
 console.log("\n" + ok + " playwright assertions passed");
