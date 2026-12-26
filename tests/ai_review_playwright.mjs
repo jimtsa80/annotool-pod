@@ -48,9 +48,11 @@ t("ai: mark button visible", st.btnHidden === false);
 t("ai: undo button visible", st.undoBtnHidden === false && /Αναίρεση AI \(5\)/.test(st.undoBtnText));
 t("ai: frame undo visible on needs frame", st.frameBtnHidden === false);
 t("ai: default filter needs", st.filterMode === "needs");
-t("ai: counts partition", st.counts && st.counts.ok === 3 && st.counts.needs === 2 && st.counts.relabel === 1 && st.counts.total === 6);
+t("ai: counts partition 3-way", st.counts && st.counts.ok === 3 && st.counts.needs === 3 && st.counts.total === 6 && st.counts.relabel == null);
 t("ai: changeCount relabels+deletes", st.changeCount === 5);
-t("ai: filter buttons show counts", st.filterBtns.some((b) => b.mode === "needs" && /Προς έλεγχο \(2\)/.test(b.text) && b.active));
+t("ai: three filter buttons only", st.filterBtns.length === 3 && st.filterBtns.every((b) => ["all", "needs", "ok"].includes(b.mode)));
+t("ai: no Relabel filter button", !st.filterBtns.some((b) => b.mode === "relabel"));
+t("ai: filter buttons show counts", st.filterBtns.some((b) => b.mode === "needs" && /Προς έλεγχο \(3\)/.test(b.text) && b.active));
 t("ai: jumped to first needs", st.frame === "00002");
 t("ai: badge Έλεγχος", st.badgeText === "Έλεγχος" && st.badgeClass === "ai-review");
 t("ai: badge reason tooltip", /Mirra/.test(st.badgeTitle));
@@ -79,20 +81,19 @@ await page.click("#aiReasonHintToggle");
 st = await page.evaluate(() => window.__harnessState());
 t("ai: toggle shows hint again", st.hintHidden === false && st.hintPref === true);
 
-// Next within needs → 00006 (skips relabel-only 00004 and auto_ok)
+// Next within needs → 00004 (relabel-only now included under Προς έλεγχο)
+await page.evaluate(() => window.loadNextImg());
+st = await page.evaluate(() => window.__harnessState());
+t("ai: next needs -> 00004 relabel", st.frame === "00004");
+t("ai: badge Έλεγχος on relabel frame", st.badgeText === "Έλεγχος" && st.badgeClass === "ai-review");
+t("ai: dashed relabel outline", st.styles.some((s) => s.aiReview === "relabel" && s.dash === 2 && s.strokeColor === "#e6a100"));
+t("ai: hint shows relabel reason", /relabel #1/.test(st.hintText));
+await page.screenshot({ path: path.join(artifacts, "ai-review-relabel-under-needs.png") });
+
 await page.evaluate(() => window.loadNextImg());
 st = await page.evaluate(() => window.__harnessState());
 t("ai: next needs -> 00006", st.frame === "00006");
 t("ai: hint updates on nav", /uncertain #1/.test(st.hintText));
-
-// Relabel filter via segmented control click
-await page.click('.ai-filter-btn[data-ai-filter="relabel"]');
-st = await page.evaluate(() => window.__harnessState());
-t("ai: relabel filter lands on 00004", st.frame === "00004");
-t("ai: badge Relabel", st.badgeText === "Relabel" && st.badgeClass === "ai-relabel");
-t("ai: dashed relabel outline", st.styles.some((s) => s.aiReview === "relabel" && s.dash === 2 && s.strokeColor === "#e6a100"));
-t("ai: hint shows relabel reason", /relabel #1/.test(st.hintText));
-await page.screenshot({ path: path.join(artifacts, "ai-review-relabel.png") });
 
 // AI OK filter
 await page.click('.ai-filter-btn[data-ai-filter="ok"]');

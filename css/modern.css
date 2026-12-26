@@ -722,7 +722,6 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 }
 #frameAiStatus.ai-ok { background: #1f6b45; color: #e9fff3; }
 #frameAiStatus.ai-review { background: #a15c12; color: #fff4e5; }
-#frameAiStatus.ai-relabel { background: #6b5a12; color: #fff8d6; }
 #frameAiStatus[hidden] { display: none !important; }
 #aiReasonBar {
 	box-sizing: border-box;
@@ -841,10 +840,6 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 .ai-filter-btn[data-ai-filter="ok"].active {
 	background: rgba(31, 107, 69, 0.9);
 	color: #e9fff3;
-}
-.ai-filter-btn[data-ai-filter="relabel"].active {
-	background: rgba(107, 90, 18, 0.92);
-	color: #fff8d6;
 }
 #aiMarkOkBtn {
 	height: 22px;

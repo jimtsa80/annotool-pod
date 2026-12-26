@@ -740,38 +740,20 @@ function annoAiFrameAnnotations(name) {
 	return (entry && entry.annotations) ? entry.annotations : [];
 }
 
-/* Bucket for an AI-checked frame: "ok" | "relabel" | "needs" | "" (no AI).
-   Relabel = needs_review with only valid applied relabels.
-   Needs = every other needs_review frame. */
+/* Bucket for an AI-checked frame: "ok" | "needs" | "" (no AI).
+   All needs_review frames (relabel-only, mixed, uncertain, delete, missing, …)
+   share the single "needs" / Προς έλεγχο category. */
 function annoAiBucket(name) {
-	var meta, parts, i, kind, hasRelabel, hasOther, anns, r, review;
+	var meta;
 	meta = annoAiOf(name);
 	if (!meta || !meta.status) return "";
 	if (meta.status === "auto_ok") return "ok";
-	if (meta.status !== "needs_review") return "";
-	hasRelabel = false;
-	hasOther = false;
-	parts = annoAiSplitReasons(meta.reason);
-	for (i = 0; i < parts.length; i++) {
-		kind = annoAiReasonKind(parts[i]);
-		if (kind === "relabel") hasRelabel = true;
-		else if (kind) hasOther = true;
-	}
-	anns = annoAiFrameAnnotations(name);
-	for (i = 0; i < anns.length; i++) {
-		r = annoAiNormalizeReview(anns[i] && anns[i].aiReview);
-		if (!r || r === "ok") continue;
-		if (r === "relabel") hasRelabel = true;
-		else if (ANNO_AI_ACTION_REVIEWS[r]) hasOther = true;
-		else hasOther = true;
-	}
-	if (!hasRelabel && !hasOther) hasOther = true;
-	if (hasRelabel && !hasOther) return "relabel";
-	return "needs";
+	if (meta.status === "needs_review") return "needs";
+	return "";
 }
 
 function annoAiCounts() {
-	var seen = {}, name, meta, stem, bucket, needs = 0, relabel = 0, ok = 0, total = 0, i, key, keys;
+	var seen = {}, name, meta, stem, bucket, needs = 0, ok = 0, total = 0, i, key, keys;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices : null;
 	function add(nm) {
 		meta = annoAiOf(nm);
@@ -782,18 +764,17 @@ function annoAiCounts() {
 		total++;
 		bucket = annoAiBucket(nm);
 		if (bucket === "needs") needs++;
-		else if (bucket === "relabel") relabel++;
 		else if (bucket === "ok") ok++;
 	}
 	if (keys) {
 		for (i = 0; i < keys.length; i++) add(keys[i]);
-		return { needs: needs, relabel: relabel, ok: ok, total: total };
+		return { needs: needs, ok: ok, total: total };
 	}
 	for (key in annoAiByName) {
 		if (!Object.prototype.hasOwnProperty.call(annoAiByName, key)) continue;
 		add(key);
 	}
-	return { needs: needs, relabel: relabel, ok: ok, total: total };
+	return { needs: needs, ok: ok, total: total };
 }
 
 function annoAiAutoOkNames() {
@@ -816,7 +797,6 @@ function annoAiAutoOkNames() {
 
 var ANNO_AI_FILTER_ALL = "all";
 var ANNO_AI_FILTER_NEEDS = "needs";
-var ANNO_AI_FILTER_RELABEL = "relabel";
 var ANNO_AI_FILTER_OK = "ok";
 var annoAiFilterMode = ANNO_AI_FILTER_NEEDS;
 
@@ -826,8 +806,10 @@ function annoAiGetFilter() {
 
 function annoAiSetFilter(mode) {
 	mode = String(mode || "").trim();
+	/* Legacy "relabel" filter maps into unified Προς έλεγχο. */
+	if (mode === "relabel") mode = ANNO_AI_FILTER_NEEDS;
 	if (mode !== ANNO_AI_FILTER_ALL && mode !== ANNO_AI_FILTER_NEEDS &&
-		mode !== ANNO_AI_FILTER_RELABEL && mode !== ANNO_AI_FILTER_OK) {
+		mode !== ANNO_AI_FILTER_OK) {
 		mode = ANNO_AI_FILTER_NEEDS;
 	}
 	annoAiFilterMode = mode;
@@ -844,7 +826,6 @@ function framePassesAiFilter(name) {
 	if (mode === ANNO_AI_FILTER_ALL) return true;
 	bucket = annoAiBucket(name);
 	if (mode === ANNO_AI_FILTER_NEEDS) return bucket === "needs";
-	if (mode === ANNO_AI_FILTER_RELABEL) return bucket === "relabel";
 	if (mode === ANNO_AI_FILTER_OK) return bucket === "ok";
 	return true;
 }
@@ -1000,12 +981,6 @@ function paintFrameAiBadge() {
 		el.textContent = "AI OK";
 		el.title = "AI: auto_ok";
 		el.removeAttribute("data-reason");
-	} else if (bucket === "relabel") {
-		el.className = "ai-relabel";
-		el.textContent = "Relabel";
-		el.title = reason || "AI: relabel only";
-		if (reason) el.setAttribute("data-reason", reason);
-		else el.removeAttribute("data-reason");
 	} else {
 		el.className = "ai-review";
 		el.textContent = "Έλεγχος";
@@ -1026,17 +1001,20 @@ function syncAiReviewFilterButtons(counts) {
 	for (i = 0; i < btns.length; i++) {
 		btn = btns[i];
 		key = btn.getAttribute("data-ai-filter") || "";
+		/* Drop legacy Relabel button from older cached markup. */
+		if (key === "relabel") {
+			if (btn.parentNode) btn.parentNode.removeChild(btn);
+			continue;
+		}
 		btn.classList.toggle("active", key === mode);
 		n = "";
 		if (counts) {
 			if (key === "all") n = String(counts.total);
 			else if (key === "needs") n = String(counts.needs);
-			else if (key === "relabel") n = String(counts.relabel);
 			else if (key === "ok") n = String(counts.ok);
 		}
 		if (key === "all") label = "Όλα";
 		else if (key === "needs") label = "Προς έλεγχο";
-		else if (key === "relabel") label = "Relabel";
 		else if (key === "ok") label = "AI OK";
 		else label = key;
 		btn.textContent = n ? (label + " (" + n + ")") : label;
@@ -3814,8 +3792,7 @@ function noComboNoty() {
     var text, mode;
     if (annoAiFilterEnabled() && !chosen) {
         mode = annoAiGetFilter();
-        if (mode === ANNO_AI_FILTER_RELABEL) text = "δεν υπάρχει άλλη εικόνα Relabel";
-        else if (mode === ANNO_AI_FILTER_OK) text = "δεν υπάρχει άλλη εικόνα AI OK";
+        if (mode === ANNO_AI_FILTER_OK) text = "δεν υπάρχει άλλη εικόνα AI OK";
         else text = "δεν υπάρχει άλλη εικόνα προς έλεγχο";
     }
     else if (chosen && chosen.length) text = "δεν υπάρχει άλλη εικόνα με αυτούς τους συνδυασμούς";

@@ -32,17 +32,18 @@ const exportsSrc = read("js/exports.js");
 const css = read("css/modern.css");
 
 /* ---- UI markup & cache bust ---- */
-t("ai review filter in index.html", /id="aiReviewFilter"/.test(html) && /Προς έλεγχο/.test(html) && /data-ai-filter="relabel"/.test(html));
+t("ai review filter in index.html", /id="aiReviewFilter"/.test(html) && /Προς έλεγχο/.test(html) && /data-ai-filter="needs"/.test(html) && /data-ai-filter="ok"/.test(html));
+t("ai review filter has no Relabel button", !/data-ai-filter="relabel"/.test(html));
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v54", /webannotool\.js\?v=54/.test(html));
+t("webannotool cache bust v55", /webannotool\.js\?v=55/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v49", /modern\.css\?v=49/.test(html));
+t("modern.css cache bust v50", /modern\.css\?v=50/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
 t("ai frame box list in index.html", /id="aiFrameBoxList"/.test(html));
-t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css) && /\.ai-relabel/.test(css));
+t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css) && !/\.ai-relabel/.test(css));
 t("aiReasonHint styles above canvas", /#aiReasonBar/.test(css) && /#aiReasonHint/.test(css) && /#aiReasonHintToggle/.test(css) && /text-overflow:\s*ellipsis/.test(css));
 t("hint strip is single-line", /#aiReasonHint[\s\S]*white-space:\s*nowrap/.test(css));
 t("hint bar is not absolute overlay", !/#aiReasonHint\s*\{[^}]*position:\s*absolute/.test(css));
@@ -212,7 +213,7 @@ t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src)
 	documentStub._bar.appendChild(documentStub._hint);
 	documentStub._filter = documentStub.createElement("span");
 	documentStub._filter.id = "aiReviewFilter";
-	documentStub._filter._btns = ["all", "needs", "relabel", "ok"].map((mode) => {
+	documentStub._filter._btns = ["all", "needs", "ok"].map((mode) => {
 		const b = documentStub.createElement("button");
 		b.getAttribute = (k) => (k === "data-ai-filter" ? mode : "");
 		b.setAttribute("data-ai-filter", mode);
@@ -329,26 +330,27 @@ t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src)
 
 	t("bucket auto_ok", annoAiBucket("00001") === "ok");
 	t("bucket mixed needs (relabel+missing)", annoAiBucket("00002") === "needs");
-	t("bucket pure relabel", annoAiBucket("00004") === "relabel");
+	t("bucket pure relabel is needs", annoAiBucket("00004") === "needs");
 	t("bucket pure uncertain", annoAiBucket("00006") === "needs");
 	t("bucket plain empty", annoAiBucket("00005") === "");
 
 	const counts = annoAiCounts();
-	t("counts partition", counts.ok === 2 && counts.needs === 2 && counts.relabel === 1 && counts.total === 5);
-	t("counts mutually exclusive", counts.ok + counts.needs + counts.relabel === counts.total);
+	t("counts partition 3-way", counts.ok === 2 && counts.needs === 3 && counts.total === 5 && counts.relabel == null);
+	t("counts mutually exclusive", counts.ok + counts.needs === counts.total);
 
 	annoAiSetFilter("needs");
 	t("filter needs enabled", annoAiFilterEnabled() && annoAiGetFilter() === "needs");
 	t("filter needs skips auto_ok", framePassesAiFilter("00001") === false);
-	t("filter needs keeps needs", framePassesAiFilter("00002") === true);
-	t("filter needs skips relabel-only", framePassesAiFilter("00004") === false);
+	t("filter needs keeps mixed", framePassesAiFilter("00002") === true);
+	t("filter needs keeps relabel-only", framePassesAiFilter("00004") === true);
 	t("filter needs keeps uncertain", framePassesAiFilter("00006") === true);
 	t("filter needs skips plain", framePassesAiFilter("00005") === false);
 
 	annoAiSetFilter("relabel");
-	t("filter relabel keeps pure relabel", framePassesAiFilter("00004") === true);
-	t("filter relabel skips mixed", framePassesAiFilter("00002") === false);
-	t("filter relabel skips ok", framePassesAiFilter("00001") === false);
+	t("legacy relabel filter maps to needs", annoAiGetFilter() === "needs");
+	t("legacy relabel keeps pure relabel under needs", framePassesAiFilter("00004") === true);
+	t("legacy relabel keeps mixed under needs", framePassesAiFilter("00002") === true);
+	t("legacy relabel skips ok", framePassesAiFilter("00001") === false);
 
 	annoAiSetFilter("ok");
 	t("filter ok keeps auto_ok", framePassesAiFilter("00001") === true && framePassesAiFilter("00003") === true);
@@ -426,7 +428,7 @@ t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src)
 
 	sandbox.imName = "00004";
 	paintFrameAiBadge();
-	t("badge Relabel on pure relabel", documentStub._badge.textContent === "Relabel" && documentStub._badge.className === "ai-relabel");
+	t("badge Έλεγχος on pure relabel", documentStub._badge.textContent === "Έλεγχος" && documentStub._badge.className === "ai-review");
 
 	sandbox.imName = "00001";
 	paintFrameAiBadge();
@@ -633,12 +635,12 @@ t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src)
 	t("first needs is 00002", sandbox.firstComboIndex() === 1);
 	t("last needs is 00006", sandbox.lastComboIndex() === 5);
 	t("seek next needs 0 -> 1", sandbox.seekCombo(0, 1) === 1);
-	t("seek next needs 1 -> 5", sandbox.seekCombo(1, 1) === 5);
-	t("seek next needs skips relabel", sandbox.seekCombo(1, 1) !== 3);
+	t("seek next needs includes relabel 1 -> 3", sandbox.seekCombo(1, 1) === 3);
+	t("seek next needs after relabel 3 -> 5", sandbox.seekCombo(3, 1) === 5);
 
 	sandbox.annoAiSetFilter("relabel");
-	t("first relabel is 00004", sandbox.firstComboIndex() === 3);
-	t("last relabel is 00004", sandbox.lastComboIndex() === 3);
+	t("legacy relabel seek maps to needs first", sandbox.firstComboIndex() === 1);
+	t("legacy relabel seek visits pure relabel", sandbox.seekCombo(1, 1) === 3);
 
 	sandbox.annoAiSetFilter("ok");
 	t("first ok is 00001", sandbox.firstComboIndex() === 0);
