@@ -296,6 +296,7 @@
 		if (box) box.checked = on;
 		if (label) label.classList.toggle("on", on);
 		document.body.classList.toggle("anno-no-training", on);
+		if (typeof syncAiReviewUi === "function") syncAiReviewUi();
 	}
 
 	function bind() {

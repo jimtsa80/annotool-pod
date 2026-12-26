@@ -147,6 +147,7 @@ function deliveryPayload() {
     payload.images = imagesForOpenFolder(payload.images);
     if (mergeOnExportEnabled()) payload.images = imagesForDelivery(payload.images);
     stripLockFlags(payload.images);
+    if (typeof annoAiAttachAll === "function") annoAiAttachAll(payload.images);
     return payload;
 }
 
@@ -232,6 +233,7 @@ function saveClusterJson(name, stamp, images) {
     payload.images = images || imagesForCluster(name);
     if (mergeOnExportEnabled()) payload.images = imagesForDelivery(payload.images);
     stripLockFlags(payload.images);
+    if (typeof annoAiAttachAll === "function") annoAiAttachAll(payload.images);
     payload.prefs = JSON.parse(JSON.stringify(prefs));
     payload.prefs.projectName = name;
     saveAs(new Blob([JSON.stringify(payload)], { type: "application/json" }), exportBase(name, stamp) + ".json");

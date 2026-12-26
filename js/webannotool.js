@@ -53,6 +53,10 @@ allAnnotations = {
 	currentImage: "",
 	presets: presets
 },
+/* Per-frame AI review meta from imported JSONs (aiStatus / aiReason).
+   Kept in a side map so storeAnnotationImg rebuilds cannot drop it, and
+   re-attached onto image entries for export round-trips. */
+annoAiByName = {},
 ctrlPressed = !1,
 autosaveTimer, autosaveInterval = 60000,
 imReadFlag = !1,
@@ -526,10 +530,282 @@ function checkLoadLocalStorage() {
             if (prefs && prefs.AnnotatorName) document.getElementById("AnnotatorName").innerHTML = prefs.AnnotatorName;
             if (typeof paintSavedBrands === "function") paintSavedBrands();
             resetGUIAnnoInfo();
+            annoAiClear();
+            annoAiIngestImages(allAnnotations.images);
+            if (typeof syncAiReviewUi === "function") syncAiReviewUi();
         }
     } catch (e) {}
     if (window.AnnoSync && AnnoSync.noteHydrated) AnnoSync.noteHydrated();
 }
+
+function annoAiNormalizeStatus(status) {
+	status = String(status || "").trim();
+	if (status === "auto_ok" || status === "needs_review") return status;
+	return "";
+}
+
+function annoAiClear() {
+	annoAiByName = {};
+}
+
+function annoAiRemember(name, status, reason) {
+	var st = annoAiNormalizeStatus(status), stem;
+	if (!name || !st) return;
+	annoAiByName[name] = { status: st, reason: reason ? String(reason) : "" };
+	stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
+	if (stem && stem !== name && !annoAiByName[stem]) {
+		annoAiByName[stem] = { status: st, reason: reason ? String(reason) : "" };
+	}
+}
+
+function annoAiOf(name) {
+	var stem, key, hits, dir;
+	if (!name) return null;
+	if (annoAiByName[name]) return annoAiByName[name];
+	stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
+	if (stem && annoAiByName[stem]) return annoAiByName[stem];
+	hits = [];
+	for (key in annoAiByName) {
+		if (!Object.prototype.hasOwnProperty.call(annoAiByName, key)) continue;
+		if ((typeof imageStem === "function" ? imageStem(key) : String(key).split("/").pop()) === stem) {
+			hits.push(annoAiByName[key]);
+		}
+	}
+	if (hits.length === 1) return hits[0];
+	if (hits.length > 1 && typeof imageDir === "function") {
+		dir = imageDir(name);
+		for (key in annoAiByName) {
+			if (!Object.prototype.hasOwnProperty.call(annoAiByName, key)) continue;
+			if (imageDir(key) === dir && imageStem(key) === stem) return annoAiByName[key];
+		}
+	}
+	return null;
+}
+
+function annoAiIngestImages(images) {
+	var name, img, st;
+	images = images || {};
+	for (name in images) {
+		if (!Object.prototype.hasOwnProperty.call(images, name) || !images[name]) continue;
+		img = images[name];
+		st = annoAiNormalizeStatus(img.aiStatus);
+		if (!st) continue;
+		annoAiRemember(name, st, img.aiReason || "");
+		if (img.imageName && img.imageName !== name) annoAiRemember(img.imageName, st, img.aiReason || "");
+	}
+}
+
+function annoAiApplyToEntry(entry, name) {
+	var meta;
+	if (!entry) return entry;
+	meta = annoAiOf(name) || (entry.aiStatus ? { status: annoAiNormalizeStatus(entry.aiStatus), reason: entry.aiReason || "" } : null);
+	if (!meta || !meta.status) {
+		delete entry.aiStatus;
+		delete entry.aiReason;
+		return entry;
+	}
+	entry.aiStatus = meta.status;
+	if (meta.reason) entry.aiReason = meta.reason;
+	else delete entry.aiReason;
+	return entry;
+}
+
+function annoAiAttachAll(images) {
+	var name;
+	images = images || {};
+	for (name in images) {
+		if (!Object.prototype.hasOwnProperty.call(images, name) || !images[name]) continue;
+		annoAiApplyToEntry(images[name], name);
+	}
+	return images;
+}
+
+function annoAiHasAny() {
+	var k;
+	for (k in annoAiByName) if (Object.prototype.hasOwnProperty.call(annoAiByName, k)) return true;
+	return false;
+}
+
+function annoAiCounts() {
+	var seen = {}, name, meta, stem, needs = 0, total = 0, i, key, keys;
+	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices : null;
+	if (keys) {
+		for (i = 0; i < keys.length; i++) {
+			name = keys[i];
+			meta = annoAiOf(name);
+			if (!meta) continue;
+			stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
+			if (seen[stem]) continue;
+			seen[stem] = 1;
+			total++;
+			if (meta.status === "needs_review") needs++;
+		}
+		return { needs: needs, total: total };
+	}
+	for (key in annoAiByName) {
+		if (!Object.prototype.hasOwnProperty.call(annoAiByName, key)) continue;
+		stem = (typeof imageStem === "function") ? imageStem(key) : String(key).split("/").pop();
+		if (seen[stem]) continue;
+		seen[stem] = 1;
+		total++;
+		if (annoAiByName[key].status === "needs_review") needs++;
+	}
+	return { needs: needs, total: total };
+}
+
+function annoAiAutoOkNames() {
+	var out = [], seen = {}, i, name, meta, stem, keys;
+	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
+	if (!keys.length) {
+		for (name in annoAiByName) if (Object.prototype.hasOwnProperty.call(annoAiByName, name)) keys.push(name);
+	}
+	for (i = 0; i < keys.length; i++) {
+		name = keys[i];
+		meta = annoAiOf(name);
+		if (!meta || meta.status !== "auto_ok") continue;
+		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
+		if (seen[stem]) continue;
+		seen[stem] = 1;
+		out.push(name);
+	}
+	return out;
+}
+
+function annoAiFilterEnabled() {
+	var box = document.getElementById("aiReviewOnly");
+	return !!(box && box.checked && annoAiHasAny());
+}
+
+function framePassesAiFilter(name) {
+	var meta;
+	if (!annoAiFilterEnabled()) return true;
+	meta = annoAiOf(name);
+	return !!(meta && meta.status === "needs_review");
+}
+
+function paintFrameAiBadge() {
+	var el = document.getElementById("frameAiStatus");
+	var box, meta, reason;
+	if (!el) {
+		box = document.getElementById("box");
+		if (!box) return;
+		el = document.createElement("div");
+		el.id = "frameAiStatus";
+		el.hidden = true;
+		box.appendChild(el);
+	}
+	meta = (typeof imName !== "undefined" && imName) ? annoAiOf(imName) : null;
+	if (!meta || !meta.status) {
+		el.hidden = true;
+		el.textContent = "";
+		el.removeAttribute("title");
+		el.className = "";
+		return;
+	}
+	el.hidden = false;
+	el.className = meta.status === "auto_ok" ? "ai-ok" : "ai-review";
+	el.textContent = meta.status === "auto_ok" ? "AI OK" : "Έλεγχος";
+	reason = meta.reason || "";
+	if (meta.status === "needs_review" && reason) {
+		el.title = reason;
+		el.textContent = "Έλεγχος";
+		el.setAttribute("data-reason", reason);
+	} else {
+		el.title = meta.status === "auto_ok" ? "AI: auto_ok" : "AI: needs_review";
+		el.removeAttribute("data-reason");
+	}
+}
+
+function syncAiReviewUi() {
+	var wrap = document.getElementById("aiReviewWrap");
+	var box = document.getElementById("aiReviewOnly");
+	var label = document.getElementById("aiReviewOnlyLabel");
+	var btn = document.getElementById("aiMarkOkBtn");
+	var counts, has, noTrain;
+	has = annoAiHasAny();
+	counts = annoAiCounts();
+	if (wrap) wrap.hidden = !has;
+	if (btn) {
+		noTrain = window.AnnoNoTraining && AnnoNoTraining();
+		btn.hidden = !has;
+		btn.disabled = !!noTrain;
+		btn.title = noTrain
+			? "Δεν διαθέσιμο με «Χωρίς εκπαίδευση»"
+			: "Στέλνει όλα τα auto_ok καρέ ως reviewed στον trainer";
+	}
+	if (label && counts) {
+		label.textContent = has
+			? ("Μόνο προς έλεγχο (" + counts.needs + "/" + counts.total + ")")
+			: "Μόνο προς έλεγχο";
+	}
+	paintFrameAiBadge();
+}
+
+function jumpToAiFilteredIfNeeded() {
+	var idx;
+	if (!annoAiFilterEnabled() || !(brd && brd.renderer) || imReadFlag) return;
+	if (typeof imName === "undefined" || !imName) return;
+	if (framePassesAiFilter(imName)) return;
+	idx = firstComboIndex();
+	if (idx < 0 || idx === imIndex) return;
+	imReadFlag = !0;
+	loadImg(idx);
+}
+
+function bindAiReviewUi() {
+	var box = document.getElementById("aiReviewOnly");
+	var btn = document.getElementById("aiMarkOkBtn");
+	if (box && !box._aiBound) {
+		box.checked = true;
+		box.addEventListener("change", function () {
+			syncAiReviewUi();
+			if (box.checked) jumpToAiFilteredIfNeeded();
+		});
+		box._aiBound = true;
+	}
+	if (btn && !btn._aiBound) {
+		btn.addEventListener("click", function () {
+			var names, n;
+			if (window.AnnoNoTraining && AnnoNoTraining()) {
+				new Noty({ type: "warning", theme: "mint", layout: "topRight", text: "ενεργό «Χωρίς εκπαίδευση»", timeout: 1600 }).show();
+				return;
+			}
+			names = annoAiAutoOkNames();
+			n = names.length;
+			if (!n) {
+				new Noty({ type: "warning", theme: "mint", layout: "topRight", text: "δεν υπάρχουν auto_ok καρέ", timeout: 1600 }).show();
+				return;
+			}
+			if (window.AnnoSync && AnnoSync.markReviewed) {
+				AnnoSync.markReviewed(names);
+			} else {
+				new Noty({ type: "warning", theme: "mint", layout: "topRight", text: "σύνδεσε Ζωντανά ή Server για sync", timeout: 2000 }).show();
+				return;
+			}
+			new Noty({ type: "success", theme: "mint", layout: "topRight", text: "AI OK → reviewed: " + n, timeout: 2000 }).show();
+		});
+		btn._aiBound = true;
+	}
+	syncAiReviewUi();
+}
+
+window.AnnoAi = {
+	clear: annoAiClear,
+	ingest: annoAiIngestImages,
+	of: annoAiOf,
+	hasAny: annoAiHasAny,
+	counts: annoAiCounts,
+	autoOkNames: annoAiAutoOkNames,
+	filterEnabled: annoAiFilterEnabled,
+	passes: framePassesAiFilter,
+	attach: annoAiAttachAll,
+	apply: annoAiApplyToEntry,
+	syncUi: syncAiReviewUi,
+	paintBadge: paintFrameAiBadge,
+	jumpIfNeeded: jumpToAiFilteredIfNeeded
+};
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindAiReviewUi);
+else bindAiReviewUi();
 
 function uniqueArr(list) {
     var result = [];
@@ -1638,6 +1914,7 @@ function afterChangeImg() {
 	if (fromSticky) carryStickyBoxes(fromSticky);
 	if (window.AnnoBoxLink && AnnoBoxLink.schedule) AnnoBoxLink.schedule();
 	if ( prevopen==true ) {	preview(); }
+	paintFrameAiBadge();
 }
 
 function loadAnnFiles() {}
@@ -1653,12 +1930,19 @@ function annotationIdentity(ann) {
 
 function mergeAnnotationPayload(data) {
     if (!data || !data.images) return;
+    annoAiIngestImages(data.images);
     for (var name in data.images) {
         if (!data.images.hasOwnProperty(name)) continue;
-        var incoming = data.images[name].annotations || [];
-        if (!incoming.length) continue;
+        var frame = data.images[name] || {};
+        var incoming = frame.annotations || [];
+        var st = annoAiNormalizeStatus(frame.aiStatus);
+        if (!incoming.length) {
+            if (st) annoAiRemember(name, st, frame.aiReason || "");
+            continue;
+        }
         if (!allAnnotations.images[name] || !allAnnotations.images[name].annotations) {
             allAnnotations.images[name] = data.images[name];
+            if (st) annoAiApplyToEntry(allAnnotations.images[name], name);
             continue
         }
         var existing = allAnnotations.images[name].annotations, seen = {}, i, id;
@@ -1668,6 +1952,11 @@ function mergeAnnotationPayload(data) {
             if (seen[id]) continue;
             existing.push(incoming[i]);
             seen[id] = 1
+        }
+        if (st) {
+            allAnnotations.images[name].aiStatus = st;
+            if (frame.aiReason) allAnnotations.images[name].aiReason = frame.aiReason;
+            annoAiRemember(name, st, frame.aiReason || "");
         }
     }
     if (data.presets && allAnnotations.presets) {
@@ -1700,6 +1989,8 @@ function loadAnnotations() {
                 allAnnotations = parsed[i];
                 if (!allAnnotations.images) allAnnotations.images = {};
                 if (!allAnnotations.presets) allAnnotations.presets = presets;
+                annoAiClear();
+                annoAiIngestImages(allAnnotations.images);
                 if (parsed[i].currentImage) lastCurrent = parsed[i].currentImage;
                 parsed[i] = null;
                 break
@@ -1717,6 +2008,9 @@ function loadAnnotations() {
         input.value = "";
         if (window.AnnoLive && AnnoLive.clearExposurePlan) AnnoLive.clearExposurePlan();
         if (window.AnnoLive) AnnoLive.refresh();
+        var aiBox = document.getElementById("aiReviewOnly");
+        if (aiBox && annoAiHasAny()) aiBox.checked = true;
+        syncAiReviewUi();
         new Noty({ type: "success", theme: "mint", layout: "topRight", text: "μπήκαν " + ok + " json", timeout: 1600 }).show();
         if (!(brd && brd.renderer)) return;
         idx = typeof imIndices !== "undefined" ? imIndices.indexOf(lastCurrent) : -1;
@@ -1726,6 +2020,7 @@ function loadAnnotations() {
             imReadFlag = !0;
             loadImg(idx)
         }
+        jumpToAiFilteredIfNeeded();
     }
     for (var f = 0; f < files.length; f++) {
         (function (file, index) {
@@ -1803,6 +2098,8 @@ var allAnnotationsDirty = true;
 function storeAnnotationImg() {
     if (void 0 === imName) return !1;
     var t0 = performance.now();
+    var prev = allAnnotations.images[imName];
+    var prevAi = annoAiOf(imName) || (prev && prev.aiStatus ? { status: annoAiNormalizeStatus(prev.aiStatus), reason: prev.aiReason || "" } : null);
     var a = {};
     a.imageName = imName;
     a.imageIndex = imIndex;
@@ -1848,6 +2145,11 @@ function storeAnnotationImg() {
 			if (obj.annotation.suggest_box) d.suggest_box = obj.annotation.suggest_box;
 			a.annotations.push(d);
 		}
+	}
+	if (prevAi && prevAi.status) {
+		a.aiStatus = prevAi.status;
+		if (prevAi.reason) a.aiReason = prevAi.reason;
+		annoAiRemember(imName, prevAi.status, prevAi.reason || "");
 	}
 	if( a.annotations.length ){
 		allAnnotations.images[imName] = a
@@ -1954,14 +2256,21 @@ function imageHasAnyCombo(name, combos) {
     return false;
 }
 
+function framePassesNavFilters(name, combos) {
+    if (combos && !imageHasAnyCombo(name, combos)) return false;
+    if (!framePassesAiFilter(name)) return false;
+    return true;
+}
+
 function seekCombo(fromIndex, dir) {
-    var combos = activeNavCombos(), step = dir < 0 ? -1 : 1, i;
-    if (!combos) {
+    var combos = activeNavCombos(), step = dir < 0 ? -1 : 1, i, aiOnly;
+    aiOnly = annoAiFilterEnabled();
+    if (!combos && !aiOnly) {
         i = fromIndex + step;
         return i < 0 || i >= imIndices.length ? -1 : i
     }
     for (i = fromIndex + step; i >= 0 && i < imIndices.length; i += step) {
-        if (imageHasAnyCombo(imIndices[i], combos)) return i
+        if (framePassesNavFilters(imIndices[i], combos)) return i
     }
     return -1
 }
@@ -1978,26 +2287,36 @@ function seekComboSteps(fromIndex, dir, count) {
 }
 
 function firstComboIndex() {
-    var combos = activeNavCombos(), i;
-    if (!combos) return imIndices.length ? 0 : -1;
-    for (i = 0; i < imIndices.length; i++) if (imageHasAnyCombo(imIndices[i], combos)) return i;
+    var combos = activeNavCombos(), i, aiOnly;
+    aiOnly = annoAiFilterEnabled();
+    if (!combos && !aiOnly) return imIndices.length ? 0 : -1;
+    for (i = 0; i < imIndices.length; i++) if (framePassesNavFilters(imIndices[i], combos)) return i;
     return -1
 }
 
 function lastComboIndex() {
-    var combos = activeNavCombos(), i;
-    if (!combos) return imIndices.length - 1;
-    for (i = imIndices.length - 1; i >= 0; i--) if (imageHasAnyCombo(imIndices[i], combos)) return i;
+    var combos = activeNavCombos(), i, aiOnly;
+    aiOnly = annoAiFilterEnabled();
+    if (!combos && !aiOnly) return imIndices.length - 1;
+    for (i = imIndices.length - 1; i >= 0; i--) if (framePassesNavFilters(imIndices[i], combos)) return i;
     return -1
+}
+
+function navFilterActive() {
+    return !!(activeNavCombos() || annoAiFilterEnabled());
 }
 
 function noComboNoty() {
     var chosen = activeNavCombos();
+    var text;
+    if (annoAiFilterEnabled() && !chosen) text = "δεν υπάρχει άλλη εικόνα προς έλεγχο";
+    else if (chosen && chosen.length) text = "δεν υπάρχει άλλη εικόνα με αυτούς τους συνδυασμούς";
+    else text = "δεν υπάρχει άλλη εικόνα με αυτόν τον συνδυασμό";
     new Noty({
         type: "warning",
         theme: "mint",
         layout: "topRight",
-        text: chosen && chosen.length ? "δεν υπάρχει άλλη εικόνα με αυτούς τους συνδυασμούς" : "δεν υπάρχει άλλη εικόνα με αυτόν τον συνδυασμό",
+        text: text,
         timeout: 1400
     }).show()
 }
@@ -2032,7 +2351,7 @@ function syncCarryToggle() {
 function loadNextImg() {
     if (!(brd && brd.renderer) || imReadFlag) return !1;
     var a = seekCombo(imIndex, 1);
-    if (a < 0) return activeNavCombos() ? noComboNoty() : !1;
+    if (a < 0) return navFilterActive() ? noComboNoty() : !1;
     carryStickyFrom = carryBoxesOn() ? (imName || "") : "";
     imReadFlag = !0;
     loadImg(a);
@@ -2088,7 +2407,7 @@ function loadNext10Img() {
 function loadPrevImg() {
     if (!(brd && brd.renderer) || imReadFlag) return !1;
     var a = seekCombo(imIndex, -1);
-    if (a < 0) return activeNavCombos() ? noComboNoty() : !1;
+    if (a < 0) return navFilterActive() ? noComboNoty() : !1;
     imReadFlag = !0;
     loadImg(a)
 }
@@ -2104,7 +2423,7 @@ function loadPrev10Img() {
 function loadFirstImg() {
     if (!(brd && brd.renderer) || imReadFlag || !imIndices.length) return !1;
     var idx = firstComboIndex();
-    if (idx < 0) return activeNavCombos() ? noComboNoty() : !1;
+    if (idx < 0) return navFilterActive() ? noComboNoty() : !1;
     if (idx === imIndex) return !1;
     imReadFlag = !0;
     loadImg(idx)
@@ -2113,7 +2432,7 @@ function loadFirstImg() {
 function loadLastImg() {
     if (!(brd && brd.renderer) || imReadFlag || !imIndices.length) return !1;
     var last = lastComboIndex();
-    if (last < 0) return activeNavCombos() ? noComboNoty() : !1;
+    if (last < 0) return navFilterActive() ? noComboNoty() : !1;
     if (last === imIndex) return !1;
     imReadFlag = !0;
     loadImg(last)

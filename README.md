@@ -114,7 +114,23 @@ Same shape `predict_to_json.py` writes (a normal annotool JSON). Drop that scrip
 
 Each annotation is `startPoint`, `diagPoint`, `group`, `brand`, `tpoint`, `hits`, in the canvas given by that image's `width` and `height`. `confidence` (or `conf`) is optional and is only shown on the suggestion. Image keys are filename stems, matching `imageName`.
 
-When the annotator lands on a frame that has no boxes yet, each predicted annotation is drawn as its own suggestion. If the file has a `project` field and it is not the open folder, those boxes are ignored. A prediction key that is not in the open folder's loaded image list is ignored as well, even when the file's `project` already names this folder. If none of the keys are in that list, the file is treated as foreign: nothing is drawn, and the prepare banner keeps saying that predictions are on the way. **Όχι** does not record a rejection for an image that is not in the open folder. Switching folders clears suggestions from the previous one. Two rows with the same brand and location stay two boxes (`hits` kept from each row, usually 1). Nothing is written over a frame that already has annotations. **Όλες** accepts every suggestion, **Ναι** accepts one, **Όχι** or **Καμία** rejects. Drag a box, then accept it. Accepted boxes become normal annotations.
+When the annotator lands on a frame that has no boxes yet, each predicted annotation is drawn as its own suggestion. If the file has a `project` field and it is not the open folder, those boxes are ignored. A prediction key that is not in the open folder's loaded image list is ignored as well, even when the file's `project` already names this folder. If none of the keys are in that list, the file is treated as foreign: nothing is drawn, and the prepare banner keeps saying that predictions are on the way. **Όχι** does not record a rejection for an image that is not in the open folder. Switching folders clears suggestions from the previous one. Two rows with the same brand and location stay two boxes (`hits` kept from each row, usually 1). Nothing is written over a frame that already has annotations. Frames that arrived from an AI-reviewed JSON (`aiStatus` on the image entry) also skip live predictions, so boxes are not duplicated. **Όλες** accepts every suggestion, **Ναι** accepts one, **Όχι** or **Καμία** rejects. Drag a box, then accept it. Accepted boxes become normal annotations.
+
+## AI-reviewed annotation JSON
+
+An upstream AI pipeline may add two optional fields on each `images[imageName]` entry:
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `aiStatus` | `auto_ok` or `needs_review` | Whether the frame still needs a human look |
+| `aiReason` | short string (optional) | Why it needs review (shown on the badge tooltip) |
+
+Normal JSONs without these fields behave exactly as before. After import:
+
+- **Μόνο προς έλεγχο (X/Y)** appears next to Next/Prev (checked by default). While checked, Next/Prev and A/S skip `auto_ok` and only stop on `needs_review`. Uncheck to walk every frame.
+- The open frame shows a compact **AI OK** (green) or **Έλεγχος** (amber) badge when it has `aiStatus`.
+- **Όλα AI OK → reviewed** (Export row) marks every `auto_ok` frame as `reviewed` and flushes the live file so the trainer receives them without stepping through each one. Disabled under **Χωρίς εκπαίδευση**.
+- JSON / json+csv exports still include every annotated frame (`auto_ok` and `needs_review`); the filter only affects navigation.
 
 **αυτόματη αποδοχή** sits next to **συγχώνευση**, on by default, and is remembered in this browser (`annotool.autoAccept`). While it is on, leaving a frame with Next, Prev, S, or A accepts every suggestion that is still pending, the same as pressing **Ναι** on each one. Those boxes are normal annotations after that: they are in the live file and in the delivery export. A box already rejected or deleted stays in `rejected` and is not accepted. Shift+S skips the frame: nothing is accepted, and the frame is not added to `reviewed`. Uncheck the box to leave pending suggestions untouched. **Μεταφορά** still copies every box on the frame, including ones just accepted, onto the next frame when that toggle is on.
 

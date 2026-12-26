@@ -323,6 +323,8 @@ function initProject() {
         currentImage: "",
         presets: presets
     },
+	typeof annoAiClear === "function" && annoAiClear(),
+	typeof syncAiReviewUi === "function" && syncAiReviewUi(),
 	clearProjectPrefsSelection(), 
 	clearProjectFolderSelection(), 
 	localStorage.allAnnotations = "",

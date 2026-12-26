@@ -539,6 +539,7 @@
 			if (typeof presets !== "undefined") presets = allAnnotations.presets;
 			if (typeof invalidateFrameImageIndex === "function") invalidateFrameImageIndex();
 			if (typeof allAnnotationsDirty !== "undefined") allAnnotationsDirty = true;
+			if (typeof syncAiReviewUi === "function") syncAiReviewUi();
 			return;
 		}
 		allAnnotations.images = snap.images || {};
@@ -550,6 +551,8 @@
 		}
 		if (typeof invalidateFrameImageIndex === "function") invalidateFrameImageIndex();
 		if (typeof allAnnotationsDirty !== "undefined") allAnnotationsDirty = true;
+		if (typeof annoAiIngestImages === "function") annoAiIngestImages(allAnnotations.images);
+		if (typeof syncAiReviewUi === "function") syncAiReviewUi();
 	}
 
 	function rememberProject() {
@@ -607,6 +610,28 @@
 		if (reviewed.indexOf(name) === -1) reviewed.push(name);
 		navReviews++;
 		scheduleSaveReviewed();
+	}
+
+	function markReviewedMany(names) {
+		var i, name, added = 0, cur;
+		ensureReviewed();
+		names = names || [];
+		cur = (typeof imName !== "undefined" && imName) ? imName : "";
+		for (i = 0; i < names.length; i++) {
+			name = names[i];
+			if (!name) continue;
+			if (cur && (name === cur || ((typeof imageStem === "function") && imageStem(name) === imageStem(cur)))) continue;
+			if (reviewed.indexOf(name) === -1) {
+				reviewed.push(name);
+				added++;
+			}
+		}
+		if (added) {
+			navReviews += added;
+			scheduleSaveReviewed();
+			return flush(true).then(function (ok) { return { added: added, ok: ok !== false }; });
+		}
+		return Promise.resolve({ added: 0, ok: true });
 	}
 
 	function removeReviewed(name) {
@@ -1865,6 +1890,8 @@
 		try { allAnnotations.images = JSON.parse(JSON.stringify(images)); } catch (e) {}
 		if (typeof invalidateFrameImageIndex === "function") invalidateFrameImageIndex();
 		if (typeof allAnnotationsDirty !== "undefined") allAnnotationsDirty = true;
+		if (typeof annoAiIngestImages === "function") annoAiIngestImages(allAnnotations.images);
+		if (typeof syncAiReviewUi === "function") syncAiReviewUi();
 	}
 
 	function adoptLiveDoc(doc) {
@@ -2273,11 +2300,25 @@
 		dismiss = false;
 	}
 
+	function frameHasAiStatus(name) {
+		var meta, stored;
+		if (!name) return false;
+		if (typeof annoAiOf === "function") {
+			meta = annoAiOf(name);
+			if (meta && meta.status) return true;
+		}
+		stored = (typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images)
+			? ((typeof frameImageEntry === "function") ? frameImageEntry(allAnnotations.images, name) : allAnnotations.images[name])
+			: null;
+		return !!(stored && stored.aiStatus);
+	}
+
 	function showForCurrent() {
 		var frame, list, i, poly, n;
 		if (!connected || dismiss || !predictionsApply()) return;
 		if (typeof imName === "undefined" || !imName) return;
 		if (typeof brd === "undefined" || !brd || typeof createPolygon !== "function") return;
+		if (frameHasAiStatus(imName)) return;
 		if (hasUserAnnotations()) return;
 		if (shown.length) return;
 		ensureReviewed();
@@ -3790,12 +3831,17 @@
 		connectHandle: connectHandle,
 		disconnect: disconnect,
 		flush: function () { return flush(true); },
+		markReviewed: markReviewedMany,
 		noteHydrated: function () {
 			storageReady = true;
 			hydratedProject = currentProject();
 			hydratedImages = null;
 			if (typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
 				try { hydratedImages = JSON.parse(JSON.stringify(allAnnotations.images)); } catch (e) { hydratedImages = null; }
+			}
+			if (typeof annoAiIngestImages === "function" && allAnnotations && allAnnotations.images) {
+				annoAiIngestImages(allAnnotations.images);
+				if (typeof syncAiReviewUi === "function") syncAiReviewUi();
 			}
 		},
 		noteCleared: function () {
@@ -3807,6 +3853,8 @@
 			reviewed = [];
 			if (reviewedLoaded) saveReviewed();
 			liveReviewedAdopted = true;
+			if (typeof annoAiClear === "function") annoAiClear();
+			if (typeof syncAiReviewUi === "function") syncAiReviewUi();
 		},
 		onAutosave: function () { rememberProject(); return flush(true); },
 		rememberProject: rememberProject,

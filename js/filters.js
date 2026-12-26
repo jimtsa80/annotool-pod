@@ -279,7 +279,8 @@ function filter_prepareChangeImg() {
 function filter_afterChangeImg() {
     allAnnotations.currentImage = imName;
 	resetGUIAnnoInfo();
-	filter_loadAnnotationImg()
+	filter_loadAnnotationImg();
+	if (typeof paintFrameAiBadge === "function") paintFrameAiBadge();
 }
 
 function filter_loadAnnotationImg() {	//// gia to filtro
