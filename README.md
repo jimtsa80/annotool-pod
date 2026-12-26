@@ -118,17 +118,20 @@ When the annotator lands on a frame that has no boxes yet, each predicted annota
 
 ## AI-reviewed annotation JSON
 
-An upstream AI pipeline may add two optional fields on each `images[imageName]` entry:
+An upstream AI pipeline may add optional fields on each `images[imageName]` entry, and optionally on each annotation:
 
 | Field | Values | Meaning |
 | --- | --- | --- |
 | `aiStatus` | `auto_ok` or `needs_review` | Whether the frame still needs a human look |
-| `aiReason` | short string (optional) | Why it needs review (shown on the badge tooltip) |
+| `aiReason` | short string (optional) | Why it needs review (hint strip + badge tooltip) |
+| `annotations[].aiReview` | `ok`, `uncertain`, `relabeled`, or `not_checked` | Per-box AI confidence; `uncertain` / `relabeled` get a dashed amber outline |
 
 Normal JSONs without these fields behave exactly as before. After import:
 
 - **Μόνο προς έλεγχο (X/Y)** appears next to Next/Prev (checked by default). While checked, Next/Prev and A/S skip `auto_ok` and only stop on `needs_review`. Uncheck to walk every frame.
 - The open frame shows a compact **AI OK** (green) or **Έλεγχος** (amber) badge when it has `aiStatus`.
+- On `needs_review` frames with a non-empty `aiReason`, a single-line translucent amber strip shows the reason at the top of the canvas (ellipsis + full tooltip). A tiny **×** / **◉** next to the badge hides or shows it; the choice is remembered in this browser (`annotool.aiReasonHint`). Plain JSONs and `auto_ok` frames stay visually unchanged.
+- Boxes with `aiReview` of `uncertain` or `relabeled` keep a dashed amber outline until the annotator relabels them. `aiReview` survives import, canvas rebuilds, and JSON export.
 - **Όλα AI OK → reviewed** (Export row) marks every `auto_ok` frame as `reviewed` and flushes the live file so the trainer receives them without stepping through each one. Disabled under **Χωρίς εκπαίδευση**.
 - JSON / json+csv exports still include every annotated frame (`auto_ok` and `needs_review`); the filter only affects navigation.
 

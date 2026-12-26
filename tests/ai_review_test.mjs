@@ -34,19 +34,25 @@ const css = read("css/modern.css");
 /* ---- UI markup & cache bust ---- */
 t("ai review checkbox in index.html", /id="aiReviewOnly"/.test(html) && /Μόνο προς έλεγχο/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
-t("webannotool cache bust v50", /webannotool\.js\?v=50/.test(html));
+t("webannotool cache bust v51", /webannotool\.js\?v=51/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v45", /modern\.css\?v=45/.test(html));
+t("modern.css cache bust v46", /modern\.css\?v=46/.test(html));
 t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css));
+t("aiReasonHint styles", /#aiReasonHint/.test(css) && /#aiReasonHintToggle/.test(css) && /text-overflow:\s*ellipsis/.test(css));
+t("hint strip is single-line", /#aiReasonHint[\s\S]*white-space:\s*nowrap/.test(css));
 
 /* ---- livesync / exports wiring ---- */
 t("livesync blocks predictions on AI frames", /frameHasAiStatus\(imName\)/.test(livesync));
 t("livesync exposes markReviewed", /markReviewed:\s*markReviewedMany/.test(livesync));
 t("exports attach ai fields on delivery", /annoAiAttachAll\(payload\.images\)/.test(exportsSrc));
 t("storeAnnotationImg preserves aiStatus", /prevAi/.test(src) && /a\.aiStatus = prevAi\.status/.test(src));
+t("storeAnnotationImg preserves aiReview", /d\.aiReview\s*=\s*_ar/.test(src) && /annoAiNormalizeReview/.test(src));
+t("loadAnnotationImg restores aiReview", /poly\.annotation\.aiReview\s*=\s*_rev/.test(src) && /applyAiReviewStyle\(poly\)/.test(src));
 t("mergeAnnotationPayload ingests ai", /annoAiIngestImages\(data\.images\)/.test(src));
 t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFilterEnabled/.test(src));
+t("hint localStorage key", /annotool\.aiReasonHint/.test(src));
+t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 
 /* ---- AnnoAi helpers via vm ---- */
 {
@@ -55,6 +61,7 @@ t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFi
 	// Trim window.AnnoAi assignment / DOM bind from the end of the ai chunk
 	const aiFns = aiChunk.replace(/\nwindow\.AnnoAi = \{[\s\S]*$/, "\n");
 
+	const ls = Object.create(null);
 	const documentStub = {
 		getElementById(id) {
 			if (id === "aiReviewOnly") return this._box;
@@ -62,8 +69,32 @@ t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFi
 			if (id === "aiReviewOnlyLabel") return this._label;
 			if (id === "aiMarkOkBtn") return this._btn;
 			if (id === "frameAiStatus") return this._badge;
+			if (id === "aiReasonHint") return this._hint;
+			if (id === "aiReasonHintToggle") return this._toggle;
 			if (id === "box") return this._boxEl;
 			return null;
+		},
+		createElement(tag) {
+			const el = {
+				tagName: String(tag).toUpperCase(),
+				id: "",
+				className: "",
+				hidden: false,
+				textContent: "",
+				title: "",
+				children: [],
+				style: {},
+				setAttribute(k, v) { this["data-" + k] = v; },
+				removeAttribute() {},
+				getAttribute() { return ""; },
+				addEventListener() {},
+				appendChild(child) { this.children.push(child); return child; },
+				querySelector(sel) {
+					if (sel === ".ai-reason-text") return this.children.find((c) => c.className === "ai-reason-text") || null;
+					return null;
+				}
+			};
+			return el;
 		},
 		_box: { checked: true, addEventListener() {}, _aiBound: true },
 		_wrap: { hidden: true },
@@ -77,7 +108,16 @@ t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFi
 			removeAttribute() {},
 			setAttribute() {}
 		},
-		_boxEl: { appendChild() {} },
+		_hint: null,
+		_toggle: null,
+		_boxEl: {
+			appendChild(child) {
+				if (child && child.id === "aiReasonHint") documentStub._hint = child;
+				if (child && child.id === "aiReasonHintToggle") documentStub._toggle = child;
+				if (child && child.id === "frameAiStatus") documentStub._badge = child;
+				return child;
+			}
+		},
 		readyState: "complete",
 		addEventListener() {}
 	};
@@ -88,6 +128,11 @@ t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFi
 		String,
 		Math,
 		document: documentStub,
+		localStorage: {
+			getItem(k) { return Object.prototype.hasOwnProperty.call(ls, k) ? ls[k] : null; },
+			setItem(k, v) { ls[k] = String(v); },
+			removeItem(k) { delete ls[k]; }
+		},
 		window: { AnnoNoTraining: () => false },
 		brd: null,
 		imIndices: ["00001", "00002", "00003", "00004", "00005"],
@@ -98,13 +143,16 @@ t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFi
 		performance: { now: () => 0 }
 	};
 	sandbox.window.document = documentStub;
+	sandbox.window.localStorage = sandbox.localStorage;
 	vm.createContext(sandbox);
 	vm.runInContext(stemChunk + "\n" + aiFns, sandbox);
 
 	const {
 		annoAiClear, annoAiIngestImages, annoAiOf, annoAiHasAny, annoAiCounts,
 		annoAiAutoOkNames, annoAiFilterEnabled, framePassesAiFilter, annoAiAttachAll,
-		annoAiApplyToEntry, annoAiNormalizeStatus, imageStem
+		annoAiApplyToEntry, annoAiNormalizeStatus, annoAiNormalizeReview, boxNeedsAiAttention,
+		applyAiReviewStyle, clearAiReviewOnEdit, paintFrameAiBadge, paintFrameAiReasonHint,
+		annoAiHintVisiblePref, annoAiSetHintVisiblePref, imageStem
 	} = sandbox;
 
 	t("imageStem helper present", imageStem("cam/00012") === "00012");
@@ -180,6 +228,55 @@ t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFi
 	annoAiAttachAll(exported);
 	t("attach on export auto_ok", exported["00001"].aiStatus === "auto_ok");
 	t("attach on export needs_review", exported["00002"].aiStatus === "needs_review");
+
+	t("normalizeReview accepts known", annoAiNormalizeReview("uncertain") === "uncertain" && annoAiNormalizeReview("relabeled") === "relabeled");
+	t("normalizeReview rejects junk", annoAiNormalizeReview("maybe") === "" && annoAiNormalizeReview("OK") === "");
+	t("needsAttention uncertain/relabeled", boxNeedsAiAttention({ aiReview: "uncertain" }) && boxNeedsAiAttention({ annotation: { aiReview: "relabeled" } }));
+	t("needsAttention skips ok", !boxNeedsAiAttention({ aiReview: "ok" }) && !boxNeedsAiAttention({ aiReview: "not_checked" }));
+
+	function mockBorder() {
+		return { attrs: {}, setAttribute(a) { Object.assign(this.attrs, a); } };
+	}
+	function mockPoly(review, locked) {
+		return {
+			annotation: { aiReview: review, locked: !!locked },
+			borders: [mockBorder(), mockBorder(), mockBorder(), mockBorder()]
+		};
+	}
+	const flagged = mockPoly("uncertain");
+	applyAiReviewStyle(flagged);
+	t("dashed amber on uncertain", flagged.borders[0].attrs.dash === 2 && flagged.borders[0].attrs.strokeColor === "#e6a100");
+	const okBox = mockPoly("ok");
+	applyAiReviewStyle(okBox);
+	t("solid default on ok", okBox.borders[0].attrs.dash === 0 && okBox.borders[0].attrs.strokeColor === "#4fe2ff");
+	const lockedOk = mockPoly("ok", true);
+	applyAiReviewStyle(lockedOk);
+	t("locked ok keeps dash without amber", lockedOk.borders[0].attrs.dash === 2 && lockedOk.borders[0].attrs.strokeColor === "#4fe2ff");
+	clearAiReviewOnEdit(flagged);
+	t("clearAiReviewOnEdit drops flag", !flagged.annotation.aiReview && flagged.borders[0].attrs.dash === 0);
+
+	sandbox.imName = "00002";
+	paintFrameAiBadge();
+	t("hint strip shown on needs_review", documentStub._hint && documentStub._hint.hidden === false);
+	t("hint toggle shown", documentStub._toggle && documentStub._toggle.hidden === false);
+	const hintText = documentStub._hint && documentStub._hint.querySelector(".ai-reason-text");
+	t("hint text has reason", hintText && /Mirra/.test(hintText.textContent));
+	t("hint pref default on", annoAiHintVisiblePref() === true);
+	annoAiSetHintVisiblePref(false);
+	paintFrameAiReasonHint();
+	t("hint hide persisted", annoAiHintVisiblePref() === false && documentStub._hint.hidden === true);
+	t("hint toggle remains for re-show", documentStub._toggle.hidden === false);
+	annoAiSetHintVisiblePref(true);
+	paintFrameAiReasonHint();
+	t("hint show again", documentStub._hint.hidden === false);
+
+	sandbox.imName = "00001";
+	paintFrameAiBadge();
+	t("auto_ok hides hint", documentStub._hint.hidden === true && documentStub._toggle.hidden === true);
+
+	sandbox.imName = "00005";
+	paintFrameAiBadge();
+	t("plain frame hides hint", documentStub._hint.hidden === true && documentStub._toggle.hidden === true);
 }
 
 /* ---- navigation seek with AI filter (seekCombo / first / last) ---- */
