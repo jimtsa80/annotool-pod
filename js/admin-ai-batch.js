@@ -10,6 +10,9 @@
 	var bridge = null;
 	var pollTimer = null;
 	var activeJobId = null;
+	var briefPollTimer = null;
+	var activeBriefJobId = null;
+	var briefFetchGen = 0;
 	var bound = false;
 
 	function $(id) { return document.getElementById(id); }
@@ -204,10 +207,12 @@
 				? "Προσοχή: δεν βρέθηκε Gemini API key στο runner."
 				: "";
 			setPill("badge-ok", "Local Runner: Συνδεδεμένο (GPU: " + gpuTxt + ")", keyHint);
+			loadBriefStatus({ fillEditor: true }).catch(function () {});
 			return h;
 		}, function () {
 			setPill("badge-bad", "Local Runner: Κλειστό — τρέξε start_ai_runner.bat",
 				"Δεν απαντάει το " + runnerBase());
+			setBriefPill("badge-idle", "Brief: runner κλειστό");
 			return null;
 		});
 	}
@@ -247,6 +252,7 @@
 			if (bridge.fail) bridge.fail(e);
 		}).then(function () {
 			sel.disabled = false;
+			return loadBriefStatus({ fillEditor: true });
 		});
 	}
 	function normalizeJobs(payload) {
@@ -297,17 +303,231 @@
 			tbl.innerHTML = '<tr><td class="hint">Αδυναμία φόρτωσης jobs (έλεγξε το Local Runner).</td></tr>';
 		});
 	}
-	function browse(kind) {
+	function browse(kind, msgEl) {
 		var path = kind === "file" ? "/browse-file" : "/browse-folder";
-		setFormMsg("Άνοιγμα διαλόγου…");
+		var setMsg = msgEl === "brief" ? setBriefMsg : setFormMsg;
+		setMsg("Άνοιγμα διαλόγου…");
 		return runnerFetch("POST", path, {}).then(function (d) {
 			var p = d && d.path;
 			if (!p) throw new Error("Δεν επιλέχθηκε διαδρομή");
-			setFormMsg("");
+			setMsg("");
 			return p;
 		}, function (e) {
-			setFormMsg(e.message || String(e), true);
+			setMsg(e.message || String(e), true);
 			throw e;
+		});
+	}
+
+	/* ---- Auto-Brief ---- */
+	function selectedFamily() {
+		return ($("aiBatchFamily") && $("aiBatchFamily").value) || "";
+	}
+	function setBriefMsg(text, isErr) {
+		var el = $("aiBriefMsg");
+		if (!el) return;
+		el.textContent = text || "";
+		el.classList.toggle("bad", !!isErr);
+		el.classList.toggle("ok", !!text && !isErr);
+	}
+	function setBriefSaveMsg(text, isErr) {
+		var el = $("aiBriefSaveMsg");
+		if (!el) return;
+		el.textContent = text || "";
+		el.classList.toggle("bad", !!isErr);
+		el.classList.toggle("ok", !!text && !isErr);
+	}
+	function setBriefPill(cls, text) {
+		var pill = $("aiBriefStatusPill");
+		if (!pill) return;
+		pill.className = "aiBatchPill " + cls;
+		pill.textContent = text;
+	}
+	function stopBriefPoll() {
+		if (briefPollTimer) {
+			clearInterval(briefPollTimer);
+			briefPollTimer = null;
+		}
+	}
+	function setBriefBusy(running) {
+		var btn = $("aiBriefUpdate");
+		if (btn) btn.disabled = !!running;
+	}
+	function renderBriefProgress(st) {
+		var pct = Math.max(0, Math.min(100, Number(st && st.progress) || 0));
+		if (st && st.status === "done") pct = 100;
+		var stageEl = $("aiBriefStage");
+		var pctEl = $("aiBriefPct");
+		var fill = $("aiBriefBarFill");
+		var bar = fill && fill.parentElement;
+		var wrap = $("aiBriefProgressWrap");
+		if (wrap) wrap.hidden = false;
+		var stageTxt = "—";
+		if (st) {
+			if (st.stage) stageTxt = String(st.stage);
+			else if (st.status === "done") stageTxt = "Ολοκληρώθηκε";
+			else if (st.status === "error") stageTxt = "Σφάλμα";
+			else if (st.status === "running") stageTxt = "Ενημέρωση…";
+			else stageTxt = String(st.status || "—");
+		}
+		if (stageEl) stageEl.textContent = stageTxt;
+		if (pctEl) pctEl.textContent = Math.round(pct) + "%";
+		if (fill) fill.style.width = pct + "%";
+		if (bar) {
+			bar.classList.toggle("isDone", !!(st && st.status === "done"));
+			bar.classList.toggle("isError", !!(st && st.status === "error"));
+		}
+	}
+	function formatSummary(s) {
+		if (s == null) return "";
+		if (typeof s === "string") return s;
+		if (s.text != null) return String(s.text);
+		if (s.message != null) return String(s.message);
+		try { return JSON.stringify(s); } catch (e) { return String(s); }
+	}
+	function applyBriefPayload(d, opts) {
+		opts = opts || {};
+		if (!d) {
+			setBriefPill("badge-idle", "Brief: —");
+			return;
+		}
+		var exists = d.exists === true || (d.exists == null && d.content != null && String(d.content).length > 0);
+		if (exists) {
+			var chars = d.chars != null ? d.chars : (d.content != null ? String(d.content).length : 0);
+			setBriefPill("badge-ok", "Brief ενεργό (" + chars + " χαρακτήρες)");
+		} else if (d.exists === false) {
+			setBriefPill("badge-warn", "Χωρίς brief ακόμα");
+		} else {
+			setBriefPill("badge-idle", "Brief: —");
+		}
+		var ed = $("aiBriefEditor");
+		if (ed && !opts.skipEditor && opts.fillEditor !== false && d.content != null) {
+			ed.value = String(d.content);
+		}
+		if (opts.summary != null) {
+			var sumEl = $("aiBriefSummary");
+			if (sumEl) {
+				sumEl.textContent = formatSummary(opts.summary);
+				sumEl.hidden = !sumEl.textContent;
+			}
+		}
+	}
+	function loadBriefStatus(opts) {
+		opts = opts || {};
+		var family = selectedFamily();
+		if (!family) {
+			setBriefPill("badge-idle", "Brief: επίλεξε family");
+			if ($("aiBriefEditor") && opts.fillEditor !== false) $("aiBriefEditor").value = "";
+			return Promise.resolve(null);
+		}
+		var gen = ++briefFetchGen;
+		setBriefPill("badge-idle", "Brief: φόρτωση…");
+		return runnerFetch("GET", "/api/brief?family=" + encodeURIComponent(family)).then(function (d) {
+			if (gen !== briefFetchGen) return null;
+			applyBriefPayload(d, { fillEditor: opts.fillEditor !== false });
+			return d;
+		}, function (e) {
+			if (gen !== briefFetchGen) return null;
+			setBriefPill("badge-bad", "Brief: αδυναμία φόρτωσης");
+			if (opts.showErr) setBriefMsg(e.message || String(e), true);
+			return null;
+		});
+	}
+	function watchBriefJob(jobId) {
+		activeBriefJobId = jobId;
+		setBriefBusy(true);
+		setBriefMsg("Job " + jobId + "…");
+		stopBriefPoll();
+		function tick() {
+			return runnerFetch("GET", "/api/brief/status/" + encodeURIComponent(jobId)).then(function (st) {
+				renderBriefProgress(st);
+				if (st.status === "done" || st.status === "error") {
+					stopBriefPoll();
+					activeBriefJobId = null;
+					setBriefBusy(false);
+					if (st.status === "done") {
+						setBriefMsg("Το brief ενημερώθηκε.", false);
+						applyBriefPayload({
+							exists: true,
+							family: st.family,
+							content: st.content,
+							chars: st.chars != null ? st.chars : (st.content != null ? String(st.content).length : 0),
+							lines: st.lines,
+							updated_at: st.updated_at
+						}, {
+							fillEditor: true,
+							summary: st.summary != null ? st.summary : "Το brief ενημερώθηκε."
+						});
+					} else {
+						setBriefMsg(st.error || "Σφάλμα ενημέρωσης brief.", true);
+						var errEl = $("aiBriefSummary");
+						if (errEl) {
+							errEl.hidden = true;
+							errEl.textContent = "";
+						}
+					}
+				}
+			}, function (e) {
+				setBriefMsg(e.message || String(e), true);
+			});
+		}
+		renderBriefProgress({ status: "running", progress: 0, stage: "Εκκίνηση…" });
+		return tick().then(function () {
+			if (activeBriefJobId === jobId) {
+				briefPollTimer = setInterval(function () {
+					if (activeBriefJobId !== jobId) { stopBriefPoll(); return; }
+					tick();
+				}, POLL_MS);
+			}
+		});
+	}
+	function startBriefUpdate() {
+		persistRunnerUrl();
+		var family = selectedFamily();
+		var jsonPath = ($("aiBriefJsonPath") && $("aiBriefJsonPath").value.trim()) || "";
+		var imagesDir = ($("aiBriefImagesDir") && $("aiBriefImagesDir").value.trim()) || "";
+		if (!family) { setBriefMsg("Επίλεξε family.", true); return Promise.resolve(); }
+		if (!jsonPath) { setBriefMsg("Δώσε διαδρομή διορθωμένου .json.", true); return Promise.resolve(); }
+
+		var sumEl = $("aiBriefSummary");
+		if (sumEl) { sumEl.hidden = true; sumEl.textContent = ""; }
+		setBriefBusy(true);
+		setBriefMsg("Εκκίνηση ενημέρωσης…");
+		return runnerFetch("POST", "/api/brief/update", {
+			family: family,
+			json_path: jsonPath,
+			images_dir: imagesDir || null
+		}).then(function (r) {
+			var id = r.job_id || r.id;
+			if (!id) throw new Error("Ο runner δεν επέστρεψε job_id");
+			return watchBriefJob(id);
+		}, function (e) {
+			activeBriefJobId = null;
+			setBriefBusy(false);
+			setBriefMsg(e.message || String(e), true);
+		});
+	}
+	function saveBrief() {
+		persistRunnerUrl();
+		var family = selectedFamily();
+		var content = $("aiBriefEditor") ? $("aiBriefEditor").value : "";
+		if (!family) { setBriefSaveMsg("Επίλεξε family.", true); return Promise.resolve(); }
+		setBriefSaveMsg("Αποθήκευση…");
+		return runnerFetch("PUT", "/api/brief", {
+			family: family,
+			content: content
+		}).then(function (d) {
+			setBriefSaveMsg("Αποθηκεύτηκε.");
+			applyBriefPayload(d && d.exists != null ? d : {
+				exists: true,
+				chars: content.length,
+				content: content
+			}, { skipEditor: true });
+			setTimeout(function () {
+				var el = $("aiBriefSaveMsg");
+				if (el && el.textContent === "Αποθηκεύτηκε.") setBriefSaveMsg("");
+			}, 2500);
+		}, function (e) {
+			setBriefSaveMsg(e.message || String(e), true);
 		});
 	}
 	function startJob() {
@@ -394,6 +614,24 @@
 		if ($("aiBatchCancel")) $("aiBatchCancel").addEventListener("click", function () { cancelJob(); });
 		if ($("aiBatchJobsRefresh")) $("aiBatchJobsRefresh").addEventListener("click", function () {
 			loadRecentJobs().catch(function () {});
+		});
+		var famSel = $("aiBatchFamily");
+		if (famSel) {
+			famSel.addEventListener("change", function () {
+				loadBriefStatus({ fillEditor: true }).catch(function () {});
+			});
+		}
+		if ($("aiBriefBrowseJson")) $("aiBriefBrowseJson").addEventListener("click", function () {
+			browse("file", "brief").then(function (p) { $("aiBriefJsonPath").value = p; }).catch(function () {});
+		});
+		if ($("aiBriefBrowseImages")) $("aiBriefBrowseImages").addEventListener("click", function () {
+			browse("folder", "brief").then(function (p) { $("aiBriefImagesDir").value = p; }).catch(function () {});
+		});
+		if ($("aiBriefUpdate")) $("aiBriefUpdate").addEventListener("click", function () { startBriefUpdate(); });
+		if ($("aiBriefSave")) $("aiBriefSave").addEventListener("click", function () { saveBrief(); });
+		if ($("aiBriefReload")) $("aiBriefReload").addEventListener("click", function () {
+			setBriefSaveMsg("");
+			loadBriefStatus({ fillEditor: true, showErr: true }).catch(function () {});
 		});
 		var tbl = $("aiBatchJobsTbl");
 		if (tbl) {
