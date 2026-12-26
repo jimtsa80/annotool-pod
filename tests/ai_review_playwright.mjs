@@ -25,15 +25,19 @@ page.on("pageerror", (err) => console.error("pageerror:", err.message));
 await page.goto(pathToFileURL(harness).href);
 await page.waitForFunction(() => typeof window.annoAiIngestImages === "function");
 
-// Plain JSON: no AI chrome
+// Plain JSON: no AI chrome, solid boxes
 await page.evaluate(() => window.__harnessLoadPlain());
 let st = await page.evaluate(() => window.__harnessState());
 t("plain: wrap hidden", st.wrapHidden === true);
 t("plain: mark button hidden", st.btnHidden === true);
 t("plain: badge hidden", st.badgeHidden === true);
+t("plain: hint hidden", st.hintHidden === true);
+t("plain: toggle hidden", st.toggleHidden === true);
+t("plain: solid mock boxes", st.mocks.length === 1 && st.mocks.every((m) => !m.flagged));
+t("plain: solid board styles", st.styles.length === 1 && st.styles[0].dash === 0);
 await page.screenshot({ path: path.join(artifacts, "ai-review-plain.png") });
 
-// AI JSON: filter + badge + jump to first needs_review
+// AI JSON: filter + badge + jump to first needs_review + hint + dashed boxes
 await page.evaluate(() => window.__harnessLoadAi());
 st = await page.evaluate(() => window.__harnessState());
 t("ai: wrap visible", st.wrapHidden === false);
@@ -42,12 +46,33 @@ t("ai: label has counter", /Μόνο προς έλεγχο \(2\/5\)/.test(st.lab
 t("ai: jumped to first needs_review", st.frame === "00002");
 t("ai: badge Έλεγχος", st.badgeText === "Έλεγχος" && st.badgeClass === "ai-review");
 t("ai: badge reason tooltip", /Mirra/.test(st.badgeTitle));
+t("ai: hint strip visible", st.hintHidden === false);
+t("ai: hint single-line reason", /Mirra/.test(st.hintText) && st.hintText.indexOf("\n") < 0);
+t("ai: hint title full reason", /Mirra/.test(st.hintTitle));
+t("ai: toggle visible", st.toggleHidden === false && st.toggleText === "×");
+t("ai: mixed mock flags", st.mocks.length === 3 && st.mocks.filter((m) => m.flagged).length === 2);
+t("ai: dashed uncertain/relabeled styles", st.styles.filter((s) => s.dash === 2 && s.strokeColor === "#e6a100").length === 2);
+t("ai: ok box stays solid", st.styles.some((s) => s.aiReview === "ok" && s.dash === 0));
 await page.screenshot({ path: path.join(artifacts, "ai-review-needs-review.png") });
+
+// Toggle hides hint, keeps badge
+await page.click("#aiReasonHintToggle");
+st = await page.evaluate(() => window.__harnessState());
+t("ai: toggle hides hint", st.hintHidden === true && st.hintPref === false);
+t("ai: toggle still visible when hidden", st.toggleHidden === false && st.toggleText === "◉");
+t("ai: badge still Έλεγχος after hide", st.badgeText === "Έλεγχος");
+await page.screenshot({ path: path.join(artifacts, "ai-review-hint-hidden.png") });
+
+// Toggle shows again
+await page.click("#aiReasonHintToggle");
+st = await page.evaluate(() => window.__harnessState());
+t("ai: toggle shows hint again", st.hintHidden === false && st.hintPref === true);
 
 // Next skips auto_ok → 00004
 await page.click("#nextButton");
 st = await page.evaluate(() => window.__harnessState());
 t("ai: next skips to 00004", st.frame === "00004");
+t("ai: hint updates on nav", /relabel #2/.test(st.hintText));
 
 // Uncheck filter → can visit auto_ok
 await page.click("#aiReviewOnly");
@@ -55,7 +80,19 @@ await page.click("#prevButton");
 st = await page.evaluate(() => window.__harnessState());
 t("ai: filter off can land on auto_ok", st.frame === "00003");
 t("ai: badge AI OK", st.badgeText === "AI OK" && st.badgeClass === "ai-ok");
+t("ai: auto_ok hint hidden", st.hintHidden === true);
+t("ai: auto_ok toggle hidden", st.toggleHidden === true);
+t("ai: auto_ok solid boxes", st.mocks.every((m) => !m.flagged) && st.styles.every((s) => s.dash === 0));
 await page.screenshot({ path: path.join(artifacts, "ai-review-auto-ok.png") });
+
+// Round-trip aiReview through storeAnnotationImg
+const roundtrip = await page.evaluate(() => window.__harnessRoundtripAiReview());
+t("ai: store preserves aiReview", Array.isArray(roundtrip) && roundtrip.length === 3);
+t("ai: store keeps ok/uncertain/relabeled",
+	roundtrip.some((r) => r.aiReview === "ok") &&
+	roundtrip.some((r) => r.aiReview === "uncertain") &&
+	roundtrip.some((r) => r.aiReview === "relabeled")
+);
 
 // Bulk mark reviewed
 await page.click("#aiMarkOkBtn");

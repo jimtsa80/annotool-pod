@@ -198,6 +198,7 @@ function applySelectedBrandLocation() {
 		a[e].annotation.brand = brand;
 		a[e].annotation.tpoint = c;
 		a[e].annotation.hits = 1;
+		if (!wasEmpty && !same) clearAiReviewOnEdit(a[e]);
 		if (wasEmpty) nullAnnoFlag--;
 		else warnClassChange(prevBrand, prevTpoint, brand, c);
 		dehighlightAllObj();
@@ -544,6 +545,53 @@ function annoAiNormalizeStatus(status) {
 	return "";
 }
 
+function annoAiNormalizeReview(review) {
+	review = String(review || "").trim();
+	if (review === "ok" || review === "uncertain" || review === "relabeled" || review === "not_checked") return review;
+	return "";
+}
+
+function boxNeedsAiAttention(polyOrAnn) {
+	var r, ann;
+	if (!polyOrAnn) return false;
+	ann = polyOrAnn.annotation || polyOrAnn;
+	r = annoAiNormalizeReview(ann && ann.aiReview);
+	return r === "uncertain" || r === "relabeled";
+}
+
+var AI_REVIEW_STROKE = "#e6a100";
+
+function applyAiReviewStyle(poly) {
+	var flagged, locked, i, stroke, dash, width;
+	if (!poly || !poly.borders) return;
+	flagged = boxNeedsAiAttention(poly);
+	locked = !!(poly.annotation && poly.annotation.locked);
+	width = (typeof boxborderwidth !== "undefined") ? boxborderwidth : 2;
+	if (flagged) {
+		stroke = AI_REVIEW_STROKE;
+		dash = 2;
+	} else {
+		stroke = (typeof boxborder !== "undefined") ? boxborder : "#4fe2ff";
+		dash = locked ? 2 : 0;
+	}
+	for (i = 0; i < poly.borders.length; i++) {
+		if (poly.borders[i] && poly.borders[i].setAttribute) {
+			poly.borders[i].setAttribute({
+				strokeColor: stroke,
+				strokeWidth: width,
+				dash: dash
+			});
+		}
+	}
+}
+
+function clearAiReviewOnEdit(poly) {
+	if (!poly || !poly.annotation) return;
+	if (!boxNeedsAiAttention(poly)) return;
+	delete poly.annotation.aiReview;
+	applyAiReviewStyle(poly);
+}
+
 function annoAiClear() {
 	annoAiByName = {};
 }
@@ -683,6 +731,95 @@ function framePassesAiFilter(name) {
 	return !!(meta && meta.status === "needs_review");
 }
 
+var ANNO_AI_HINT_LS_KEY = "annotool.aiReasonHint";
+
+function annoAiHintVisiblePref() {
+	try {
+		if (typeof localStorage === "undefined") return true;
+		return localStorage.getItem(ANNO_AI_HINT_LS_KEY) !== "0";
+	} catch (e) {
+		return true;
+	}
+}
+
+function annoAiSetHintVisiblePref(on) {
+	try {
+		if (typeof localStorage === "undefined") return;
+		localStorage.setItem(ANNO_AI_HINT_LS_KEY, on ? "1" : "0");
+	} catch (e) {}
+}
+
+function ensureAiReasonHintEls() {
+	var box = document.getElementById("box");
+	var hint, toggle, label, text;
+	if (!box) return null;
+	hint = document.getElementById("aiReasonHint");
+	if (!hint) {
+		hint = document.createElement("div");
+		hint.id = "aiReasonHint";
+		hint.hidden = true;
+		hint.setAttribute("role", "status");
+		label = document.createElement("span");
+		label.className = "ai-reason-label";
+		label.textContent = "AI:";
+		text = document.createElement("span");
+		text.className = "ai-reason-text";
+		hint.appendChild(label);
+		hint.appendChild(text);
+		box.appendChild(hint);
+	}
+	toggle = document.getElementById("aiReasonHintToggle");
+	if (!toggle) {
+		toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.id = "aiReasonHintToggle";
+		toggle.hidden = true;
+		toggle.setAttribute("aria-label", "Εμφάνιση/απόκρυψη αιτίας AI");
+		toggle.addEventListener("click", function (ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			annoAiSetHintVisiblePref(!annoAiHintVisiblePref());
+			paintFrameAiReasonHint();
+		});
+		box.appendChild(toggle);
+	}
+	return { hint: hint, toggle: toggle };
+}
+
+function paintFrameAiReasonHint() {
+	var els = ensureAiReasonHintEls();
+	var meta, reason, showStrip, prefOn, hint, toggle, textEl;
+	if (!els) return;
+	hint = els.hint;
+	toggle = els.toggle;
+	meta = (typeof imName !== "undefined" && imName) ? annoAiOf(imName) : null;
+	reason = (meta && meta.status === "needs_review" && meta.reason) ? String(meta.reason).trim() : "";
+	prefOn = annoAiHintVisiblePref();
+	showStrip = !!(reason && prefOn);
+	if (reason) {
+		toggle.hidden = false;
+		toggle.className = prefOn ? "ai-hint-on" : "ai-hint-off";
+		toggle.title = prefOn ? "Απόκρυψη αιτίας AI" : "Εμφάνιση αιτίας AI";
+		toggle.textContent = prefOn ? "×" : "◉";
+		toggle.setAttribute("aria-pressed", prefOn ? "true" : "false");
+	} else {
+		toggle.hidden = true;
+		toggle.className = "";
+		toggle.textContent = "";
+		toggle.removeAttribute("title");
+	}
+	textEl = hint.querySelector(".ai-reason-text");
+	if (showStrip) {
+		hint.hidden = false;
+		hint.title = reason;
+		if (textEl) textEl.textContent = reason;
+	} else {
+		hint.hidden = true;
+		hint.removeAttribute("title");
+		if (textEl) textEl.textContent = "";
+	}
+}
+
 function paintFrameAiBadge() {
 	var el = document.getElementById("frameAiStatus");
 	var box, meta, reason;
@@ -700,6 +837,7 @@ function paintFrameAiBadge() {
 		el.textContent = "";
 		el.removeAttribute("title");
 		el.className = "";
+		paintFrameAiReasonHint();
 		return;
 	}
 	el.hidden = false;
@@ -714,6 +852,7 @@ function paintFrameAiBadge() {
 		el.title = meta.status === "auto_ok" ? "AI: auto_ok" : "AI: needs_review";
 		el.removeAttribute("data-reason");
 	}
+	paintFrameAiReasonHint();
 }
 
 function syncAiReviewUi() {
@@ -802,6 +941,12 @@ window.AnnoAi = {
 	apply: annoAiApplyToEntry,
 	syncUi: syncAiReviewUi,
 	paintBadge: paintFrameAiBadge,
+	paintHint: paintFrameAiReasonHint,
+	hintVisible: annoAiHintVisiblePref,
+	setHintVisible: function (on) { annoAiSetHintVisiblePref(!!on); paintFrameAiReasonHint(); },
+	normalizeReview: annoAiNormalizeReview,
+	needsAttention: boxNeedsAiAttention,
+	applyBoxStyle: applyAiReviewStyle,
 	jumpIfNeeded: jumpToAiFilteredIfNeeded
 };
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindAiReviewUi);
@@ -1275,19 +1420,29 @@ activeCluster = "",
     });
     brd.highlightInfobox = function(a, b, d) {
         if ("point" == d.getType()){
-            for (var c in d.childElements) "polygon" == brd.objects[c].getType() && (d = brd.objects[c], group = d.annotation.group, a = d.annotation.brand, b = d.annotation.tpoint, d = d.annotation.hits, "" == a && "" == b ? (a = "NULL", this.infobox.setText('<span style="color:white;font-weight:bold">' + a + "</span>"), 
-				this.infobox.rendNode.style.backgroundColor = "red", 
-				this.infobox.rendNode.style.padding = "2px") : 
-				(
-					a = a + " :: " + b, 
-					// a = group + " :: " + a + " :: " + b + " :: " + d, 
-					this.infobox.setText('<span style="color:black;font-size:14px;">' + a + "</span>"), 
-					this.infobox.rendNode.style.backgroundColor = "#eee", 
-					this.infobox.rendNode.style.padding = "2px"
-				), 
-					this.infobox.rendNode.style.border = "solid white 1px", 
-					this.infobox.rendNode.style.borderRadius = "2px"
-				)
+            for (var c in d.childElements) if ("polygon" == brd.objects[c].getType()) {
+				var poly = brd.objects[c], aiMark = "";
+				group = poly.annotation.group;
+				a = poly.annotation.brand;
+				b = poly.annotation.tpoint;
+				d = poly.annotation.hits;
+				if (boxNeedsAiAttention(poly)) {
+					aiMark = ' <span style="color:#a15c12;font-weight:700;">· AI</span>';
+				}
+				if ("" == a && "" == b) {
+					a = "NULL";
+					this.infobox.setText('<span style="color:white;font-weight:bold">' + a + "</span>" + aiMark);
+					this.infobox.rendNode.style.backgroundColor = "red";
+					this.infobox.rendNode.style.padding = "2px";
+				} else {
+					a = a + " :: " + b;
+					this.infobox.setText('<span style="color:black;font-size:14px;">' + a + "</span>" + aiMark);
+					this.infobox.rendNode.style.backgroundColor = "#eee";
+					this.infobox.rendNode.style.padding = "2px";
+				}
+				this.infobox.rendNode.style.border = "solid white 1px";
+				this.infobox.rendNode.style.borderRadius = "2px";
+			}
 		}
     };
     if (imReadFlag) return !1;
@@ -2143,6 +2298,10 @@ function storeAnnotationImg() {
 			if (obj.annotation.suggest_class) d.suggest_class = obj.annotation.suggest_class;
 			if (typeof obj.annotation.suggest_conf === "number") d.suggest_conf = obj.annotation.suggest_conf;
 			if (obj.annotation.suggest_box) d.suggest_box = obj.annotation.suggest_box;
+			if (obj.annotation.aiReview) {
+				var _ar = annoAiNormalizeReview(obj.annotation.aiReview);
+				if (_ar) d.aiReview = _ar;
+			}
 			a.annotations.push(d);
 		}
 	}
@@ -2211,7 +2370,12 @@ function loadAnnotationImg() {
             if (typeof a[b].suggest_conf === "number") poly.annotation.suggest_conf = a[b].suggest_conf;
             if (a[b].suggest_box) poly.annotation.suggest_box = a[b].suggest_box;
             if (a[b].linkGroup) poly.annotation.linkGroup = String(a[b].linkGroup);
+            if (a[b].aiReview) {
+                var _rev = annoAiNormalizeReview(a[b].aiReview);
+                if (_rev) poly.annotation.aiReview = _rev;
+            }
             if (poly.annotation.locked) applyBoxLock(poly);
+            else applyAiReviewStyle(poly);
         }
         brd.unsuspendUpdate()
     }
@@ -2506,11 +2670,7 @@ highlighted.push = function(a, b) {
             b.setAttribute({
                 fillColor: "none"
             });
-            c = 0;
-            for (d = b.borders.length; c < d; c++) b.borders[c].setAttribute({
-                strokewidth: boxborderwidth,
-                strokecolor: boxborder	//inactive box borders
-            });
+            applyAiReviewStyle(b);
             2 == highlighted.length && (c = highlighted.slice(0),  c.splice(this.indexOf(b), 1), updateGUIAnnoInfo(c[0]));
             1 == highlighted.length && resetGUIAnnoInfo();
             var _rSplice = Array.prototype.splice.apply(this, [this.indexOf(b), 1]);
@@ -2778,13 +2938,9 @@ function boxIsLocked(poly) {
 }
 
 function applyBoxLock(poly) {
-	var on = boxIsLocked(poly), i, k, pt;
+	var on = boxIsLocked(poly), k, pt;
 	if (!poly) return;
-	if (poly.borders) {
-		for (i = 0; i < poly.borders.length; i++) {
-			if (poly.borders[i] && poly.borders[i].setAttribute) poly.borders[i].setAttribute({ dash: on ? 2 : 0 });
-		}
-	}
+	applyAiReviewStyle(poly);
 	if (poly.ancestors) {
 		for (k in poly.ancestors) {
 			pt = poly.ancestors[k];
