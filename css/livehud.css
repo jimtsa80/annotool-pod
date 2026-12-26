@@ -60,7 +60,12 @@
 	float: none;
 	width: 900px;
 }
-#mainPart.cols-folded #aiReasonBar {
+#mainPart #aiFrameBoxList {
+	float: none;
+	width: 900px;
+}
+#mainPart.cols-folded #aiReasonBar,
+#mainPart.cols-folded #aiFrameBoxList {
 	width: 1290px;
 }
 #imagestools #btn_foldcols {

@@ -48,9 +48,11 @@ t("ai: mark button visible", st.btnHidden === false);
 t("ai: undo button visible", st.undoBtnHidden === false && /Αναίρεση AI \(5\)/.test(st.undoBtnText));
 t("ai: frame undo visible on needs frame", st.frameBtnHidden === false);
 t("ai: default filter needs", st.filterMode === "needs");
-t("ai: counts partition", st.counts && st.counts.ok === 3 && st.counts.needs === 2 && st.counts.relabel === 1 && st.counts.total === 6);
+t("ai: counts partition 3-way", st.counts && st.counts.ok === 3 && st.counts.needs === 3 && st.counts.total === 6 && st.counts.relabel == null);
 t("ai: changeCount relabels+deletes", st.changeCount === 5);
-t("ai: filter buttons show counts", st.filterBtns.some((b) => b.mode === "needs" && /Προς έλεγχο \(2\)/.test(b.text) && b.active));
+t("ai: three filter buttons only", st.filterBtns.length === 3 && st.filterBtns.every((b) => ["all", "needs", "ok"].includes(b.mode)));
+t("ai: no Relabel filter button", !st.filterBtns.some((b) => b.mode === "relabel"));
+t("ai: filter buttons show counts", st.filterBtns.some((b) => b.mode === "needs" && /Προς έλεγχο \(3\)/.test(b.text) && b.active));
 t("ai: jumped to first needs", st.frame === "00002");
 t("ai: badge Έλεγχος", st.badgeText === "Έλεγχος" && st.badgeClass === "ai-review");
 t("ai: badge reason tooltip", /Mirra/.test(st.badgeTitle));
@@ -79,20 +81,19 @@ await page.click("#aiReasonHintToggle");
 st = await page.evaluate(() => window.__harnessState());
 t("ai: toggle shows hint again", st.hintHidden === false && st.hintPref === true);
 
-// Next within needs → 00006 (skips relabel-only 00004 and auto_ok)
+// Next within needs → 00004 (relabel-only now included under Προς έλεγχο)
+await page.evaluate(() => window.loadNextImg());
+st = await page.evaluate(() => window.__harnessState());
+t("ai: next needs -> 00004 relabel", st.frame === "00004");
+t("ai: badge Έλεγχος on relabel frame", st.badgeText === "Έλεγχος" && st.badgeClass === "ai-review");
+t("ai: dashed relabel outline", st.styles.some((s) => s.aiReview === "relabel" && s.dash === 2 && s.strokeColor === "#e6a100"));
+t("ai: hint shows relabel reason", /relabel #1/.test(st.hintText));
+await page.screenshot({ path: path.join(artifacts, "ai-review-relabel-under-needs.png") });
+
 await page.evaluate(() => window.loadNextImg());
 st = await page.evaluate(() => window.__harnessState());
 t("ai: next needs -> 00006", st.frame === "00006");
 t("ai: hint updates on nav", /uncertain #1/.test(st.hintText));
-
-// Relabel filter via segmented control click
-await page.click('.ai-filter-btn[data-ai-filter="relabel"]');
-st = await page.evaluate(() => window.__harnessState());
-t("ai: relabel filter lands on 00004", st.frame === "00004");
-t("ai: badge Relabel", st.badgeText === "Relabel" && st.badgeClass === "ai-relabel");
-t("ai: dashed relabel outline", st.styles.some((s) => s.aiReview === "relabel" && s.dash === 2 && s.strokeColor === "#e6a100"));
-t("ai: hint shows relabel reason", /relabel #1/.test(st.hintText));
-await page.screenshot({ path: path.join(artifacts, "ai-review-relabel.png") });
 
 // AI OK filter
 await page.click('.ai-filter-btn[data-ai-filter="ok"]');
@@ -130,12 +131,64 @@ t("ai: bulk reviewed 3 auto_ok", st.reviewed.length === 3);
 t("ai: reviewed names are auto_ok", st.reviewed.every((n) => st.autoOk.includes(n) || ["00001", "00003", "00005"].includes(n)));
 await page.screenshot({ path: path.join(artifacts, "ai-review-bulk-marked.png") });
 
-// ---- Undo AI changes ----
+// ---- Per-box Undo AI (↩) ----
+await page.evaluate(() => window.__harnessLoadAi());
+await page.evaluate(() => {
+	imName = "00004";
+	imIndex = 3;
+	loadImg(3);
+	syncAiReviewUi();
+});
+st = await page.evaluate(() => window.__harnessState());
+t("per-box: list shows 2 relabels", st.boxListHidden === false && st.boxListRows.filter((r) => r.kind === "relabel").length === 2);
+t("per-box: canvas undo buttons present", st.canvasUndoBtns.length === 2);
+t("per-box: relabel tooltip Greek", st.boxListRows.some((r) => r.kind === "relabel" && r.hasUndo));
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="relabel"][data-ai-index="0"] .ai-box-undo-btn');
+let snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+st = await page.evaluate(() => window.__harnessState());
+t("per-box: undid only first relabel", snap.frames["00004"].annotations.some((a) => a.brand === "OldBrand" && a.tpoint === "Y" && a.aiReview === "ok" && !a.aiOriginalLabel));
+t("per-box: second relabel intact", snap.frames["00004"].annotations.some((a) => a.brand === "Castore" && a.tpoint === "Sleeve" && a.aiOriginalLabel === "Castore|Arm"));
+t("per-box: reason dropped first pair", /Castore\|Arm/.test(snap.frames["00004"].aiReason) && !/OldBrand\|Y/.test(snap.frames["00004"].aiReason));
+t("per-box: changeCount after one relabel", snap.changes === 4);
+t("per-box: list now one relabel", st.boxListRows.filter((r) => r.kind === "relabel").length === 1);
+await page.screenshot({ path: path.join(artifacts, "ai-per-box-relabel-undo.png") });
+
+await page.evaluate(() => {
+	allAnnotations.images["00006"].aiDeleted = [
+		{ brand: "Other", tpoint: "Board", hits: 1, startPoint: [30, 40], diagPoint: [80, 80], aiReview: "deleted" },
+		{ brand: "Hero", tpoint: "Stumps", hits: 1, startPoint: [100, 200], diagPoint: [180, 280], aiReview: "deleted", aiReason: "false positive" }
+	];
+	allAnnotations.images["00006"].aiReason = "uncertain #1 (X); delete #1 (Other|Board); delete #2 (Hero|Stumps)";
+	annoAiRemember("00006", "needs_review", allAnnotations.images["00006"].aiReason);
+	imName = "00006";
+	imIndex = 5;
+	loadImg(5);
+	syncAiReviewUi();
+});
+st = await page.evaluate(() => window.__harnessState());
+t("per-box: deleted rows shown", st.boxListRows.filter((r) => r.kind === "deleted").length === 2);
+t("per-box: deleted row muted/strikethrough class", await page.evaluate(() => {
+	const row = document.querySelector('#aiFrameBoxList .ai-frame-box-deleted');
+	return !!(row && row.className.indexOf("ai-frame-box-deleted") >= 0);
+}));
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="deleted"][data-ai-index="0"] .ai-box-undo-btn');
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+st = await page.evaluate(() => window.__harnessState());
+t("per-box: restored only Other|Board", snap.frames["00006"].annotations.some((a) => a.brand === "Other" && a.tpoint === "Board" && a.aiReview === "ok"));
+t("per-box: Hero still in aiDeleted", snap.frames["00006"].aiDeleted.length === 1 && snap.frames["00006"].aiDeleted[0].brand === "Hero");
+t("per-box: canvas shows restored box", st.mocks.length >= 2);
+t("per-box: list keeps one deleted row", st.boxListRows.filter((r) => r.kind === "deleted").length === 1);
+t("per-box: undo toolbar count updated", !snap.undoBtnHidden && /Αναίρεση AI \(/.test(snap.undoBtnText));
+await page.screenshot({ path: path.join(artifacts, "ai-per-box-restore-deleted.png") });
+
+// ---- Undo AI changes (bulk + frame) ----
 await page.evaluate(() => window.__harnessLoadAi());
 await page.evaluate(() => { imName = "00002"; imIndex = 1; loadImg(1); syncAiReviewUi(); });
-let snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 t("undo: initial changeCount 5", snap.changes === 5);
 t("undo: toolbar shows count", !snap.undoBtnHidden && /Αναίρεση AI \(5\)/.test(snap.undoBtnText));
+st = await page.evaluate(() => window.__harnessState());
+t("undo: frame box list visible on 00002", st.boxListHidden === false && st.boxListRows.some((r) => r.kind === "relabel") && st.boxListRows.some((r) => r.kind === "deleted"));
 
 // 1) Current-frame undo: relabel + restore aiDeleted
 const frameN = await page.evaluate(() => annoAiUndoFrame("00002"));

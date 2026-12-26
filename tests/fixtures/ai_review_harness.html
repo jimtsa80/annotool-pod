@@ -54,7 +54,6 @@ body { margin: 24px; background: #1a242c; color: #fff; font-family: "Didact Goth
 			<span id="aiReviewFilter" class="ai-filter-seg" role="group" aria-label="Φίλτρο AI">
 				<button type="button" class="ai-filter-btn" data-ai-filter="all">Όλα</button>
 				<button type="button" class="ai-filter-btn" data-ai-filter="needs">Προς έλεγχο</button>
-				<button type="button" class="ai-filter-btn" data-ai-filter="relabel">Relabel</button>
 				<button type="button" class="ai-filter-btn" data-ai-filter="ok">AI OK</button>
 			</span>
 			<button type="button" id="aiUndoBtn" class="ai-undo-btn" hidden title="Αναίρεση relabel / επαναφορά διαγραφών AI">Αναίρεση AI</button>
@@ -70,6 +69,7 @@ body { margin: 24px; background: #1a242c; color: #fff; font-family: "Didact Goth
 			<span class="ai-reason-text"></span>
 		</div>
 	</div>
+	<div id="aiFrameBoxList" hidden aria-label="AI αλλαγές καρέ"></div>
 	<div id="box"></div>
 </div>
 <pre id="log"></pre>
@@ -184,12 +184,14 @@ function loadImg(i) {
 	if (typeof paintFrameAiBadge === "function") paintFrameAiBadge();
 	var stored = allAnnotations.images[imName];
 	paintMockBoxes(stored && stored.annotations ? stored.annotations : []);
+	if (typeof paintAiFrameBoxList === "function") paintAiFrameBoxList();
 	logLine("loadImg " + imName);
 }
 function removeAllObj() { brd.objectsList = []; }
 function loadAnnotationImg() {
 	var stored = allAnnotations.images[imName];
 	paintMockBoxes(stored && stored.annotations ? stored.annotations : []);
+	if (typeof paintAiFrameBoxList === "function") paintAiFrameBoxList();
 }
 window.loadNextImg = function () {
 	var a = seekCombo(imIndex, 1);
@@ -396,6 +398,21 @@ window.__harnessState = function () {
 		overlap = !(barRect.bottom <= boxRect.top + 0.5 || boxRect.bottom <= barRect.top + 0.5 ||
 			barRect.right <= boxRect.left + 0.5 || boxRect.right <= barRect.left + 0.5);
 	}
+	var boxList = document.getElementById("aiFrameBoxList");
+	var boxListRows = boxList ? Array.prototype.slice.call(boxList.querySelectorAll(".ai-frame-box-row")).map(function (row) {
+		return {
+			kind: row.getAttribute("data-ai-undo") || "",
+			index: row.getAttribute("data-ai-index") || "",
+			label: (row.querySelector(".ai-frame-box-label") || {}).textContent || "",
+			hasUndo: !!row.querySelector(".ai-box-undo-btn")
+		};
+	}) : [];
+	var canvasUndoBtns = Array.prototype.slice.call(document.querySelectorAll("#aiBoxUndoLayer .ai-box-undo-btn")).map(function (btn) {
+		return {
+			index: btn.getAttribute("data-ai-index") || "",
+			title: btn.title || ""
+		};
+	});
 	return {
 		wrapHidden: !!document.getElementById("aiReviewWrap").hidden,
 		btnHidden: !!document.getElementById("aiMarkOkBtn").hidden,
@@ -424,6 +441,9 @@ window.__harnessState = function () {
 		boxTop: boxRect ? boxRect.top : null,
 		mocks: mocks,
 		styles: styles,
+		boxListHidden: boxList ? !!boxList.hidden : true,
+		boxListRows: boxListRows,
+		canvasUndoBtns: canvasUndoBtns,
 		reviewed: AnnoSync.status().reviewed.slice(),
 		autoOk: annoAiAutoOkNames()
 	};
