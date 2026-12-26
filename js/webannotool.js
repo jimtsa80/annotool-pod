@@ -545,9 +545,22 @@ function annoAiNormalizeStatus(status) {
 	return "";
 }
 
+var ANNO_AI_REVIEW_KNOWN = {
+	ok: 1,
+	relabel: 1,
+	relabel_suggested: 1,
+	relabel_invalid: 1,
+	delete_suggested: 1,
+	uncertain: 1,
+	no_verdict: 1,
+	not_checked: 1,
+	unknown: 1
+};
+
 function annoAiNormalizeReview(review) {
 	review = String(review || "").trim();
-	if (review === "ok" || review === "uncertain" || review === "relabeled" || review === "not_checked") return review;
+	if (review === "relabeled") return "relabel";
+	if (ANNO_AI_REVIEW_KNOWN[review]) return review;
 	return "";
 }
 
@@ -556,7 +569,7 @@ function boxNeedsAiAttention(polyOrAnn) {
 	if (!polyOrAnn) return false;
 	ann = polyOrAnn.annotation || polyOrAnn;
 	r = annoAiNormalizeReview(ann && ann.aiReview);
-	return r === "uncertain" || r === "relabeled";
+	return r === "uncertain" || r === "relabel" || r === "relabel_suggested";
 }
 
 var AI_REVIEW_STROKE = "#e6a100";
@@ -587,8 +600,10 @@ function applyAiReviewStyle(poly) {
 
 function clearAiReviewOnEdit(poly) {
 	if (!poly || !poly.annotation) return;
+	if (!boxNeedsAiAttention(poly) && !poly.annotation.aiReview) return;
 	if (!boxNeedsAiAttention(poly)) return;
 	delete poly.annotation.aiReview;
+	delete poly.annotation.aiOriginalLabel;
 	applyAiReviewStyle(poly);
 }
 
@@ -674,31 +689,106 @@ function annoAiHasAny() {
 	return false;
 }
 
+function annoAiSplitReasons(reason) {
+	var parts = String(reason || "").split(";"), out = [], i, p;
+	for (i = 0; i < parts.length; i++) {
+		p = String(parts[i] || "").trim();
+		if (p) out.push(p);
+	}
+	return out;
+}
+
+/* Classify one aiReason fragment: relabel | relabel_invalid | uncertain | delete | missing | no_verdict | not_checked | error | other */
+function annoAiReasonKind(part) {
+	var p = String(part || "").trim().toLowerCase();
+	if (!p) return "";
+	if (/^relabel\b/.test(p)) {
+		if (/invalid\s+label/.test(p) || /->\s*invalid\b/.test(p)) return "relabel_invalid";
+		return "relabel";
+	}
+	if (/^uncertain\b/.test(p)) return "uncertain";
+	if (/^delete\b/.test(p)) return "delete";
+	if (/^missing\s*:/.test(p)) return "missing";
+	if (/no\s*verdict/.test(p)) return "no_verdict";
+	if (/not\s+checked/.test(p)) return "not_checked";
+	if (/parse\s*error|\berror\b|unknown/.test(p)) return "error";
+	return "other";
+}
+
+var ANNO_AI_ACTION_REVIEWS = {
+	uncertain: 1,
+	relabel_suggested: 1,
+	relabel_invalid: 1,
+	delete_suggested: 1,
+	no_verdict: 1,
+	not_checked: 1,
+	unknown: 1
+};
+
+function annoAiFrameAnnotations(name) {
+	var images, entry;
+	if (!name) return [];
+	images = (typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) ? allAnnotations.images : null;
+	if (!images) return [];
+	entry = (typeof frameImageEntry === "function") ? frameImageEntry(images, name) : images[name];
+	if (!entry && images[name]) entry = images[name];
+	return (entry && entry.annotations) ? entry.annotations : [];
+}
+
+/* Bucket for an AI-checked frame: "ok" | "relabel" | "needs" | "" (no AI).
+   Relabel = needs_review with only valid applied relabels.
+   Needs = every other needs_review frame. */
+function annoAiBucket(name) {
+	var meta, parts, i, kind, hasRelabel, hasOther, anns, r, review;
+	meta = annoAiOf(name);
+	if (!meta || !meta.status) return "";
+	if (meta.status === "auto_ok") return "ok";
+	if (meta.status !== "needs_review") return "";
+	hasRelabel = false;
+	hasOther = false;
+	parts = annoAiSplitReasons(meta.reason);
+	for (i = 0; i < parts.length; i++) {
+		kind = annoAiReasonKind(parts[i]);
+		if (kind === "relabel") hasRelabel = true;
+		else if (kind) hasOther = true;
+	}
+	anns = annoAiFrameAnnotations(name);
+	for (i = 0; i < anns.length; i++) {
+		r = annoAiNormalizeReview(anns[i] && anns[i].aiReview);
+		if (!r || r === "ok") continue;
+		if (r === "relabel") hasRelabel = true;
+		else if (ANNO_AI_ACTION_REVIEWS[r]) hasOther = true;
+		else hasOther = true;
+	}
+	if (!hasRelabel && !hasOther) hasOther = true;
+	if (hasRelabel && !hasOther) return "relabel";
+	return "needs";
+}
+
 function annoAiCounts() {
-	var seen = {}, name, meta, stem, needs = 0, total = 0, i, key, keys;
+	var seen = {}, name, meta, stem, bucket, needs = 0, relabel = 0, ok = 0, total = 0, i, key, keys;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices : null;
+	function add(nm) {
+		meta = annoAiOf(nm);
+		if (!meta) return;
+		stem = (typeof imageStem === "function") ? imageStem(nm) : String(nm).split("/").pop();
+		if (seen[stem]) return;
+		seen[stem] = 1;
+		total++;
+		bucket = annoAiBucket(nm);
+		if (bucket === "needs") needs++;
+		else if (bucket === "relabel") relabel++;
+		else if (bucket === "ok") ok++;
+	}
 	if (keys) {
-		for (i = 0; i < keys.length; i++) {
-			name = keys[i];
-			meta = annoAiOf(name);
-			if (!meta) continue;
-			stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
-			if (seen[stem]) continue;
-			seen[stem] = 1;
-			total++;
-			if (meta.status === "needs_review") needs++;
-		}
-		return { needs: needs, total: total };
+		for (i = 0; i < keys.length; i++) add(keys[i]);
+		return { needs: needs, relabel: relabel, ok: ok, total: total };
 	}
 	for (key in annoAiByName) {
 		if (!Object.prototype.hasOwnProperty.call(annoAiByName, key)) continue;
-		stem = (typeof imageStem === "function") ? imageStem(key) : String(key).split("/").pop();
-		if (seen[stem]) continue;
-		seen[stem] = 1;
-		total++;
-		if (annoAiByName[key].status === "needs_review") needs++;
+		add(key);
 	}
-	return { needs: needs, total: total };
+	return { needs: needs, relabel: relabel, ok: ok, total: total };
 }
 
 function annoAiAutoOkNames() {
@@ -719,16 +809,39 @@ function annoAiAutoOkNames() {
 	return out;
 }
 
+var ANNO_AI_FILTER_ALL = "all";
+var ANNO_AI_FILTER_NEEDS = "needs";
+var ANNO_AI_FILTER_RELABEL = "relabel";
+var ANNO_AI_FILTER_OK = "ok";
+var annoAiFilterMode = ANNO_AI_FILTER_NEEDS;
+
+function annoAiGetFilter() {
+	return annoAiFilterMode || ANNO_AI_FILTER_ALL;
+}
+
+function annoAiSetFilter(mode) {
+	mode = String(mode || "").trim();
+	if (mode !== ANNO_AI_FILTER_ALL && mode !== ANNO_AI_FILTER_NEEDS &&
+		mode !== ANNO_AI_FILTER_RELABEL && mode !== ANNO_AI_FILTER_OK) {
+		mode = ANNO_AI_FILTER_NEEDS;
+	}
+	annoAiFilterMode = mode;
+}
+
 function annoAiFilterEnabled() {
-	var box = document.getElementById("aiReviewOnly");
-	return !!(box && box.checked && annoAiHasAny());
+	return !!(annoAiHasAny() && annoAiGetFilter() !== ANNO_AI_FILTER_ALL);
 }
 
 function framePassesAiFilter(name) {
-	var meta;
-	if (!annoAiFilterEnabled()) return true;
-	meta = annoAiOf(name);
-	return !!(meta && meta.status === "needs_review");
+	var mode, bucket;
+	if (!annoAiHasAny()) return true;
+	mode = annoAiGetFilter();
+	if (mode === ANNO_AI_FILTER_ALL) return true;
+	bucket = annoAiBucket(name);
+	if (mode === ANNO_AI_FILTER_NEEDS) return bucket === "needs";
+	if (mode === ANNO_AI_FILTER_RELABEL) return bucket === "relabel";
+	if (mode === ANNO_AI_FILTER_OK) return bucket === "ok";
+	return true;
 }
 
 var ANNO_AI_HINT_LS_KEY = "annotool.aiReasonHint";
@@ -749,10 +862,48 @@ function annoAiSetHintVisiblePref(on) {
 	} catch (e) {}
 }
 
-function ensureAiReasonHintEls() {
+function syncAiReasonBarWidth() {
+	var bar = document.getElementById("aiReasonBar");
 	var box = document.getElementById("box");
-	var hint, toggle, label, text;
-	if (!box) return null;
+	var w;
+	if (!bar || !box) return;
+	w = box.style && box.style.width;
+	if (w) bar.style.width = w;
+	else if (box.offsetWidth > 0) bar.style.width = box.offsetWidth + "px";
+}
+
+function ensureAiReasonHintEls() {
+	var leftcol = document.getElementById("leftcol");
+	var box = document.getElementById("box");
+	var bar, hint, toggle, label, text;
+	bar = document.getElementById("aiReasonBar");
+	if (!bar) {
+		if (!leftcol && !box) return null;
+		bar = document.createElement("div");
+		bar.id = "aiReasonBar";
+		bar.hidden = true;
+		bar.setAttribute("aria-live", "polite");
+		if (box && box.parentNode) box.parentNode.insertBefore(bar, box);
+		else if (leftcol) leftcol.appendChild(bar);
+	}
+	toggle = document.getElementById("aiReasonHintToggle");
+	if (!toggle) {
+		toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.id = "aiReasonHintToggle";
+		toggle.hidden = true;
+		toggle.setAttribute("aria-label", "Εμφάνιση/απόκρυψη αιτίας AI");
+		bar.insertBefore(toggle, bar.firstChild);
+	}
+	if (!toggle._aiBound) {
+		toggle.addEventListener("click", function (ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			annoAiSetHintVisiblePref(!annoAiHintVisiblePref());
+			paintFrameAiReasonHint();
+		});
+		toggle._aiBound = true;
+	}
 	hint = document.getElementById("aiReasonHint");
 	if (!hint) {
 		hint = document.createElement("div");
@@ -766,36 +917,31 @@ function ensureAiReasonHintEls() {
 		text.className = "ai-reason-text";
 		hint.appendChild(label);
 		hint.appendChild(text);
-		box.appendChild(hint);
+		bar.appendChild(hint);
+	} else if (hint.parentNode !== bar) {
+		bar.appendChild(hint);
 	}
-	toggle = document.getElementById("aiReasonHintToggle");
-	if (!toggle) {
-		toggle = document.createElement("button");
-		toggle.type = "button";
-		toggle.id = "aiReasonHintToggle";
-		toggle.hidden = true;
-		toggle.setAttribute("aria-label", "Εμφάνιση/απόκρυψη αιτίας AI");
-		toggle.addEventListener("click", function (ev) {
-			ev.preventDefault();
-			ev.stopPropagation();
-			annoAiSetHintVisiblePref(!annoAiHintVisiblePref());
-			paintFrameAiReasonHint();
-		});
-		box.appendChild(toggle);
-	}
-	return { hint: hint, toggle: toggle };
+	if (toggle.parentNode !== bar) bar.insertBefore(toggle, hint);
+	return { bar: bar, hint: hint, toggle: toggle };
 }
 
 function paintFrameAiReasonHint() {
 	var els = ensureAiReasonHintEls();
-	var meta, reason, showStrip, prefOn, hint, toggle, textEl;
+	var meta, reason, showStrip, prefOn, bar, hint, toggle, textEl, hasAi, reserve;
 	if (!els) return;
+	bar = els.bar;
 	hint = els.hint;
 	toggle = els.toggle;
+	hasAi = annoAiHasAny();
 	meta = (typeof imName !== "undefined" && imName) ? annoAiOf(imName) : null;
 	reason = (meta && meta.status === "needs_review" && meta.reason) ? String(meta.reason).trim() : "";
 	prefOn = annoAiHintVisiblePref();
 	showStrip = !!(reason && prefOn);
+	/* Reserve a slim bar for every AI dataset so auto_ok ↔ needs_review does not jump. */
+	reserve = hasAi;
+	bar.hidden = !reserve;
+	bar.className = (reason && prefOn) ? "" : "ai-bar-empty";
+	syncAiReasonBarWidth();
 	if (reason) {
 		toggle.hidden = false;
 		toggle.className = prefOn ? "ai-hint-on" : "ai-hint-off";
@@ -807,6 +953,7 @@ function paintFrameAiReasonHint() {
 		toggle.className = "";
 		toggle.textContent = "";
 		toggle.removeAttribute("title");
+		toggle.removeAttribute("aria-pressed");
 	}
 	textEl = hint.querySelector(".ai-reason-text");
 	if (showStrip) {
@@ -822,7 +969,7 @@ function paintFrameAiReasonHint() {
 
 function paintFrameAiBadge() {
 	var el = document.getElementById("frameAiStatus");
-	var box, meta, reason;
+	var box, meta, reason, bucket;
 	if (!el) {
 		box = document.getElementById("box");
 		if (!box) return;
@@ -840,25 +987,58 @@ function paintFrameAiBadge() {
 		paintFrameAiReasonHint();
 		return;
 	}
+	bucket = annoAiBucket(imName);
 	el.hidden = false;
-	el.className = meta.status === "auto_ok" ? "ai-ok" : "ai-review";
-	el.textContent = meta.status === "auto_ok" ? "AI OK" : "Έλεγχος";
 	reason = meta.reason || "";
-	if (meta.status === "needs_review" && reason) {
-		el.title = reason;
-		el.textContent = "Έλεγχος";
-		el.setAttribute("data-reason", reason);
-	} else {
-		el.title = meta.status === "auto_ok" ? "AI: auto_ok" : "AI: needs_review";
+	if (bucket === "ok") {
+		el.className = "ai-ok";
+		el.textContent = "AI OK";
+		el.title = "AI: auto_ok";
 		el.removeAttribute("data-reason");
+	} else if (bucket === "relabel") {
+		el.className = "ai-relabel";
+		el.textContent = "Relabel";
+		el.title = reason || "AI: relabel only";
+		if (reason) el.setAttribute("data-reason", reason);
+		else el.removeAttribute("data-reason");
+	} else {
+		el.className = "ai-review";
+		el.textContent = "Έλεγχος";
+		el.title = reason || "AI: needs_review";
+		if (reason) el.setAttribute("data-reason", reason);
+		else el.removeAttribute("data-reason");
 	}
 	paintFrameAiReasonHint();
 }
 
+function syncAiReviewFilterButtons(counts) {
+	var root = document.getElementById("aiReviewFilter");
+	var mode = annoAiGetFilter();
+	var btns, i, btn, key, label, n;
+	if (!root) return;
+	btns = root.querySelectorAll(".ai-filter-btn");
+	for (i = 0; i < btns.length; i++) {
+		btn = btns[i];
+		key = btn.getAttribute("data-ai-filter") || "";
+		btn.classList.toggle("active", key === mode);
+		n = "";
+		if (counts) {
+			if (key === "all") n = String(counts.total);
+			else if (key === "needs") n = String(counts.needs);
+			else if (key === "relabel") n = String(counts.relabel);
+			else if (key === "ok") n = String(counts.ok);
+		}
+		if (key === "all") label = "Όλα";
+		else if (key === "needs") label = "Προς έλεγχο";
+		else if (key === "relabel") label = "Relabel";
+		else if (key === "ok") label = "AI OK";
+		else label = key;
+		btn.textContent = n ? (label + " (" + n + ")") : label;
+	}
+}
+
 function syncAiReviewUi() {
 	var wrap = document.getElementById("aiReviewWrap");
-	var box = document.getElementById("aiReviewOnly");
-	var label = document.getElementById("aiReviewOnlyLabel");
 	var btn = document.getElementById("aiMarkOkBtn");
 	var counts, has, noTrain;
 	has = annoAiHasAny();
@@ -872,11 +1052,7 @@ function syncAiReviewUi() {
 			? "Δεν διαθέσιμο με «Χωρίς εκπαίδευση»"
 			: "Στέλνει όλα τα auto_ok καρέ ως reviewed στον trainer";
 	}
-	if (label && counts) {
-		label.textContent = has
-			? ("Μόνο προς έλεγχο (" + counts.needs + "/" + counts.total + ")")
-			: "Μόνο προς έλεγχο";
-	}
+	syncAiReviewFilterButtons(counts);
 	paintFrameAiBadge();
 }
 
@@ -892,15 +1068,23 @@ function jumpToAiFilteredIfNeeded() {
 }
 
 function bindAiReviewUi() {
-	var box = document.getElementById("aiReviewOnly");
+	var root = document.getElementById("aiReviewFilter");
 	var btn = document.getElementById("aiMarkOkBtn");
-	if (box && !box._aiBound) {
-		box.checked = true;
-		box.addEventListener("change", function () {
+	if (root && !root._aiBound) {
+		annoAiSetFilter(ANNO_AI_FILTER_NEEDS);
+		root.addEventListener("click", function (ev) {
+			var t = ev.target;
+			var mode;
+			while (t && t !== root && !(t.getAttribute && t.getAttribute("data-ai-filter"))) t = t.parentNode;
+			if (!t || t === root) return;
+			mode = t.getAttribute("data-ai-filter");
+			if (!mode) return;
+			ev.preventDefault();
+			annoAiSetFilter(mode);
 			syncAiReviewUi();
-			if (box.checked) jumpToAiFilteredIfNeeded();
+			jumpToAiFilteredIfNeeded();
 		});
-		box._aiBound = true;
+		root._aiBound = true;
 	}
 	if (btn && !btn._aiBound) {
 		btn.addEventListener("click", function () {
@@ -925,6 +1109,7 @@ function bindAiReviewUi() {
 		});
 		btn._aiBound = true;
 	}
+	ensureAiReasonHintEls();
 	syncAiReviewUi();
 }
 
@@ -934,8 +1119,11 @@ window.AnnoAi = {
 	of: annoAiOf,
 	hasAny: annoAiHasAny,
 	counts: annoAiCounts,
+	bucket: annoAiBucket,
 	autoOkNames: annoAiAutoOkNames,
 	filterEnabled: annoAiFilterEnabled,
+	getFilter: annoAiGetFilter,
+	setFilter: function (mode) { annoAiSetFilter(mode); syncAiReviewUi(); jumpToAiFilteredIfNeeded(); },
 	passes: framePassesAiFilter,
 	attach: annoAiAttachAll,
 	apply: annoAiApplyToEntry,
@@ -1812,6 +2000,7 @@ function placeBoardImage(url, w, h) {
     im.visProp.highlight = !1;
     im.isDraggable = !1;
     document.getElementById("box").setAttribute("style", "width:" + w + "px;height:" + h + "px;");
+    syncAiReasonBarWidth();
     brd.resizeContainer(w, h);
     var brands = document.getElementById("brands");
     var points = document.getElementById("tpoints");
@@ -2163,8 +2352,7 @@ function loadAnnotations() {
         input.value = "";
         if (window.AnnoLive && AnnoLive.clearExposurePlan) AnnoLive.clearExposurePlan();
         if (window.AnnoLive) AnnoLive.refresh();
-        var aiBox = document.getElementById("aiReviewOnly");
-        if (aiBox && annoAiHasAny()) aiBox.checked = true;
+        if (annoAiHasAny()) annoAiSetFilter(ANNO_AI_FILTER_NEEDS);
         syncAiReviewUi();
         new Noty({ type: "success", theme: "mint", layout: "topRight", text: "μπήκαν " + ok + " json", timeout: 1600 }).show();
         if (!(brd && brd.renderer)) return;
@@ -2302,6 +2490,7 @@ function storeAnnotationImg() {
 				var _ar = annoAiNormalizeReview(obj.annotation.aiReview);
 				if (_ar) d.aiReview = _ar;
 			}
+			if (obj.annotation.aiOriginalLabel) d.aiOriginalLabel = String(obj.annotation.aiOriginalLabel);
 			a.annotations.push(d);
 		}
 	}
@@ -2374,6 +2563,7 @@ function loadAnnotationImg() {
                 var _rev = annoAiNormalizeReview(a[b].aiReview);
                 if (_rev) poly.annotation.aiReview = _rev;
             }
+            if (a[b].aiOriginalLabel) poly.annotation.aiOriginalLabel = String(a[b].aiOriginalLabel);
             if (poly.annotation.locked) applyBoxLock(poly);
             else applyAiReviewStyle(poly);
         }
@@ -2472,8 +2662,13 @@ function navFilterActive() {
 
 function noComboNoty() {
     var chosen = activeNavCombos();
-    var text;
-    if (annoAiFilterEnabled() && !chosen) text = "δεν υπάρχει άλλη εικόνα προς έλεγχο";
+    var text, mode;
+    if (annoAiFilterEnabled() && !chosen) {
+        mode = annoAiGetFilter();
+        if (mode === ANNO_AI_FILTER_RELABEL) text = "δεν υπάρχει άλλη εικόνα Relabel";
+        else if (mode === ANNO_AI_FILTER_OK) text = "δεν υπάρχει άλλη εικόνα AI OK";
+        else text = "δεν υπάρχει άλλη εικόνα προς έλεγχο";
+    }
     else if (chosen && chosen.length) text = "δεν υπάρχει άλλη εικόνα με αυτούς τους συνδυασμούς";
     else text = "δεν υπάρχει άλλη εικόνα με αυτόν τον συνδυασμό";
     new Noty({

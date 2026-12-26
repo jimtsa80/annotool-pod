@@ -123,15 +123,16 @@ An upstream AI pipeline may add optional fields on each `images[imageName]` entr
 | Field | Values | Meaning |
 | --- | --- | --- |
 | `aiStatus` | `auto_ok` or `needs_review` | Whether the frame still needs a human look |
-| `aiReason` | short string (optional) | Why it needs review (hint strip + badge tooltip) |
-| `annotations[].aiReview` | `ok`, `uncertain`, `relabeled`, or `not_checked` | Per-box AI confidence; `uncertain` / `relabeled` get a dashed amber outline |
+| `aiReason` | short string (optional) | Why it needs review (hint bar + badge tooltip); semicolon-separated reasons |
+| `annotations[].aiReview` | `ok`, `relabel` (alias `relabeled`), `relabel_suggested`, `relabel_invalid`, `delete_suggested`, `uncertain`, `no_verdict`, `not_checked`, `unknown` | Per-box AI verdict; `uncertain` / `relabel` / `relabel_suggested` get a dashed amber outline |
+| `annotations[].aiOriginalLabel` | string (optional) | Previous brand\|location before an AI relabel; kept through import/rebuild/export |
 
 Normal JSONs without these fields behave exactly as before. After import:
 
-- **Μόνο προς έλεγχο (X/Y)** appears next to Next/Prev (checked by default). While checked, Next/Prev and A/S skip `auto_ok` and only stop on `needs_review`. Uncheck to walk every frame.
-- The open frame shows a compact **AI OK** (green) or **Έλεγχος** (amber) badge when it has `aiStatus`.
-- On `needs_review` frames with a non-empty `aiReason`, a single-line translucent amber strip shows the reason at the top of the canvas (ellipsis + full tooltip). A tiny **×** / **◉** next to the badge hides or shows it; the choice is remembered in this browser (`annotool.aiReasonHint`). Plain JSONs and `auto_ok` frames stay visually unchanged.
-- Boxes with `aiReview` of `uncertain` or `relabeled` keep a dashed amber outline until the annotator relabels them. `aiReview` survives import, canvas rebuilds, and JSON export.
+- A 4-way filter appears next to Next/Prev (default **Προς έλεγχο**): **Όλα**, **Προς έλεγχο**, **Relabel**, **AI OK**, each with a live count. The three AI buckets partition every AI-checked frame: pure valid relabels → Relabel; other `needs_review` issues → Προς έλεγχο; `auto_ok` → AI OK. Next/Prev and A/S respect the active filter.
+- The open frame shows a compact **AI OK**, **Relabel**, or **Έλεγχος** badge when it has `aiStatus`.
+- On `needs_review` frames with a non-empty `aiReason`, a single-line **AI:** hint sits in a slim bar **above** the image (never over the canvas). Ellipsis + full tooltip. A tiny **×** / **◉** hides or shows the text; the choice is remembered in this browser (`annotool.aiReasonHint`). The bar height stays reserved on AI datasets so stepping between `auto_ok` and `needs_review` does not jump the layout.
+- Boxes with `aiReview` of `uncertain`, `relabel` / `relabeled`, or `relabel_suggested` keep a dashed amber outline until the annotator edits them. `aiReview` and `aiOriginalLabel` survive import, canvas rebuilds, and JSON export.
 - **Όλα AI OK → reviewed** (Export row) marks every `auto_ok` frame as `reviewed` and flushes the live file so the trainer receives them without stepping through each one. Disabled under **Χωρίς εκπαίδευση**.
 - JSON / json+csv exports still include every annotated frame (`auto_ok` and `needs_review`); the filter only affects navigation.
 
