@@ -303,11 +303,14 @@
 			tbl.innerHTML = '<tr><td class="hint">Αδυναμία φόρτωσης jobs (έλεγξε το Local Runner).</td></tr>';
 		});
 	}
-	function browse(kind, msgEl) {
+	function browse(kind, msgEl, opts) {
+		opts = opts || {};
 		var path = kind === "file" ? "/browse-file" : "/browse-folder";
 		var setMsg = msgEl === "brief" ? setBriefMsg : setFormMsg;
+		var body = {};
+		if (opts.mode) body.mode = opts.mode;
 		setMsg("Άνοιγμα διαλόγου…");
-		return runnerFetch("POST", path, {}).then(function (d) {
+		return runnerFetch("POST", path, body).then(function (d) {
 			var p = d && d.path;
 			if (!p) throw new Error("Δεν επιλέχθηκε διαδρομή");
 			setMsg("");
@@ -536,6 +539,7 @@
 		var clusterDir = ($("aiBatchClusterDir") && $("aiBatchClusterDir").value.trim()) || "";
 		var outDir = ($("aiBatchOutDir") && $("aiBatchOutDir").value.trim()) || "";
 		var brief = ($("aiBatchBrief") && $("aiBatchBrief").value.trim()) || "";
+		var preJson = ($("aiBatchPreJson") && $("aiBatchPreJson").value.trim()) || "";
 		var model = ($("aiBatchModel") && $("aiBatchModel").value) || "gemini-3-flash-preview";
 		var confRaw = $("aiBatchConf") && $("aiBatchConf").value;
 		var conf = confRaw === "" || confRaw == null ? 0.25 : Number(confRaw);
@@ -557,6 +561,7 @@
 			conf: conf,
 			dry_run: dryRun
 		};
+		if (preJson) body.pre_json = preJson;
 
 		setBusy(true);
 		setFormMsg("Εκκίνηση…");
@@ -609,6 +614,15 @@
 		});
 		if ($("aiBatchBrowseBrief")) $("aiBatchBrowseBrief").addEventListener("click", function () {
 			browse("file").then(function (p) { $("aiBatchBrief").value = p; }).catch(function () {});
+		});
+		if ($("aiBatchBrowsePreJson")) $("aiBatchBrowsePreJson").addEventListener("click", function () {
+			browse("file", null, { mode: "json" }).then(function (p) {
+				if ($("aiBatchPreJson")) $("aiBatchPreJson").value = p;
+			}).catch(function () {});
+		});
+		if ($("aiBatchClearPreJson")) $("aiBatchClearPreJson").addEventListener("click", function () {
+			if ($("aiBatchPreJson")) $("aiBatchPreJson").value = "";
+			setFormMsg("");
 		});
 		if ($("aiBatchRun")) $("aiBatchRun").addEventListener("click", function () { startJob(); });
 		if ($("aiBatchCancel")) $("aiBatchCancel").addEventListener("click", function () { cancelJob(); });

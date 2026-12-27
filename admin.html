@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=12">
+<link rel="stylesheet" href="css/admin.css?v=13">
 </head>
 <body>
 <div class="admin-shell">
@@ -214,6 +214,13 @@
 						<span class="aiBatchFieldRow">
 							<input id="aiBatchBrief" type="text" placeholder="προαιρετικό brief…" autocomplete="off">
 							<button type="button" id="aiBatchBrowseBrief">Επιλογή αρχείου</button>
+						</span>
+					</label>
+					<label class="aiBatchField grow">Έτοιμο .json (χωρίς YOLO — προαιρετικό)
+						<span class="aiBatchFieldRow">
+							<input id="aiBatchPreJson" type="text" placeholder="Προαιρετικό — αν δώσεις .json από Auto-Annotate, παραλείπεται το τοπικό YOLO" autocomplete="off">
+							<button type="button" id="aiBatchClearPreJson" class="aiBatchClearBtn" title="Καθαρισμός" aria-label="Καθαρισμός">×</button>
+							<button type="button" id="aiBatchBrowsePreJson">Επιλογή αρχείου</button>
 						</span>
 					</label>
 					<label class="aiBatchField">Μοντέλο Gemini
@@ -444,6 +451,6 @@
 	</div>
 </div>
 <script src="js/admin.js?v=17"></script>
-<script src="js/admin-ai-batch.js?v=2"></script>
+<script src="js/admin-ai-batch.js?v=3"></script>
 </body>
 </html>

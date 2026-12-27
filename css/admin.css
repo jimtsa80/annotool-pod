@@ -992,6 +992,21 @@ td .hint { font-size: 11px; }
 .aiBatchFieldRow input,
 .aiBatchFieldRow select { flex: 1 1 200px; min-width: 0; }
 .aiBatchFieldRow button { flex: 0 0 auto; }
+.aiBatchClearBtn {
+	flex: 0 0 auto;
+	min-width: 32px;
+	padding: 6px 10px;
+	line-height: 1;
+	font-size: 16px;
+	color: var(--text-muted);
+	background: var(--bg-elev);
+	border-color: var(--border-soft);
+}
+.aiBatchClearBtn:hover {
+	color: var(--text);
+	background: var(--bg-hover);
+	border-color: var(--border);
+}
 .aiBatchCheck {
 	flex-direction: row;
 	align-items: center;
