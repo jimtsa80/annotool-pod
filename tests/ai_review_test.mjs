@@ -44,7 +44,7 @@ t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
 t("modern.css cache bust v52", /modern\.css\?v=52/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
-t("ai-batch assets cache bust", /ai-batch-api\.js\?v=2/.test(html) && /ai-batch\.js\?v=2/.test(html) && /ai-batch\.css\?v=3/.test(html));
+t("ai-batch assets cache bust", /ai-batch-api\.js\?v=4/.test(html) && /ai-batch\.js\?v=4/.test(html) && /ai-batch\.css\?v=4/.test(html));
 t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /\.ai-box-added-badge/.test(css) && /aiReview:\s*"added"|added:\s*1/.test(src));
 t("added undo helpers present", /function annoAiRemoveOneAdded\(/.test(src) && /function annoAiFindAddedIndex\(/.test(src) && /function annoAiRemoveAddedOnFrame\(/.test(src));
 t("ai frame box list in index.html", /id="aiFrameBoxList"/.test(html));

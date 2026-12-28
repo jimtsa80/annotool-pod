@@ -387,5 +387,114 @@ await page.waitForFunction(() => {
 t("clear presets removes badge", await page.locator("#onlineAiBatchPresetsBadge").isHidden());
 await page.screenshot({ path: path.join(artifacts, "online-ai-batch-taxonomy.png") });
 
+// Frame range filter (Από / Έως καρέ)
+createBodies.length = 0;
+frameUploads.length = 0;
+startCalls.length = 0;
+await page.evaluate(() => {
+	const api = window.AnnoOnlineAiBatch._client();
+	const orig = api.runJobPipeline.bind(api);
+	window.__uploadedFrameNames = null;
+	api.runJobPipeline = function (opts) {
+		window.__uploadedFrameNames = (opts.files || []).map((f) => f.name);
+		return orig(opts);
+	};
+});
+const rangeFiles = [];
+for (let i = 1; i <= 12; i++) {
+	rangeFiles.push({
+		name: "frame_" + i + ".jpg",
+		mimeType: "image/jpeg",
+		buffer: tinyPng
+	});
+}
+await page.setInputFiles("#onlineAiBatchFrames", rangeFiles);
+await page.waitForFunction(() => {
+	const n = window.AnnoOnlineAiBatch._lastFrames().length;
+	const from = document.getElementById("onlineAiBatchFrom")?.value;
+	const to = document.getElementById("onlineAiBatchTo")?.value;
+	const count = document.getElementById("onlineAiBatchFrameCount")?.textContent || "";
+	return n === 12 && from === "1" && to === "12" && /12 καρέ/.test(count) && !/\(1–12\)/.test(count);
+});
+t("range: defaults Από=1 Έως=N after pick",
+	(await page.locator("#onlineAiBatchFrom").inputValue()) === "1"
+	&& (await page.locator("#onlineAiBatchTo").inputValue()) === "12");
+t("range: full 1..N count has no subset wording",
+	/12 καρέ/.test(await page.locator("#onlineAiBatchFrameCount").textContent())
+	&& !/\(1–12\)/.test(await page.locator("#onlineAiBatchFrameCount").textContent()));
+t("range: To placeholder shows N", (await page.locator("#onlineAiBatchTo").getAttribute("placeholder")) === "12");
+t("range: full default does not narrow",
+	!(await page.evaluate(() => window.AnnoOnlineAiBatch._currentRange().narrowed)));
+
+await page.fill("#onlineAiBatchFrom", "3");
+await page.fill("#onlineAiBatchTo", "5");
+await page.waitForFunction(() => {
+	const count = document.getElementById("onlineAiBatchFrameCount")?.textContent || "";
+	return /3 από 12 καρέ \(3–5\)/.test(count);
+});
+t("range: live count shows sliced hint", /3 από 12 καρέ \(3–5\)/.test(
+	await page.locator("#onlineAiBatchFrameCount").textContent()
+));
+const slicedNames = await page.evaluate(() =>
+	window.AnnoOnlineAiBatch._slicedFrames().map((f) => f.name)
+);
+t("range: sliced frames are 1-based inclusive",
+	JSON.stringify(slicedNames) === JSON.stringify(["frame_3.jpg", "frame_4.jpg", "frame_5.jpg"]));
+t("range: run enabled for valid slice", !(await page.locator("#onlineAiBatchRun").isDisabled()));
+t("range: empty Έως still means N", await page.evaluate(() => {
+	document.getElementById("onlineAiBatchFrom").value = "10";
+	document.getElementById("onlineAiBatchTo").value = "";
+	const r = window.AnnoOnlineAiBatch._updateRangeUi().range;
+	return r.ok && r.from === 10 && r.to === 12 && r.narrowed === true && r.count === 3;
+}));
+await page.fill("#onlineAiBatchFrom", "3");
+await page.fill("#onlineAiBatchTo", "5");
+
+await page.fill("#onlineAiBatchTo", "99");
+await page.waitForFunction(() => {
+	const warn = document.getElementById("onlineAiBatchRangeWarn");
+	return warn && !warn.hidden && /υπερβαίνει/.test(warn.textContent || "");
+});
+t("range: invalid to>N shows warning", /υπερβαίνει/.test(await page.locator("#onlineAiBatchRangeWarn").textContent()));
+t("range: run disabled when invalid", await page.locator("#onlineAiBatchRun").isDisabled());
+
+await page.fill("#onlineAiBatchTo", "5");
+await page.evaluate(() => {
+	window.AnnoOnlineAiBatch._setStatusCache({
+		enabled: true,
+		model: "gemini-mock",
+		version: "0.7.26",
+		max_files_per_request: 2,
+		max_frames: 2
+	});
+	window.AnnoOnlineAiBatch._updateRangeUi();
+});
+await page.waitForFunction(() => {
+	const warn = document.getElementById("onlineAiBatchRangeWarn");
+	return warn && !warn.hidden && /max_frames/.test(warn.textContent || "");
+});
+t("range: max_frames checked against sliced count",
+	/max_frames/.test(await page.locator("#onlineAiBatchRangeWarn").textContent())
+	&& (await page.locator("#onlineAiBatchRun").isDisabled()));
+
+await page.evaluate(() => {
+	window.AnnoOnlineAiBatch._setStatusCache({
+		enabled: true,
+		model: "gemini-mock",
+		version: "0.7.26",
+		max_files_per_request: 2,
+		max_frames: 5000
+	});
+	window.AnnoOnlineAiBatch._updateRangeUi();
+});
+await page.fill("#onlineAiBatchCluster", "slice_demo");
+await page.selectOption("#onlineAiBatchFamily", "RLWC");
+await page.click("#onlineAiBatchRun");
+await page.waitForFunction(() => Array.isArray(window.__uploadedFrameNames), null, { timeout: 10000 });
+const uploaded = await page.evaluate(() => window.__uploadedFrameNames);
+t("range: only sliced frames uploaded",
+	JSON.stringify(uploaded) === JSON.stringify(["frame_3.jpg", "frame_4.jpg", "frame_5.jpg"]));
+await page.screenshot({ path: path.join(artifacts, "online-ai-batch-frame-range.png") });
+
 await browser.close();
 console.log("\n" + ok + " assertions passed");

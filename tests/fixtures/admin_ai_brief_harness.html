@@ -38,6 +38,22 @@ body { margin: 0; background: #0f1419; color: #e8eef2; font-family: system-ui, s
 						<button type="button" id="aiBatchFamRefresh" title="Ανανέωση families">↻</button>
 					</span>
 				</label>
+				<label class="aiBatchField grow">Φάκελος καρέ (από browser)
+					<span class="aiBatchFieldRow">
+						<input id="aiBatchFrames" type="file" multiple accept="image/*">
+					</span>
+					<span id="aiBatchFrameCount" class="hint"></span>
+				</label>
+				<div class="aiBatchRangeRow" id="aiBatchRangeRow">
+					<label class="aiBatchField aiBatchRangeField">Από καρέ
+						<input id="aiBatchFrom" type="number" class="numInput" min="1" step="1" placeholder="1" inputmode="numeric">
+					</label>
+					<label class="aiBatchField aiBatchRangeField">Έως καρέ
+						<input id="aiBatchTo" type="number" class="numInput" min="1" step="1" placeholder="τελευταίο" inputmode="numeric">
+					</label>
+					<button type="button" id="aiBatchRangeClear" class="aiBatchGhostBtn" title="Καθαρισμός εύρους">Καθαρισμός</button>
+				</div>
+				<p id="aiBatchRangeWarn" class="aiBatchRangeWarn" hidden role="alert"></p>
 				<label class="aiBatchField grow">Όνομα cluster
 					<input id="aiBatchClusterName" type="text" value="cluster_1" autocomplete="off">
 				</label>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=15">
+<link rel="stylesheet" href="css/admin.css?v=16">
 </head>
 <body>
 <div class="admin-shell">
@@ -201,6 +201,16 @@
 						</span>
 						<span id="aiBatchFrameCount" class="hint"></span>
 					</label>
+					<div class="aiBatchRangeRow" id="aiBatchRangeRow">
+						<label class="aiBatchField aiBatchRangeField">Από καρέ
+							<input id="aiBatchFrom" type="number" class="numInput" min="1" step="1" placeholder="1" inputmode="numeric">
+						</label>
+						<label class="aiBatchField aiBatchRangeField">Έως καρέ
+							<input id="aiBatchTo" type="number" class="numInput" min="1" step="1" placeholder="τελευταίο" inputmode="numeric">
+						</label>
+						<button type="button" id="aiBatchRangeClear" class="aiBatchGhostBtn" title="Καθαρισμός εύρους">Καθαρισμός</button>
+					</div>
+					<p id="aiBatchRangeWarn" class="aiBatchRangeWarn" hidden role="alert"></p>
 					<label class="aiBatchField grow">Όνομα cluster
 						<input id="aiBatchClusterName" type="text" placeholder="από όνομα φακέλου" autocomplete="off">
 					</label>
@@ -442,8 +452,8 @@
 		<div id="cropModalMeta" class="cropModalMeta"></div>
 	</div>
 </div>
-<script src="js/ai-batch-api.js?v=2"></script>
+<script src="js/ai-batch-api.js?v=4"></script>
 <script src="js/admin.js?v=17"></script>
-<script src="js/admin-ai-batch.js?v=4"></script>
+<script src="js/admin-ai-batch.js?v=6"></script>
 </body>
 </html>

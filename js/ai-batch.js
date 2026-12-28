@@ -14,6 +14,8 @@
 	var presetsTxtRaw = null;
 	var presetsParsed = null;
 	var excludedLabels = {};
+	var clusterAutoBase = "";
+	var clusterManual = false;
 
 	function $(id) { return document.getElementById(id); }
 	function esc(s) {
@@ -109,18 +111,127 @@
 		}).join("");
 		if (prev && fams.indexOf(prev) >= 0) sel.value = prev;
 	}
+	function helpers() { return window.AnnoAiBatchApi || {}; }
+	function readRangeInputs() {
+		var fromEl = $("onlineAiBatchFrom");
+		var toEl = $("onlineAiBatchTo");
+		return {
+			fromRaw: fromEl ? fromEl.value : "",
+			toRaw: toEl ? toEl.value : ""
+		};
+	}
+	function setDefaultRangeInputs(n) {
+		var fromEl = $("onlineAiBatchFrom");
+		var toEl = $("onlineAiBatchTo");
+		n = Math.max(0, Number(n) || 0);
+		if (fromEl) fromEl.value = n ? "1" : "";
+		if (toEl) toEl.value = n ? String(n) : "";
+	}
+	function currentRange() {
+		var h = helpers();
+		var r = readRangeInputs();
+		if (!h.parseFrameRange) {
+			return {
+				ok: !!lastFrames.length,
+				active: false,
+				narrowed: false,
+				from: 1,
+				to: lastFrames.length,
+				count: lastFrames.length,
+				error: lastFrames.length ? null : "Επίλεξε φάκελο με εικόνες.",
+				hint: lastFrames.length ? (lastFrames.length + " καρέ") : ""
+			};
+		}
+		return h.parseFrameRange(r.fromRaw, r.toRaw, lastFrames.length);
+	}
+	function slicedFrames() {
+		var h = helpers();
+		var range = currentRange();
+		if (!range.ok) return [];
+		if (h.sliceFrames) return h.sliceFrames(lastFrames, range.from, range.to);
+		return lastFrames.slice(range.from - 1, range.to);
+	}
+	function syncClusterSuggestion(range) {
+		var nameEl = $("onlineAiBatchCluster");
+		var h = helpers();
+		if (!nameEl || clusterManual || !clusterAutoBase) return;
+		if (h.suggestClusterName) {
+			nameEl.value = h.suggestClusterName(clusterAutoBase, range);
+		} else {
+			nameEl.value = clusterAutoBase;
+		}
+	}
+	function updateRangeUi() {
+		var h = helpers();
+		var range = currentRange();
+		var countEl = $("onlineAiBatchFrameCount");
+		var warnEl = $("onlineAiBatchRangeWarn");
+		var toEl = $("onlineAiBatchTo");
+		var runBtn = $("onlineAiBatchRun");
+		var N = lastFrames.length;
+		var maxErr = null;
+		var firstLast = "";
+		var sliced;
+
+		if (toEl) {
+			toEl.placeholder = N ? String(N) : "τελευταίο";
+		}
+
+		if (range.ok && N) {
+			sliced = slicedFrames();
+			if (sliced.length) {
+				firstLast = " · " + (sliced[0].name || "?");
+				if (sliced.length > 1) firstLast += " … " + (sliced[sliced.length - 1].name || "?");
+			}
+			if (statusCache && h.maxFramesError) {
+				maxErr = h.maxFramesError(range.count, statusCache.max_frames);
+			}
+		}
+
+		if (countEl) {
+			if (!N) countEl.textContent = "";
+			else if (range.ok) countEl.textContent = (range.hint || "") + firstLast;
+			else countEl.textContent = formatElFallback(N) + " καρέ";
+		}
+		if (warnEl) {
+			warnEl.textContent = range.error || maxErr || "";
+			warnEl.hidden = !(range.error || maxErr);
+		}
+		if (runBtn) {
+			runBtn.disabled = !N || !range.ok || range.count < 1 || !!maxErr;
+		}
+		syncClusterSuggestion(range);
+		return { range: range, maxErr: maxErr, files: range.ok ? slicedFrames() : [] };
+	}
+	function formatElFallback(n) {
+		var h = helpers();
+		if (h.formatElCount) return h.formatElCount(n);
+		return String(n);
+	}
 	function onFramesPicked() {
 		var input = $("onlineAiBatchFrames");
 		var api = ensureClient();
 		var files = api.filterImageFiles(input && input.files);
 		lastFrames = files;
+		setDefaultRangeInputs(files.length);
+		clusterManual = false;
+		clusterAutoBase = api.folderNameFromFiles(files) || "";
 		var nameEl = $("onlineAiBatchCluster");
-		var countEl = $("onlineAiBatchFrameCount");
-		if (countEl) countEl.textContent = files.length ? (files.length + " εικόνες") : "";
-		if (nameEl && !nameEl.value.trim()) {
-			var folder = api.folderNameFromFiles(files);
-			if (folder) nameEl.value = folder;
+		if (nameEl) {
+			if (clusterAutoBase) nameEl.value = clusterAutoBase;
+			else if (!nameEl.value.trim()) nameEl.value = "";
 		}
+		updateRangeUi();
+	}
+	function onClusterInput() {
+		clusterManual = true;
+	}
+	function onRangeInput() {
+		updateRangeUi();
+	}
+	function resetRange() {
+		setDefaultRangeInputs(lastFrames.length);
+		updateRangeUi();
 	}
 	function readPreJson() {
 		var input = $("onlineAiBatchPreJson");
@@ -258,6 +369,7 @@
 			if (st && st.enabled === false) {
 				setPill("badge-bad", "Απενεργοποιημένο");
 				setMsg("Το Online AI Batch είναι απενεργοποιημένο στο pod (λείπει GEMINI_API_KEY).", true);
+				updateRangeUi();
 				return st;
 			}
 			var bits = ["Ενεργό"];
@@ -265,11 +377,13 @@
 			if (st && st.version) bits.push("v" + st.version);
 			setPill("badge-ok", bits.join(" · "));
 			setMsg("");
+			updateRangeUi();
 			return st;
 		}, function (e) {
 			statusCache = null;
 			setPill("badge-bad", e.status === 404 ? "Μη διαθέσιμο" : "Σφάλμα");
 			setMsg(e.message || String(e), true);
+			updateRangeUi();
 			return null;
 		});
 	}
@@ -341,9 +455,14 @@
 		var confRaw = $("onlineAiBatchConf") && $("onlineAiBatchConf").value;
 		var conf = confRaw === "" || confRaw == null ? 0.25 : Number(confRaw);
 		var runBtn = $("onlineAiBatchRun");
+		var ui = updateRangeUi();
+		var files = ui.files || [];
 		if (!family) { setMsg("Επίλεξε οικογένεια.", true); return Promise.resolve(); }
 		if (!cluster) { setMsg("Δώσε όνομα cluster.", true); return Promise.resolve(); }
 		if (!lastFrames.length) { setMsg("Επίλεξε φάκελο με εικόνες.", true); return Promise.resolve(); }
+		if (!ui.range.ok) { setMsg(ui.range.error || "Άκυρο εύρος καρέ.", true); return Promise.resolve(); }
+		if (ui.maxErr) { setMsg(ui.maxErr, true); return Promise.resolve(); }
+		if (!files.length) { setMsg("Κανένα καρέ στο επιλεγμένο εύρος.", true); return Promise.resolve(); }
 		if (!isFinite(conf) || conf < 0 || conf > 1) { setMsg("Το confidence πρέπει να είναι 0–1.", true); return Promise.resolve(); }
 		if (statusCache && statusCache.enabled === false) {
 			setMsg("Το Online AI Batch είναι απενεργοποιημένο στο pod.", true);
@@ -364,7 +483,7 @@
 				pre_json: pre || undefined,
 				presets_txt: presetsTxtRaw || undefined,
 				excluded_labels: excl.length ? excl : undefined,
-				files: lastFrames,
+				files: files,
 				maxPerRequest: maxPer,
 				onStage: function (stage) {
 					if (stage === "create") setMsg("Δημιουργία εργασίας…");
@@ -378,10 +497,10 @@
 		}).then(function () {
 			setMsg("Η εργασία ξεκίνησε στο pod.", false);
 			setUploadMsg("");
-			if (runBtn) runBtn.disabled = false;
+			updateRangeUi();
 			return loadJobs();
 		}, function (e) {
-			if (runBtn) runBtn.disabled = false;
+			updateRangeUi();
 			setMsg(e.message || String(e), true);
 		});
 	}
@@ -480,6 +599,23 @@
 		if (backdrop) backdrop.addEventListener("click", closePanel);
 		var frames = $("onlineAiBatchFrames");
 		if (frames) frames.addEventListener("change", onFramesPicked);
+		var fromEl = $("onlineAiBatchFrom");
+		var toEl = $("onlineAiBatchTo");
+		if (fromEl) {
+			fromEl.addEventListener("input", onRangeInput);
+			fromEl.addEventListener("change", onRangeInput);
+		}
+		if (toEl) {
+			toEl.addEventListener("input", onRangeInput);
+			toEl.addEventListener("change", onRangeInput);
+		}
+		var rangeClear = $("onlineAiBatchRangeClear");
+		if (rangeClear) rangeClear.addEventListener("click", resetRange);
+		var clusterEl = $("onlineAiBatchCluster");
+		if (clusterEl) {
+			clusterEl.addEventListener("input", onClusterInput);
+			clusterEl.addEventListener("change", onClusterInput);
+		}
 		var presets = $("onlineAiBatchPresetsTxt");
 		if (presets) presets.addEventListener("change", onPresetsTxtPicked);
 		var presetsClear = $("onlineAiBatchPresetsClear");
@@ -543,13 +679,18 @@
 		_client: function () { return ensureClient(); },
 		_setClient: function (c) { client = c; },
 		_statusCache: function () { return statusCache; },
+		_setStatusCache: function (st) { statusCache = st; },
 		_isOpen: function () { return panelOpen; },
 		_stopPoll: stopPoll,
 		_loadJobs: loadJobs,
 		_checkStatus: checkStatus,
 		_startBatch: startBatch,
 		_renderJobs: renderJobs,
-		_syncOpenBtn: syncOpenBtn
+		_syncOpenBtn: syncOpenBtn,
+		_lastFrames: function () { return lastFrames.slice(); },
+		_slicedFrames: slicedFrames,
+		_updateRangeUi: updateRangeUi,
+		_currentRange: currentRange
 	};
 
 	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind);
