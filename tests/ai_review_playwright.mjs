@@ -237,6 +237,131 @@ t("undo: toolbar hidden when none left", snap.undoBtnHidden === true);
 t("undo: modal closed", snap.modalHidden === true);
 await page.screenshot({ path: path.join(artifacts, "ai-undo-all-done.png") });
 
+// ---- Adjacent / overlapping same-label ↩ arrows (regression) ----
+await page.evaluate(() => {
+	try { localStorage.removeItem("annotool.aiReasonHint"); } catch (e) {}
+	imIndices = ["adj01"];
+	allAnnotations.images = {
+		adj01: {
+			imageName: "adj01",
+			width: 640,
+			height: 360,
+			aiStatus: "needs_review",
+			aiReason: "relabel #1 Nike|Shirt -> Adidas|Shirt; relabel #2 Nike|Shirt -> Adidas|Shirt; delete #1 (Hero|Board); delete #2 (Hero|Board)",
+			annotations: [
+				{ brand: "Adidas", tpoint: "Shirt", hits: 1, startPoint: [80, 80], diagPoint: [170, 150], aiReview: "relabel", aiOriginalLabel: "Nike|Shirt" },
+				{ brand: "Adidas", tpoint: "Shirt", hits: 1, startPoint: [172, 80], diagPoint: [262, 150], aiReview: "relabel", aiOriginalLabel: "Nike|Shirt" },
+				{ brand: "Keep", tpoint: "LED", hits: 1, startPoint: [400, 40], diagPoint: [460, 90], aiReview: "ok" }
+			],
+			aiDeleted: [
+				{ brand: "Hero", tpoint: "Board", hits: 1, startPoint: [80, 220], diagPoint: [150, 280], aiReview: "deleted" },
+				{ brand: "Hero", tpoint: "Board", hits: 1, startPoint: [90, 230], diagPoint: [160, 290], aiReview: "deleted" }
+			]
+		}
+	};
+	annoAiClear();
+	annoAiIngestImages(allAnnotations.images);
+	annoAiSetFilter("needs");
+	imName = "adj01";
+	imIndex = 0;
+	syncAiReviewUi();
+	loadImg(0);
+});
+st = await page.evaluate(() => window.__harnessState());
+t("adj: canvas has 2 relabel + 2 deleted undos", st.canvasUndoBtns.filter((b) => b.kind === "relabel").length === 2 && st.canvasUndoBtns.filter((b) => b.kind === "deleted").length === 2);
+t("adj: relabel canvas indices distinct", (() => {
+	const idxs = st.canvasUndoBtns.filter((b) => b.kind === "relabel").map((b) => b.index).sort();
+	return idxs[0] === "0" && idxs[1] === "1";
+})());
+t("adj: deleted canvas indices distinct", (() => {
+	const idxs = st.canvasUndoBtns.filter((b) => b.kind === "deleted").map((b) => b.index).sort();
+	return idxs[0] === "0" && idxs[1] === "1";
+})());
+t("adj: canvas badges do not overlap", (() => {
+	const btns = st.canvasUndoBtns;
+	for (let i = 0; i < btns.length; i++) {
+		for (let j = i + 1; j < btns.length; j++) {
+			const a = btns[i], b = btns[j];
+			const overlap = !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+			if (overlap) return false;
+		}
+	}
+	return true;
+})());
+await page.screenshot({ path: path.join(artifacts, "ai-adj-undo-arrows.png") });
+
+// Click second relabel ↩ on canvas — only that box must undo
+await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="relabel"][data-ai-index="1"]');
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+st = await page.evaluate(() => window.__harnessState());
+t("adj: clicked index-1 undoes only second Nike", snap.frames.adj01.annotations.some((a) => a.brand === "Nike" && a.tpoint === "Shirt" && a.aiReview === "ok" && !a.aiOriginalLabel));
+t("adj: first Adidas relabel intact after neighbor click", snap.frames.adj01.annotations.some((a) => a.brand === "Adidas" && a.aiOriginalLabel === "Nike|Shirt"));
+t("adj: one canvas relabel arrow remains", st.canvasUndoBtns.filter((b) => b.kind === "relabel").length === 1);
+t("adj: remaining relabel arrow is index 0", st.canvasUndoBtns.some((b) => b.kind === "relabel" && b.index === "0"));
+
+// Click remaining relabel, then deleted in reverse order
+await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="relabel"][data-ai-index="0"]');
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("adj: first relabel undone independently", snap.frames.adj01.annotations.filter((a) => a.brand === "Nike" && a.tpoint === "Shirt" && a.aiReview === "ok").length === 2);
+t("adj: no relabel arrows left", (await page.evaluate(() => window.__harnessState())).canvasUndoBtns.filter((b) => b.kind === "relabel").length === 0);
+
+await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="deleted"][data-ai-index="1"]');
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+st = await page.evaluate(() => window.__harnessState());
+t("adj: deleted index-1 restored only", snap.frames.adj01.aiDeleted.length === 1 && snap.frames.adj01.annotations.some((a) => a.brand === "Hero" && a.tpoint === "Board"));
+t("adj: one deleted arrow remains", st.canvasUndoBtns.filter((b) => b.kind === "deleted").length === 1);
+t("adj: remaining deleted arrow remapped to 0", st.canvasUndoBtns.some((b) => b.kind === "deleted" && b.index === "0"));
+
+await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="deleted"][data-ai-index="0"]');
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+st = await page.evaluate(() => window.__harnessState());
+t("adj: both deleted restored", snap.frames.adj01.aiDeleted.length === 0 && snap.frames.adj01.annotations.filter((a) => a.brand === "Hero").length === 2);
+t("adj: no undo arrows left", st.canvasUndoBtns.length === 0);
+t("adj: changeCount cleared", snap.changes === 0);
+await page.screenshot({ path: path.join(artifacts, "ai-adj-undo-done.png") });
+
+// Overlapping boxes with same relabel — click each in both orders via list + canvas
+await page.evaluate(() => {
+	allAnnotations.images = {
+		ov1: {
+			imageName: "ov1",
+			width: 640,
+			height: 360,
+			aiStatus: "needs_review",
+			aiReason: "relabel #1 Old|Y -> New|Y; relabel #2 Old|Y -> New|Y",
+			annotations: [
+				{ brand: "New", tpoint: "Y", hits: 1, startPoint: [100, 100], diagPoint: [200, 180], aiReview: "relabel", aiOriginalLabel: "Old|Y" },
+				{ brand: "New", tpoint: "Y", hits: 1, startPoint: [110, 110], diagPoint: [210, 190], aiReview: "relabel", aiOriginalLabel: "Old|Y" }
+			]
+		}
+	};
+	annoAiClear();
+	annoAiIngestImages(allAnnotations.images);
+	imIndices = ["ov1"];
+	imName = "ov1";
+	imIndex = 0;
+	syncAiReviewUi();
+	loadImg(0);
+});
+st = await page.evaluate(() => window.__harnessState());
+t("overlap: two distinct canvas indices", st.canvasUndoBtns.filter((b) => b.kind === "relabel").length === 2 &&
+	st.canvasUndoBtns[0].index !== st.canvasUndoBtns[1].index);
+t("overlap: badges deconflicted", (() => {
+	const a = st.canvasUndoBtns[0], b = st.canvasUndoBtns[1];
+	return !(!(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+})());
+// Undo index 0 first via list, then canvas index 0 (was 1) — neighbor must not vanish early
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="relabel"][data-ai-index="0"] .ai-box-undo-btn');
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+st = await page.evaluate(() => window.__harnessState());
+t("overlap: undid only first overlapping", snap.frames.ov1.annotations.filter((a) => a.aiOriginalLabel === "Old|Y").length === 1);
+t("overlap: one list + one canvas arrow remain", st.boxListRows.filter((r) => r.kind === "relabel").length === 1 && st.canvasUndoBtns.filter((b) => b.kind === "relabel").length === 1);
+await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="relabel"]');
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("overlap: second undone without phantom clear", snap.frames.ov1.annotations.every((a) => a.brand === "Old" && a.aiReview === "ok" && !a.aiOriginalLabel));
+t("overlap: changes cleared", snap.changes === 0);
+await page.screenshot({ path: path.join(artifacts, "ai-overlap-undo-done.png") });
+
 await browser.close();
 console.log("\n" + ok + " playwright assertions passed");
 console.log("artifacts:", artifacts);

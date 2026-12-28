@@ -156,7 +156,9 @@ function paintMockBoxes(anns) {
 			tpoint: a.tpoint || "",
 			hits: a.hits || 1,
 			aiReview: a.aiReview,
-			aiOriginalLabel: a.aiOriginalLabel
+			aiOriginalLabel: a.aiOriginalLabel,
+			startPoint: a.startPoint ? a.startPoint.slice() : undefined,
+			diagPoint: a.diagPoint ? a.diagPoint.slice() : undefined
 		}, a.startPoint, a.diagPoint);
 		if (typeof applyAiReviewStyle === "function") applyAiReviewStyle(poly);
 		brd.objectsList.push(poly);
@@ -408,9 +410,16 @@ window.__harnessState = function () {
 		};
 	}) : [];
 	var canvasUndoBtns = Array.prototype.slice.call(document.querySelectorAll("#aiBoxUndoLayer .ai-box-undo-btn")).map(function (btn) {
+		var left = parseFloat(btn.style.left) || 0;
+		var top = parseFloat(btn.style.top) || 0;
 		return {
 			index: btn.getAttribute("data-ai-index") || "",
-			title: btn.title || ""
+			kind: btn.getAttribute("data-ai-undo") || "",
+			title: btn.title || "",
+			left: left,
+			top: top,
+			right: left + 22,
+			bottom: top + 22
 		};
 	});
 	return {

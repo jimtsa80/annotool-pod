@@ -39,7 +39,7 @@ t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v56", /webannotool\.js\?v=56/.test(html));
+t("webannotool cache bust v57", /webannotool\.js\?v=57/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
 t("modern.css cache bust v51", /modern\.css\?v=51/.test(html));
@@ -71,6 +71,9 @@ t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
 t("bucket helper present", /function annoAiBucket\(/.test(src));
 t("undo helpers present", /function annoAiUndoFrame\(/.test(src) && /function annoAiUndoRelabelPair\(/.test(src) && /function annoAiUndoDeletedLabel\(/.test(src) && /function annoAiUndoAllChanges\(/.test(src));
 t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src) && /function annoAiRestoreOneDeleted\(/.test(src) && /function paintAiFrameBoxList\(/.test(src));
+t("per-box undo geometry helpers present", /function annoAiFindDeletedIndex\(/.test(src) && /function annoAiPlaceUndoBtnPos\(/.test(src) && /function annoAiPolyLiveGeom\(/.test(src));
+t("canvas undo layer deconflicts badges", /annoAiPlaceUndoBtnPos\(/.test(src) && /usedRelabel/.test(src));
+t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.startPoint\[0\]\s*\*\s*sx/.test(src));
 
 /* ---- AnnoAi helpers via vm ---- */
 {
@@ -237,8 +240,10 @@ t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src)
 		console,
 		Object,
 		String,
+		Number,
 		Math,
 		Array,
+		isFinite,
 		document: documentStub,
 		localStorage: {
 			getItem(k) { return Object.prototype.hasOwnProperty.call(ls, k) ? ls[k] : null; },
@@ -268,7 +273,8 @@ t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src)
 		annoAiHintVisiblePref, annoAiSetHintVisiblePref, annoAiGetFilter, annoAiSetFilter,
 		annoAiNormalizeDeleted, annoAiChangeCount, annoAiCollectChanges, annoAiFrameHasUndoable,
 		annoAiUndoFrame, annoAiUndoRelabelPair, annoAiUndoDeletedLabel, annoAiUndoAllChanges,
-		annoAiUndoOneBoxRelabel, annoAiRestoreOneDeleted, annoAiFindRelabelIndex, paintAiFrameBoxList,
+		annoAiUndoOneBoxRelabel, annoAiRestoreOneDeleted, annoAiFindRelabelIndex, annoAiFindDeletedIndex,
+		paintAiFrameBoxList, paintAiBoxUndoLayer, annoAiPlaceUndoBtnPos, annoAiPolyLiveGeom,
 		annoAiFrameDeleted, imageStem
 	} = sandbox;
 
@@ -487,6 +493,149 @@ t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src)
 	t("per-box Other still deleted", (perBox.pb2.aiDeleted || []).length === 1 && perBox.pb2.aiDeleted[0].brand === "Other" && perBox.pb2.aiDeleted[0].tpoint === "Board");
 	t("per-box reason keeps remaining delete", /Other\|Board/.test(annoAiOf("pb2").reason) && !/Hero\|Stumps/.test(annoAiOf("pb2").reason));
 	t("per-box changeCount after one restore", annoAiChangeCount() === 2);
+
+	/* ---- Same-label / adjacent / overlapping undo identity ---- */
+	const twin = {
+		"tw1": {
+			imageName: "tw1",
+			aiStatus: "needs_review",
+			aiReason: "relabel #1 Nike|Shirt -> Adidas|Shirt; relabel #2 Nike|Shirt -> Adidas|Shirt",
+			annotations: [
+				{ brand: "Adidas", tpoint: "Shirt", hits: 1, startPoint: [100, 100], diagPoint: [180, 160], aiReview: "relabel", aiOriginalLabel: "Nike|Shirt" },
+				{ brand: "Adidas", tpoint: "Shirt", hits: 1, startPoint: [190, 100], diagPoint: [270, 160], aiReview: "relabel", aiOriginalLabel: "Nike|Shirt" },
+				{ brand: "Keep", tpoint: "LED", hits: 1, startPoint: [10, 10], diagPoint: [40, 40], aiReview: "ok" }
+			],
+			aiDeleted: [
+				{ brand: "Hero", tpoint: "Stumps", hits: 1, startPoint: [300, 200], diagPoint: [360, 260], aiReview: "deleted" },
+				{ brand: "Hero", tpoint: "Stumps", hits: 1, startPoint: [370, 200], diagPoint: [430, 260], aiReview: "deleted" }
+			]
+		}
+	};
+	sandbox.imIndices = ["tw1"];
+	sandbox.allAnnotations.images = twin;
+	annoAiClear();
+	annoAiIngestImages(twin);
+	sandbox.imName = "tw1";
+	t("twin find second same-label by geom", annoAiFindRelabelIndex("tw1", twin.tw1.annotations[1]) === 1);
+	t("twin find first same-label by geom", annoAiFindRelabelIndex("tw1", twin.tw1.annotations[0]) === 0);
+	t("twin ambiguous without geom refuses", annoAiFindRelabelIndex("tw1", {
+		aiOriginalLabel: "Nike|Shirt", brand: "Adidas", tpoint: "Shirt"
+	}) === -1);
+	t("twin closest when slightly moved", annoAiFindRelabelIndex("tw1", {
+		aiOriginalLabel: "Nike|Shirt", brand: "Adidas", tpoint: "Shirt",
+		startPoint: [192, 101], diagPoint: [271, 161]
+	}) === 1);
+	t("twin deleted find by geom", annoAiFindDeletedIndex("tw1", twin.tw1.aiDeleted[1]) === 1);
+	t("twin deleted first by geom", annoAiFindDeletedIndex("tw1", twin.tw1.aiDeleted[0]) === 0);
+	const nTwinSecond = annoAiUndoOneBoxRelabel("tw1", 1);
+	t("twin undoes only second relabel", nTwinSecond === 1);
+	t("twin first same-label intact", twin.tw1.annotations[0].brand === "Adidas" && twin.tw1.annotations[0].aiOriginalLabel === "Nike|Shirt");
+	t("twin second restored to Nike", twin.tw1.annotations[1].brand === "Nike" && twin.tw1.annotations[1].aiReview === "ok" && !twin.tw1.annotations[1].aiOriginalLabel);
+	const nTwinDel = annoAiRestoreOneDeleted("tw1", 1);
+	t("twin restores only second deleted", nTwinDel === 1);
+	t("twin first deleted intact", (twin.tw1.aiDeleted || []).length === 1 && twin.tw1.aiDeleted[0].startPoint[0] === 300);
+	t("twin second deleted restored", twin.tw1.annotations.some((a) => a.brand === "Hero" && a.startPoint && a.startPoint[0] === 370));
+
+	const placed = [];
+	const p1 = annoAiPlaceUndoBtnPos(80, 80, 640, 360, placed);
+	const p2 = annoAiPlaceUndoBtnPos(80, 80, 640, 360, placed);
+	t("badge place first at preferred", p1.left === 80 && p1.top === 80);
+	t("badge place second deconflicts", !(p2.left === p1.left && p2.top === p1.top));
+	t("badge place no overlap", Math.abs(p2.left - p1.left) >= 22 || Math.abs(p2.top - p1.top) >= 22);
+
+	/* Canvas layer: adjacent same-label + deleted get distinct indices / non-overlapping badges */
+	const adj = {
+		"adj1": {
+			imageName: "adj1",
+			width: 640,
+			height: 360,
+			aiStatus: "needs_review",
+			aiReason: "relabel #1 A|X -> B|X; relabel #2 A|X -> B|X; delete #1 (C|Y); delete #2 (C|Y)",
+			annotations: [
+				{ brand: "B", tpoint: "X", hits: 1, startPoint: [80, 80], diagPoint: [160, 140], aiReview: "relabel", aiOriginalLabel: "A|X" },
+				{ brand: "B", tpoint: "X", hits: 1, startPoint: [162, 80], diagPoint: [242, 140], aiReview: "relabel", aiOriginalLabel: "A|X" }
+			],
+			aiDeleted: [
+				{ brand: "C", tpoint: "Y", hits: 1, startPoint: [80, 200], diagPoint: [140, 250], aiReview: "deleted" },
+				{ brand: "C", tpoint: "Y", hits: 1, startPoint: [80, 200], diagPoint: [140, 250], aiReview: "deleted" }
+			]
+		}
+	};
+	sandbox.imIndices = ["adj1"];
+	sandbox.allAnnotations.images = adj;
+	annoAiClear();
+	annoAiIngestImages(adj);
+	sandbox.imName = "adj1";
+	sandbox.imWidth = 640;
+	sandbox.imHeight = 360;
+	documentStub._undoLayer = null;
+	function mockPolyForUndo(ann, start, diag) {
+		const id = "p" + Math.random().toString(36).slice(2, 8);
+		const p0 = { id: id + "a", X: () => start[0], Y: () => start[1] };
+		const p2 = { id: id + "c", X: () => diag[0], Y: () => diag[1] };
+		sandbox.brd.objects[p0.id] = p0;
+		sandbox.brd.objects[p2.id] = p2;
+		return {
+			id,
+			annotation: Object.assign({}, ann, { startPoint: start.slice(), diagPoint: diag.slice() }),
+			borders: [mockBorder(), mockBorder(), mockBorder(), mockBorder()],
+			getType: () => "polygon",
+			getParents: () => [p0.id, "b", p2.id, "d"],
+			_liveSuggest: false
+		};
+	}
+	sandbox.brd = { objects: {}, objectsList: [], renderer: true };
+	sandbox.getPolyStartDiag = function (poly) {
+		const parents = poly.getParents();
+		const a = sandbox.brd.objects[parents[0]];
+		const c = sandbox.brd.objects[parents[2]];
+		return { start: [a.X(), a.Y()], diag: [c.X(), c.Y()] };
+	};
+	sandbox.brd.objectsList = [
+		mockPolyForUndo(adj.adj1.annotations[0], adj.adj1.annotations[0].startPoint, adj.adj1.annotations[0].diagPoint),
+		mockPolyForUndo(adj.adj1.annotations[1], adj.adj1.annotations[1].startPoint, adj.adj1.annotations[1].diagPoint)
+	];
+	/* Make layer track children when innerHTML cleared / buttons appended */
+	const realCreate = documentStub.createElement.bind(documentStub);
+	documentStub.createElement = function (tag) {
+		const el = realCreate(tag);
+		Object.defineProperty(el, "innerHTML", {
+			configurable: true,
+			get() { return this._innerHTML || ""; },
+			set(v) {
+				this._innerHTML = String(v);
+				if (v === "") this.children = [];
+			}
+		});
+		const origAppend = el.appendChild.bind(el);
+		el.appendChild = function (child) {
+			origAppend(child);
+			if (this.id === "aiBoxUndoLayer") documentStub._undoLayer = this;
+			return child;
+		};
+		return el;
+	};
+	paintAiBoxUndoLayer();
+	const layerBtns = (documentStub._undoLayer && documentStub._undoLayer.children) || [];
+	t("canvas layer paints 2 relabel + 2 deleted", layerBtns.length === 4);
+	const relabelBtns = layerBtns.filter((b) => b.getAttribute("data-ai-undo") === "relabel");
+	const deletedBtns = layerBtns.filter((b) => b.getAttribute("data-ai-undo") === "deleted");
+	t("canvas layer relabel indices distinct", relabelBtns.length === 2 && relabelBtns[0].getAttribute("data-ai-index") !== relabelBtns[1].getAttribute("data-ai-index"));
+	t("canvas layer covers both relabel indices", ["0", "1"].every((i) => relabelBtns.some((b) => b.getAttribute("data-ai-index") === i)));
+	t("canvas layer deleted indices distinct", deletedBtns.length === 2 && deletedBtns[0].getAttribute("data-ai-index") !== deletedBtns[1].getAttribute("data-ai-index"));
+	const btnSlots = layerBtns.map((b) => ({
+		l: parseFloat(b.style.left) || 0,
+		t: parseFloat(b.style.top) || 0
+	}));
+	let overlapCount = 0;
+	for (let i = 0; i < btnSlots.length; i++) {
+		for (let j = i + 1; j < btnSlots.length; j++) {
+			const a = btnSlots[i], b = btnSlots[j];
+			const overlap = !(a.l + 22 <= b.l || b.l + 22 <= a.l || a.t + 22 <= b.t || b.t + 22 <= a.t);
+			if (overlap) overlapCount++;
+		}
+	}
+	t("canvas layer badges do not overlap", overlapCount === 0);
 
 	/* ---- Undo AI: relabels + aiDeleted ---- */
 	const undoData = {
