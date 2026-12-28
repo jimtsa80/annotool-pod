@@ -39,11 +39,14 @@ t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v57", /webannotool\.js\?v=57/.test(html));
+t("webannotool cache bust v58", /webannotool\.js\?v=58/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v51", /modern\.css\?v=51/.test(html));
+t("modern.css cache bust v52", /modern\.css\?v=52/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
+t("ai-batch assets cache bust", /ai-batch-api\.js\?v=2/.test(html) && /ai-batch\.js\?v=2/.test(html) && /ai-batch\.css\?v=3/.test(html));
+t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /\.ai-box-added-badge/.test(css) && /aiReview:\s*"added"|added:\s*1/.test(src));
+t("added undo helpers present", /function annoAiRemoveOneAdded\(/.test(src) && /function annoAiFindAddedIndex\(/.test(src) && /function annoAiRemoveAddedOnFrame\(/.test(src));
 t("ai frame box list in index.html", /id="aiFrameBoxList"/.test(html));
 t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css) && !/\.ai-relabel/.test(css));
 t("aiReasonHint styles above canvas", /#aiReasonBar/.test(css) && /#aiReasonHint/.test(css) && /#aiReasonHintToggle/.test(css) && /text-overflow:\s*ellipsis/.test(css));
@@ -274,6 +277,7 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 		annoAiNormalizeDeleted, annoAiChangeCount, annoAiCollectChanges, annoAiFrameHasUndoable,
 		annoAiUndoFrame, annoAiUndoRelabelPair, annoAiUndoDeletedLabel, annoAiUndoAllChanges,
 		annoAiUndoOneBoxRelabel, annoAiRestoreOneDeleted, annoAiFindRelabelIndex, annoAiFindDeletedIndex,
+		annoAiFindAddedIndex, annoAiRemoveOneAdded, annoAiRemoveAddedOnFrame, annoAiIsAddedAnn,
 		paintAiFrameBoxList, paintAiBoxUndoLayer, annoAiPlaceUndoBtnPos, annoAiPolyLiveGeom,
 		annoAiFrameDeleted, imageStem
 	} = sandbox;
@@ -385,11 +389,13 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	t("normalizeReview maps relabeled→relabel", annoAiNormalizeReview("relabeled") === "relabel");
 	t("normalizeReview accepts relabel/uncertain", annoAiNormalizeReview("relabel") === "relabel" && annoAiNormalizeReview("uncertain") === "uncertain");
 	t("normalizeReview accepts extended", annoAiNormalizeReview("relabel_suggested") === "relabel_suggested" && annoAiNormalizeReview("relabel_invalid") === "relabel_invalid");
+	t("normalizeReview accepts added", annoAiNormalizeReview("added") === "added");
 	t("normalizeReview rejects junk", annoAiNormalizeReview("maybe") === "" && annoAiNormalizeReview("OK") === "");
 	t("needsAttention uncertain/relabel", boxNeedsAiAttention({ aiReview: "uncertain" }) && boxNeedsAiAttention({ annotation: { aiReview: "relabel" } }));
 	t("needsAttention relabeled alias", boxNeedsAiAttention({ aiReview: "relabeled" }));
 	t("needsAttention relabel_suggested", boxNeedsAiAttention({ aiReview: "relabel_suggested" }));
 	t("needsAttention skips ok", !boxNeedsAiAttention({ aiReview: "ok" }) && !boxNeedsAiAttention({ aiReview: "not_checked" }));
+	t("needsAttention skips added (distinct style)", !boxNeedsAiAttention({ aiReview: "added" }) && annoAiIsAddedAnn({ aiReview: "added" }));
 
 	function mockBorder() {
 		return { attrs: {}, setAttribute(a) { Object.assign(this.attrs, a); } };
@@ -412,8 +418,13 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	const lockedOk = mockPoly("ok", true);
 	applyAiReviewStyle(lockedOk);
 	t("locked ok keeps dash without amber", lockedOk.borders[0].attrs.dash === 2 && lockedOk.borders[0].attrs.strokeColor === "#4fe2ff");
+	const addedBox = mockPoly("added");
+	applyAiReviewStyle(addedBox);
+	t("teal dashed on Gemini added", addedBox.borders[0].attrs.dash === 3 && addedBox.borders[0].attrs.strokeColor === "#3dcdc1");
 	clearAiReviewOnEdit(flagged);
 	t("clearAiReviewOnEdit drops flag", !flagged.annotation.aiReview && flagged.borders[0].attrs.dash === 0);
+	clearAiReviewOnEdit(addedBox);
+	t("clearAiReviewOnEdit accepts added as normal", !addedBox.annotation.aiReview && addedBox.borders[0].attrs.dash === 0);
 
 	sandbox.imName = "00002";
 	annoAiSetFilter("needs");
@@ -737,6 +748,34 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	t("export attach keeps aiDeleted", Array.isArray(exportRound.e1.aiDeleted) && exportRound.e1.aiDeleted.length === 1 && exportRound.e1.aiStatus === "needs_review");
 	const xy = annoAiNormalizeDeleted({ x: 5, y: 6, width: 7, height: 8, label: "Brand|Loc" });
 	t("normalizeDeleted xywh", xy && xy.startPoint[0] === 5 && xy.diagPoint[0] === 12 && xy.brand === "Brand" && xy.tpoint === "Loc");
+
+	/* ---- Gemini added undo ---- */
+	const addedDoc = {
+		"ad1": {
+			imageName: "ad1",
+			aiStatus: "needs_review",
+			aiReason: "added",
+			annotations: [
+				{ brand: "Nike", tpoint: "Shirt", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "ok" },
+				{ brand: "ANZ", tpoint: "LED", hits: 1, startPoint: [20, 20], diagPoint: [40, 40], aiReview: "added", aiSource: "gemini", aiReason: "where-a", confidence: null },
+				{ brand: "ANZ", tpoint: "Rope", hits: 1, startPoint: [50, 50], diagPoint: [70, 70], aiReview: "added", aiSource: "gemini", aiReason: "where-b", confidence: null }
+			]
+		}
+	};
+	sandbox.imIndices = ["ad1"];
+	sandbox.allAnnotations.images = addedDoc;
+	annoAiClear();
+	annoAiIngestImages(addedDoc);
+	t("added: changeCount=2", annoAiChangeCount() === 2);
+	t("added: collectChanges has addeds", annoAiCollectChanges().addeds.length === 2 && annoAiCollectChanges().total === 2);
+	const addedIdx = annoAiFindAddedIndex("ad1", { brand: "ANZ", tpoint: "Rope", startPoint: [50, 50], diagPoint: [70, 70] });
+	t("added: find by geometry", addedIdx === 2);
+	t("added: remove only clicked", annoAiRemoveOneAdded("ad1", addedIdx) === 1
+		&& sandbox.allAnnotations.images.ad1.annotations.filter((a) => a.aiReview === "added").length === 1
+		&& sandbox.allAnnotations.images.ad1.annotations.some((a) => a.tpoint === "LED"));
+	t("added: bulk remove remaining", annoAiUndoAllChanges() >= 1
+		&& !sandbox.allAnnotations.images.ad1.annotations.some((a) => a.aiReview === "added")
+		&& sandbox.allAnnotations.images.ad1.annotations.some((a) => a.brand === "Nike"));
 }
 
 /* ---- navigation seek with AI filter (seekCombo / first / last) ---- */

@@ -554,7 +554,8 @@ var ANNO_AI_REVIEW_KNOWN = {
 	uncertain: 1,
 	no_verdict: 1,
 	not_checked: 1,
-	unknown: 1
+	unknown: 1,
+	added: 1
 };
 
 function annoAiNormalizeReview(review) {
@@ -572,15 +573,31 @@ function boxNeedsAiAttention(polyOrAnn) {
 	return r === "uncertain" || r === "relabel" || r === "relabel_suggested";
 }
 
+function annoAiIsAddedAnn(ann) {
+	return annoAiNormalizeReview(ann && ann.aiReview) === "added";
+}
+
+function boxIsAiAdded(polyOrAnn) {
+	var ann;
+	if (!polyOrAnn) return false;
+	ann = polyOrAnn.annotation || polyOrAnn;
+	return annoAiIsAddedAnn(ann);
+}
+
 var AI_REVIEW_STROKE = "#e6a100";
+var AI_ADDED_STROKE = "#3dcdc1";
 
 function applyAiReviewStyle(poly) {
-	var flagged, locked, i, stroke, dash, width;
+	var flagged, added, locked, i, stroke, dash, width;
 	if (!poly || !poly.borders) return;
 	flagged = boxNeedsAiAttention(poly);
+	added = boxIsAiAdded(poly);
 	locked = !!(poly.annotation && poly.annotation.locked);
 	width = (typeof boxborderwidth !== "undefined") ? boxborderwidth : 2;
-	if (flagged) {
+	if (added) {
+		stroke = AI_ADDED_STROKE;
+		dash = 3;
+	} else if (flagged) {
 		stroke = AI_REVIEW_STROKE;
 		dash = 2;
 	} else {
@@ -599,11 +616,17 @@ function applyAiReviewStyle(poly) {
 }
 
 function clearAiReviewOnEdit(poly) {
+	var r;
 	if (!poly || !poly.annotation) return;
-	if (!boxNeedsAiAttention(poly) && !poly.annotation.aiReview) return;
-	if (!boxNeedsAiAttention(poly)) return;
+	r = annoAiNormalizeReview(poly.annotation.aiReview);
+	if (!r) return;
+	/* Editing accepts the AI proposal (relabel / Gemini-added) as a normal box. */
+	if (!(boxNeedsAiAttention(poly) || r === "added")) return;
 	delete poly.annotation.aiReview;
 	delete poly.annotation.aiOriginalLabel;
+	delete poly.annotation.aiSource;
+	delete poly.annotation.aiReason;
+	if (poly.annotation.confidence === null) delete poly.annotation.confidence;
 	applyAiReviewStyle(poly);
 }
 
@@ -727,7 +750,8 @@ var ANNO_AI_ACTION_REVIEWS = {
 	delete_suggested: 1,
 	no_verdict: 1,
 	not_checked: 1,
-	unknown: 1
+	unknown: 1,
+	added: 1
 };
 
 function annoAiFrameAnnotations(name) {
@@ -1147,7 +1171,9 @@ function annoAiRelabelPairKey(fromLabel, toLabel) {
 function annoAiFrameHasUndoable(name) {
 	var anns, i, deleted;
 	anns = annoAiFrameAnnotations(name);
-	for (i = 0; i < anns.length; i++) if (annoAiIsRelabelAnn(anns[i])) return true;
+	for (i = 0; i < anns.length; i++) {
+		if (annoAiIsRelabelAnn(anns[i]) || annoAiIsAddedAnn(anns[i])) return true;
+	}
 	deleted = annoAiFrameDeleted(name);
 	return !!(deleted && deleted.length);
 }
@@ -1160,7 +1186,9 @@ function annoAiChangeCount() {
 		if (seen[stem]) return;
 		seen[stem] = 1;
 		anns = annoAiFrameAnnotations(nm);
-		for (j = 0; j < anns.length; j++) if (annoAiIsRelabelAnn(anns[j])) n++;
+		for (j = 0; j < anns.length; j++) {
+			if (annoAiIsRelabelAnn(anns[j]) || annoAiIsAddedAnn(anns[j])) n++;
+		}
 		deleted = annoAiFrameDeleted(nm);
 		n += deleted.length;
 	}
@@ -1179,7 +1207,7 @@ function annoAiChangeCount() {
 
 function annoAiCollectChanges() {
 	var seen = {}, name, stem, i, j, anns, deleted, ann, from, to, key, label, keys;
-	var relabelMap = {}, deleteMap = {}, relabels = [], deletes = [], total = 0;
+	var relabelMap = {}, deleteMap = {}, addedMap = {}, relabels = [], deletes = [], addeds = [], total = 0;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
 	if (!keys.length && typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
 		for (name in allAnnotations.images) {
@@ -1199,6 +1227,12 @@ function annoAiCollectChanges() {
 		deleteMap[lb].frames[nm] = 1;
 		total++;
 	}
+	function addAdded(nm, lb) {
+		if (!addedMap[lb]) addedMap[lb] = { label: lb, count: 0, frames: {} };
+		addedMap[lb].count++;
+		addedMap[lb].frames[nm] = 1;
+		total++;
+	}
 	for (i = 0; i < keys.length; i++) {
 		name = keys[i];
 		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
@@ -1207,11 +1241,15 @@ function annoAiCollectChanges() {
 		anns = annoAiFrameAnnotations(name);
 		for (j = 0; j < anns.length; j++) {
 			ann = anns[j];
-			if (!annoAiIsRelabelAnn(ann)) continue;
-			from = String(ann.aiOriginalLabel || "").trim();
-			to = annoAiLabelOf(ann);
-			if (!from || !to) continue;
-			addRelabel(name, from, to);
+			if (annoAiIsRelabelAnn(ann)) {
+				from = String(ann.aiOriginalLabel || "").trim();
+				to = annoAiLabelOf(ann);
+				if (!from || !to) continue;
+				addRelabel(name, from, to);
+			} else if (annoAiIsAddedAnn(ann)) {
+				label = annoAiLabelOf(ann) || "(χωρίς ετικέτα)";
+				addAdded(name, label);
+			}
 		}
 		deleted = annoAiFrameDeleted(name);
 		for (j = 0; j < deleted.length; j++) {
@@ -1227,6 +1265,10 @@ function annoAiCollectChanges() {
 		if (!Object.prototype.hasOwnProperty.call(deleteMap, key)) continue;
 		deletes.push(deleteMap[key]);
 	}
+	for (key in addedMap) {
+		if (!Object.prototype.hasOwnProperty.call(addedMap, key)) continue;
+		addeds.push(addedMap[key]);
+	}
 	relabels.sort(function (a, b) {
 		if (b.count !== a.count) return b.count - a.count;
 		return String(a.from).localeCompare(String(b.from));
@@ -1235,7 +1277,11 @@ function annoAiCollectChanges() {
 		if (b.count !== a.count) return b.count - a.count;
 		return String(a.label).localeCompare(String(b.label));
 	});
-	return { relabels: relabels, deletes: deletes, total: total };
+	addeds.sort(function (a, b) {
+		if (b.count !== a.count) return b.count - a.count;
+		return String(a.label).localeCompare(String(b.label));
+	});
+	return { relabels: relabels, deletes: deletes, addeds: addeds, total: total };
 }
 
 function annoAiUndoOneRelabel(ann) {
@@ -1364,6 +1410,37 @@ function annoAiFindDeletedIndex(name, needle) {
 	return -1;
 }
 
+function annoAiFindAddedIndex(name, needle) {
+	var anns, i, ann, exact, labelOnly, nLabel, label;
+	if (!needle) return -1;
+	anns = annoAiFrameAnnotations(name);
+	nLabel = annoAiLabelOf(needle);
+	exact = [];
+	labelOnly = [];
+	for (i = 0; i < anns.length; i++) {
+		ann = anns[i];
+		if (!annoAiIsAddedAnn(ann)) continue;
+		label = annoAiLabelOf(ann);
+		if (nLabel && label !== nLabel) continue;
+		if (needle.startPoint && needle.diagPoint && ann.startPoint && ann.diagPoint) {
+			if (annoAiSameGeom(ann, needle)) exact.push(i);
+			else labelOnly.push(i);
+		} else {
+			labelOnly.push(i);
+		}
+	}
+	if (exact.length === 1) return exact[0];
+	if (exact.length > 1) return annoAiClosestIndexByCenter(exact, anns, needle);
+	if (labelOnly.length === 1) return labelOnly[0];
+	if (labelOnly.length > 1) {
+		if (needle.startPoint && needle.diagPoint) {
+			return annoAiClosestIndexByCenter(labelOnly, anns, needle);
+		}
+		return -1;
+	}
+	return -1;
+}
+
 function annoAiUndoOneBoxRelabel(name, index) {
 	var entry, ann;
 	if (!name) name = (typeof imName !== "undefined") ? imName : "";
@@ -1375,6 +1452,50 @@ function annoAiUndoOneBoxRelabel(name, index) {
 	if (!annoAiUndoOneRelabel(ann)) return 0;
 	annoAiAfterUndo([name]);
 	return 1;
+}
+
+function annoAiRemoveOneAdded(name, index) {
+	var entry, ann, keep, i;
+	if (!name) name = (typeof imName !== "undefined") ? imName : "";
+	entry = annoAiFrameEntry(name);
+	if (!entry || !entry.annotations) return 0;
+	index = Number(index);
+	if (!(index >= 0) || index >= entry.annotations.length) return 0;
+	ann = entry.annotations[index];
+	if (!annoAiIsAddedAnn(ann)) return 0;
+	keep = [];
+	for (i = 0; i < entry.annotations.length; i++) {
+		if (i !== index) keep.push(entry.annotations[i]);
+	}
+	entry.annotations = keep;
+	annoAiAfterUndo([name]);
+	return 1;
+}
+
+function annoAiUndoBoardAdded(polyOrAnn) {
+	var ann, name, idx, geom;
+	ann = (polyOrAnn && polyOrAnn.annotation) ? polyOrAnn.annotation : polyOrAnn;
+	if (!annoAiIsAddedAnn(ann)) return 0;
+	name = (typeof imName !== "undefined") ? imName : "";
+	if (!name) return 0;
+	geom = {
+		brand: ann.brand,
+		tpoint: ann.tpoint
+	};
+	if (polyOrAnn && typeof getPolyStartDiag === "function" && polyOrAnn.getParents) {
+		try {
+			var sd = getPolyStartDiag(polyOrAnn);
+			if (sd && sd.start && sd.diag) {
+				geom.startPoint = sd.start.slice();
+				geom.diagPoint = sd.diag.slice();
+			}
+		} catch (e) {}
+	}
+	if (!geom.startPoint && ann.startPoint) geom.startPoint = ann.startPoint;
+	if (!geom.diagPoint && ann.diagPoint) geom.diagPoint = ann.diagPoint;
+	idx = annoAiFindAddedIndex(name, geom);
+	if (idx < 0) return 0;
+	return annoAiRemoveOneAdded(name, idx);
 }
 
 function annoAiRestoreOneDeleted(name, index) {
@@ -1475,8 +1596,14 @@ function annoAiRebuildFrameMeta(name) {
 		kept.push("delete #" + deleteN + " (" + label + ")");
 	}
 	for (i = 0; i < anns.length; i++) {
+		ann = anns[i];
+		if (!annoAiIsAddedAnn(ann)) continue;
+		label = annoAiLabelOf(ann) || "?";
+		kept.push("added #" + (i + 1) + " (" + label + ")" + (ann.aiReason ? (" @ " + ann.aiReason) : ""));
+	}
+	for (i = 0; i < anns.length; i++) {
 		kind = annoAiNormalizeReview(anns[i] && anns[i].aiReview);
-		if (!kind || kind === "ok" || kind === "relabel") continue;
+		if (!kind || kind === "ok" || kind === "relabel" || kind === "added") continue;
 		if (ANNO_AI_ACTION_REVIEWS[kind] || kind === "uncertain") {
 			/* keep needs_review even when reason text was empty */
 			if (!kept.length) kept.push(kind);
@@ -1575,12 +1702,60 @@ function annoAiRestoreDeletedOnFrame(name, labelFilter) {
 	return n;
 }
 
+function annoAiRemoveAddedOnFrame(name, labelFilter) {
+	var entry, anns, keep, i, ann, label, n = 0;
+	entry = annoAiFrameEntry(name);
+	if (!entry || !entry.annotations) return 0;
+	anns = entry.annotations;
+	keep = [];
+	for (i = 0; i < anns.length; i++) {
+		ann = anns[i];
+		if (!annoAiIsAddedAnn(ann)) {
+			keep.push(ann);
+			continue;
+		}
+		label = annoAiLabelOf(ann) || "(χωρίς ετικέτα)";
+		if (labelFilter != null && label !== labelFilter) {
+			keep.push(ann);
+			continue;
+		}
+		n++;
+	}
+	if (n) entry.annotations = keep;
+	return n;
+}
+
 function annoAiUndoFrame(name) {
 	var n;
 	if (!name) name = (typeof imName !== "undefined") ? imName : "";
 	if (!name) return 0;
-	n = annoAiUndoRelabelsOnFrame(name) + annoAiRestoreDeletedOnFrame(name);
+	n = annoAiUndoRelabelsOnFrame(name) + annoAiRestoreDeletedOnFrame(name) + annoAiRemoveAddedOnFrame(name);
 	if (n) annoAiAfterUndo([name]);
+	return n;
+}
+
+function annoAiUndoAddedLabel(label) {
+	var seen = {}, keys, i, name, stem, n = 0, touched = [], c;
+	label = String(label || "").trim();
+	if (!label) return 0;
+	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
+	if (!keys.length && typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
+		for (name in allAnnotations.images) {
+			if (Object.prototype.hasOwnProperty.call(allAnnotations.images, name)) keys.push(name);
+		}
+	}
+	for (i = 0; i < keys.length; i++) {
+		name = keys[i];
+		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
+		if (seen[stem]) continue;
+		seen[stem] = 1;
+		c = annoAiRemoveAddedOnFrame(name, label);
+		if (c) {
+			n += c;
+			touched.push(name);
+		}
+	}
+	if (n) annoAiAfterUndo(touched);
 	return n;
 }
 
@@ -1648,7 +1823,7 @@ function annoAiUndoAllChanges() {
 		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
 		if (seen[stem]) continue;
 		seen[stem] = 1;
-		c = annoAiUndoRelabelsOnFrame(name) + annoAiRestoreDeletedOnFrame(name);
+		c = annoAiUndoRelabelsOnFrame(name) + annoAiRestoreDeletedOnFrame(name) + annoAiRemoveAddedOnFrame(name);
 		if (c) {
 			n += c;
 			touched.push(name);
@@ -1831,6 +2006,36 @@ function annoAiRenderUndoModal() {
 					annoAiOpenUndoModal();
 					if (typeof Noty === "function") {
 						new Noty({ type: "success", theme: "mint", layout: "topRight", text: "επαναφέρθηκαν: " + n, timeout: 1600 }).show();
+					}
+				});
+			})(item.label);
+			row.appendChild(left);
+			row.appendChild(btn);
+			body.appendChild(row);
+		}
+	}
+	if (data.addeds && data.addeds.length) {
+		row = document.createElement("div");
+		row.className = "ai-undo-section";
+		row.textContent = "Gemini added";
+		body.appendChild(row);
+		for (i = 0; i < data.addeds.length; i++) {
+			item = data.addeds[i];
+			row = document.createElement("div");
+			row.className = "ai-undo-row";
+			left = document.createElement("div");
+			left.className = "ai-undo-row-label";
+			left.textContent = "AI + " + item.label + " (" + item.count + (item.count === 1 ? " box" : " boxes") + ")";
+			btn = document.createElement("button");
+			btn.type = "button";
+			btn.className = "ai-undo-action";
+			btn.textContent = "Αφαίρεση";
+			(function (label) {
+				btn.addEventListener("click", function () {
+					var n = annoAiUndoAddedLabel(label);
+					annoAiOpenUndoModal();
+					if (typeof Noty === "function") {
+						new Noty({ type: "success", theme: "mint", layout: "topRight", text: "αφαιρέθηκαν added: " + n, timeout: 1600 }).show();
 					}
 				});
 			})(item.label);
@@ -2035,8 +2240,8 @@ function annoAiPlaceUndoBtnPos(preferredLeft, preferredTop, layerW, layerH, occu
 }
 
 function paintAiBoxUndoLayer() {
-	var layer, list, i, poly, ann, b, btn, name, idx, box, layerW, layerH;
-	var usedRelabel, usedDeleted, occupied, geom, deleted, item, pos, liveNeedle;
+	var layer, list, i, poly, ann, b, btn, badge, name, idx, box, layerW, layerH;
+	var usedRelabel, usedDeleted, usedAdded, occupied, geom, deleted, item, pos, liveNeedle, reason;
 	name = (typeof imName !== "undefined") ? imName : "";
 	layer = document.getElementById("aiBoxUndoLayer");
 	if (!name || !annoAiHasAny() || !annoAiFrameHasUndoable(name)) {
@@ -2051,6 +2256,7 @@ function paintAiBoxUndoLayer() {
 	layerH = (box && box.clientHeight) || 0;
 	usedRelabel = {};
 	usedDeleted = {};
+	usedAdded = {};
 	occupied = [];
 	list = (typeof brd !== "undefined" && brd && brd.objectsList) ? brd.objectsList : [];
 	for (i = 0; i < list.length; i++) {
@@ -2111,6 +2317,77 @@ function paintAiBoxUndoLayer() {
 		btn.style.top = pos.top + "px";
 		layer.appendChild(btn);
 	}
+	/* Gemini-added boxes: AI+ badge + ↩ that removes only this proposed box. */
+	for (i = 0; i < list.length; i++) {
+		poly = list[i];
+		if (!poly) continue;
+		if (poly._liveSuggest) continue;
+		if (poly.visProp && poly.visProp.visible === false) continue;
+		if (typeof poly.getType === "function" && poly.getType() !== "polygon" && poly.elType !== "polygon") continue;
+		if (poly.elType && poly.elType !== "polygon" && !(poly.getType && poly.getType() === "polygon")) continue;
+		ann = poly.annotation;
+		if (!annoAiIsAddedAnn(ann)) continue;
+		geom = annoAiPolyLiveGeom(poly);
+		liveNeedle = {
+			brand: ann.brand,
+			tpoint: ann.tpoint
+		};
+		if (geom) {
+			liveNeedle.startPoint = geom.startPoint;
+			liveNeedle.diagPoint = geom.diagPoint;
+		} else if (ann.startPoint && ann.diagPoint) {
+			liveNeedle.startPoint = ann.startPoint;
+			liveNeedle.diagPoint = ann.diagPoint;
+		}
+		idx = annoAiFindAddedIndex(name, liveNeedle);
+		if (idx < 0 || usedAdded[idx]) continue;
+		usedAdded[idx] = 1;
+		b = annoAiPolyPixelBounds(poly);
+		if (!b && geom) b = annoAiUserRectToPixels(geom.startPoint, geom.diagPoint);
+		if (!b) continue;
+		reason = ann.aiReason ? String(ann.aiReason) : "";
+		badge = document.createElement("span");
+		badge.className = "ai-box-added-badge";
+		badge.textContent = "AI +";
+		badge.setAttribute("data-ai-badge", "added");
+		badge.setAttribute("data-ai-index", String(idx));
+		badge.title = reason ? ("Gemini: " + reason) : "Gemini-proposed box";
+		pos = annoAiPlaceUndoBtnPos(Math.round(b.x + 2), Math.round(b.y + 2), layerW, layerH, occupied);
+		badge.style.left = pos.left + "px";
+		badge.style.top = pos.top + "px";
+		layer.appendChild(badge);
+		btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "ai-box-undo-btn ai-box-added-undo";
+		btn.textContent = "↩";
+		btn.setAttribute("data-ai-undo", "added");
+		btn.setAttribute("data-ai-index", String(idx));
+		btn.title = reason
+			? ("Αφαίρεση Gemini box (" + reason + ")")
+			: ("Αφαίρεση Gemini box: " + (annoAiLabelOf(ann) || ""));
+		btn.setAttribute("aria-label", btn.title);
+		(function (annIndex) {
+			btn.addEventListener("mousedown", function (ev) { ev.stopPropagation(); ev.preventDefault(); });
+			btn.addEventListener("click", function (ev) {
+				ev.stopPropagation();
+				ev.preventDefault();
+				var n = annoAiRemoveOneAdded(imName, annIndex);
+				if (typeof Noty === "function") {
+					new Noty({
+						type: n ? "success" : "warning",
+						theme: "mint",
+						layout: "topRight",
+						text: n ? "αφαιρέθηκε 1 Gemini box" : "δεν αφαιρέθηκε",
+						timeout: 1400
+					}).show();
+				}
+			});
+		})(idx);
+		pos = annoAiPlaceUndoBtnPos(Math.round(b.x + 2), Math.round(b.y - 22), layerW, layerH, occupied);
+		btn.style.left = pos.left + "px";
+		btn.style.top = pos.top + "px";
+		layer.appendChild(btn);
+	}
 	/* Deleted ghosts: place ↩ on stored geometry so list isn't the only hit target. */
 	deleted = annoAiFrameDeleted(name);
 	for (i = 0; i < deleted.length; i++) {
@@ -2154,6 +2431,7 @@ function paintAiBoxUndoLayer() {
 
 function paintAiFrameBoxList() {
 	var el, name, anns, deleted, i, ann, item, row, label, btn, from, to, reason, nRows;
+	/* reason reused for deleted + Gemini-added rows */
 	el = ensureAiFrameBoxListEl();
 	if (!el) return;
 	name = (typeof imName !== "undefined") ? imName : "";
@@ -2198,6 +2476,49 @@ function paintAiFrameBoxList() {
 						theme: "mint",
 						layout: "topRight",
 						text: n ? "αναιρέθηκε 1 relabel" : "δεν αναιρέθηκε",
+						timeout: 1400
+					}).show();
+				}
+			});
+		})(i);
+		row.appendChild(label);
+		row.appendChild(btn);
+		el.appendChild(row);
+		nRows++;
+	}
+	for (i = 0; i < anns.length; i++) {
+		ann = anns[i];
+		if (!annoAiIsAddedAnn(ann)) continue;
+		reason = ann.aiReason ? String(ann.aiReason) : "";
+		row = document.createElement("div");
+		row.className = "ai-frame-box-row ai-frame-box-added";
+		row.setAttribute("data-ai-undo", "added");
+		row.setAttribute("data-ai-index", String(i));
+		label = document.createElement("span");
+		label.className = "ai-frame-box-label";
+		label.textContent = "AI + " + (annoAiLabelOf(ann) || "(χωρίς ετικέτα)");
+		label.title = reason ? ("Gemini added: " + reason) : "Gemini-proposed box";
+		btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "ai-box-undo-btn ai-frame-box-undo ai-box-added-undo";
+		btn.textContent = "↩";
+		btn.title = reason
+			? ("Αφαίρεση Gemini box (" + reason + ")")
+			: ("Αφαίρεση Gemini box: " + (annoAiLabelOf(ann) || ""));
+		btn.setAttribute("aria-label", btn.title);
+		btn.setAttribute("data-ai-undo", "added");
+		btn.setAttribute("data-ai-index", String(i));
+		(function (annIndex) {
+			btn.addEventListener("click", function (ev) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				var n = annoAiRemoveOneAdded(imName, annIndex);
+				if (typeof Noty === "function") {
+					new Noty({
+						type: n ? "success" : "warning",
+						theme: "mint",
+						layout: "topRight",
+						text: n ? "αφαιρέθηκε 1 Gemini box" : "δεν αφαιρέθηκε",
 						timeout: 1400
 					}).show();
 				}
@@ -2430,9 +2751,14 @@ window.AnnoAi = {
 	undoAll: annoAiUndoAllChanges,
 	undoOneBoxRelabel: annoAiUndoOneBoxRelabel,
 	restoreOneDeleted: annoAiRestoreOneDeleted,
+	removeOneAdded: annoAiRemoveOneAdded,
 	undoBoardRelabel: annoAiUndoBoardRelabel,
+	undoBoardAdded: annoAiUndoBoardAdded,
+	undoAddedLabel: annoAiUndoAddedLabel,
 	findRelabelIndex: annoAiFindRelabelIndex,
 	findDeletedIndex: annoAiFindDeletedIndex,
+	findAddedIndex: annoAiFindAddedIndex,
+	isAddedAnn: annoAiIsAddedAnn,
 	rebuildMeta: annoAiRebuildFrameMeta,
 	paintBoxList: paintAiFrameBoxList,
 	paintBoxUndoLayer: paintAiBoxUndoLayer,
@@ -3851,6 +4177,10 @@ function storeAnnotationImg() {
 				if (_ar) d.aiReview = _ar;
 			}
 			if (obj.annotation.aiOriginalLabel) d.aiOriginalLabel = String(obj.annotation.aiOriginalLabel);
+			if (obj.annotation.aiSource) d.aiSource = String(obj.annotation.aiSource);
+			if (obj.annotation.aiReason) d.aiReason = String(obj.annotation.aiReason);
+			if (obj.annotation.confidence === null) d.confidence = null;
+			else if (typeof obj.annotation.confidence === "number") d.confidence = obj.annotation.confidence;
 			a.annotations.push(d);
 		}
 	}
@@ -3930,6 +4260,10 @@ function loadAnnotationImg() {
                 if (_rev) poly.annotation.aiReview = _rev;
             }
             if (a[b].aiOriginalLabel) poly.annotation.aiOriginalLabel = String(a[b].aiOriginalLabel);
+            if (a[b].aiSource) poly.annotation.aiSource = String(a[b].aiSource);
+            if (a[b].aiReason) poly.annotation.aiReason = String(a[b].aiReason);
+            if (a[b].confidence === null) poly.annotation.confidence = null;
+            else if (typeof a[b].confidence === "number") poly.annotation.confidence = a[b].confidence;
             if (poly.annotation.locked) applyBoxLock(poly);
             else applyAiReviewStyle(poly);
         }

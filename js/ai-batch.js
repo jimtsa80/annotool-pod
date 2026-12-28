@@ -11,6 +11,9 @@
 	var statusCache = null;
 	var lastFrames = [];
 	var bound = false;
+	var presetsTxtRaw = null;
+	var presetsParsed = null;
+	var excludedLabels = {};
 
 	function $(id) { return document.getElementById(id); }
 	function esc(s) {
@@ -133,6 +136,114 @@
 			r.readAsText(f);
 		});
 	}
+	function excludedList() {
+		var api = window.AnnoAiBatchApi;
+		var keys = Object.keys(excludedLabels);
+		return api && api.normalizeExcludedLabels ? api.normalizeExcludedLabels(keys) : keys;
+	}
+	function setExcluded(token, on) {
+		token = String(token || "").trim();
+		if (!token) return;
+		if (on) excludedLabels[token] = 1;
+		else delete excludedLabels[token];
+		renderExclusionUi();
+	}
+	function clearPresetsTxt() {
+		presetsTxtRaw = null;
+		presetsParsed = null;
+		var input = $("onlineAiBatchPresetsTxt");
+		if (input) input.value = "";
+		renderPresetsUi();
+		renderExclusionUi();
+	}
+	function renderPresetsUi() {
+		var badge = $("onlineAiBatchPresetsBadge");
+		var clearBtn = $("onlineAiBatchPresetsClear");
+		var api = window.AnnoAiBatchApi;
+		var summary = presetsParsed && api && api.summarizePresets
+			? api.summarizePresets(presetsParsed)
+			: "";
+		if (badge) {
+			badge.textContent = summary || "";
+			badge.hidden = !summary;
+		}
+		if (clearBtn) clearBtn.hidden = !presetsTxtRaw;
+	}
+	function renderExclusionUi() {
+		var listEl = $("onlineAiBatchExclusionsList");
+		var tagsEl = $("onlineAiBatchExclusionTags");
+		var brands = (presetsParsed && presetsParsed.brands) || [];
+		var html = "";
+		var selected = excludedList();
+		var selectedMap = {};
+		var i, j, b, tp, pair, tok;
+		selected.forEach(function (s) { selectedMap[s] = 1; });
+		if (listEl) {
+			if (!brands.length) {
+				listEl.innerHTML = '<p class="hint">Φόρτωσε `.txt` για checklist, ή πρόσθεσε χειροκίνητα παρακάτω.</p>';
+			} else {
+				for (i = 0; i < brands.length; i++) {
+					b = brands[i];
+					html += '<div class="onlineAiBatchExclBrand">' +
+						'<label class="onlineAiBatchCheck"><input type="checkbox" data-excl="' + esc(b.name) + '"' +
+						(selectedMap[b.name] ? " checked" : "") + "> <strong>" + esc(b.name) + "</strong> (ολόκληρο)</label>";
+					if (b.touchpoints && b.touchpoints.length) {
+						html += '<div class="onlineAiBatchExclTps">';
+						for (j = 0; j < b.touchpoints.length; j++) {
+							tp = b.touchpoints[j];
+							pair = b.name + "|" + tp;
+							html += '<label class="onlineAiBatchCheck"><input type="checkbox" data-excl="' + esc(pair) + '"' +
+								(selectedMap[pair] ? " checked" : "") + "> " + esc(tp) + "</label>";
+						}
+						html += "</div>";
+					}
+					html += "</div>";
+				}
+				listEl.innerHTML = html;
+			}
+		}
+		if (tagsEl) {
+			html = "";
+			for (i = 0; i < selected.length; i++) {
+				tok = selected[i];
+				/* skip tokens already represented as checkboxes from .txt */
+				html += '<span class="onlineAiBatchExclTag" data-excl-tag="' + esc(tok) + '">' +
+					esc(tok) +
+					' <button type="button" data-excl-remove="' + esc(tok) + '" aria-label="Αφαίρεση">×</button></span>';
+			}
+			tagsEl.innerHTML = html;
+			tagsEl.hidden = !selected.length;
+		}
+	}
+	function onPresetsTxtPicked() {
+		var input = $("onlineAiBatchPresetsTxt");
+		var f = input && input.files && input.files[0];
+		var api = window.AnnoAiBatchApi;
+		if (!f) {
+			clearPresetsTxt();
+			return;
+		}
+		var r = new FileReader();
+		r.onload = function () {
+			presetsTxtRaw = String(r.result || "");
+			presetsParsed = api && api.parsePresetsTxt ? api.parsePresetsTxt(presetsTxtRaw) : null;
+			renderPresetsUi();
+			renderExclusionUi();
+		};
+		r.onerror = function () {
+			setMsg("Αδυναμία ανάγνωσης του `.txt`.", true);
+			clearPresetsTxt();
+		};
+		r.readAsText(f);
+	}
+	function addManualExclusion() {
+		var input = $("onlineAiBatchExclusionManual");
+		var raw = input && input.value;
+		var tok = String(raw || "").trim();
+		if (!tok) return;
+		setExcluded(tok, true);
+		if (input) input.value = "";
+	}
 	function checkStatus() {
 		var api = ensureClient();
 		setPill("badge-idle", "Έλεγχος…");
@@ -245,11 +356,14 @@
 		setUploadMsg("");
 
 		return readPreJson().then(function (pre) {
+			var excl = excludedList();
 			return api.runJobPipeline({
 				family: family,
 				cluster_name: cluster,
 				conf: conf,
 				pre_json: pre || undefined,
+				presets_txt: presetsTxtRaw || undefined,
+				excluded_labels: excl.length ? excl : undefined,
 				files: lastFrames,
 				maxPerRequest: maxPer,
 				onStage: function (stage) {
@@ -366,6 +480,39 @@
 		if (backdrop) backdrop.addEventListener("click", closePanel);
 		var frames = $("onlineAiBatchFrames");
 		if (frames) frames.addEventListener("change", onFramesPicked);
+		var presets = $("onlineAiBatchPresetsTxt");
+		if (presets) presets.addEventListener("change", onPresetsTxtPicked);
+		var presetsClear = $("onlineAiBatchPresetsClear");
+		if (presetsClear) presetsClear.addEventListener("click", function () { clearPresetsTxt(); });
+		var exclAdd = $("onlineAiBatchExclusionAdd");
+		if (exclAdd) exclAdd.addEventListener("click", addManualExclusion);
+		var exclManual = $("onlineAiBatchExclusionManual");
+		if (exclManual) {
+			exclManual.addEventListener("keydown", function (e) {
+				if (e.key === "Enter") {
+					e.preventDefault();
+					addManualExclusion();
+				}
+			});
+		}
+		var exclList = $("onlineAiBatchExclusionsList");
+		if (exclList) {
+			exclList.addEventListener("change", function (e) {
+				var t = e.target;
+				if (!t || !t.getAttribute) return;
+				var tok = t.getAttribute("data-excl");
+				if (!tok) return;
+				setExcluded(tok, !!t.checked);
+			});
+		}
+		var exclTags = $("onlineAiBatchExclusionTags");
+		if (exclTags) {
+			exclTags.addEventListener("click", function (e) {
+				var b = e.target.closest("[data-excl-remove]");
+				if (!b) return;
+				setExcluded(b.getAttribute("data-excl-remove"), false);
+			});
+		}
 		var run = $("onlineAiBatchRun");
 		if (run) run.addEventListener("click", function () { startBatch(); });
 		var refresh = $("onlineAiBatchJobsRefresh");
@@ -380,6 +527,8 @@
 				onJobAction(b.getAttribute("data-oai-act"), b.getAttribute("data-id"));
 			});
 		}
+		renderPresetsUi();
+		renderExclusionUi();
 		document.addEventListener("keydown", function (e) {
 			if (e.key === "Escape" && panelOpen) closePanel();
 		});
