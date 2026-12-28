@@ -255,6 +255,37 @@ t("admin jobs show auto_ok / needs_review", /5 \/ 2/.test(jobsTxt));
 t("admin jobs have download + cancel actions",
 	(await page.locator('[data-ai-act="download"][data-ai-job-id="admin-job-1"]').count()) === 1
 	&& (await page.locator('[data-ai-act="cancel"][data-ai-job-id="admin-job-2"]').count()) === 1);
+const adminJobCodeContrast = await page.evaluate(() => {
+	const el = document.querySelector("#aiBatchJobsTbl code");
+	if (!el) return null;
+	const cs = getComputedStyle(el);
+	const parseRgb = (s) => {
+		const m = String(s).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+		return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+	};
+	const lin = (c) => {
+		const x = c / 255;
+		return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+	};
+	const lum = (rgb) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+	const fg = parseRgb(cs.color);
+	const bg = parseRgb(cs.backgroundColor);
+	if (!fg || !bg) return { color: cs.color, backgroundColor: cs.backgroundColor, ratio: 0 };
+	const L1 = lum(fg);
+	const L2 = lum(bg);
+	const ratio = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+	return {
+		color: cs.color,
+		backgroundColor: cs.backgroundColor,
+		ratio,
+		bgIsLight: L2 > 0.6
+	};
+});
+t("admin job id <code> exists", !!adminJobCodeContrast);
+t("admin job id badge uses dark surface",
+	adminJobCodeContrast && adminJobCodeContrast.bgIsLight === false);
+t("admin job id badge contrast readable (>= 7:1)",
+	adminJobCodeContrast && adminJobCodeContrast.ratio >= 7);
 await page.screenshot({ path: path.join(artifacts, "admin-online-ai-batch-jobs.png") });
 
 await browser.close();

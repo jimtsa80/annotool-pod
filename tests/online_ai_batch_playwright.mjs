@@ -202,6 +202,38 @@ await page.waitForFunction(() => {
 	const tbl = document.getElementById("onlineAiBatchJobsTbl");
 	return tbl && /job-1/.test(tbl.textContent || "");
 });
+const jobCodeContrast = await page.evaluate(() => {
+	const el = document.querySelector("#onlineAiBatchJobsTbl code");
+	if (!el) return null;
+	const cs = getComputedStyle(el);
+	const parseRgb = (s) => {
+		const m = String(s).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+		return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+	};
+	const lin = (c) => {
+		const x = c / 255;
+		return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+	};
+	const lum = (rgb) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+	const fg = parseRgb(cs.color);
+	const bg = parseRgb(cs.backgroundColor);
+	if (!fg || !bg) return { color: cs.color, backgroundColor: cs.backgroundColor, ratio: 0 };
+	const L1 = lum(fg);
+	const L2 = lum(bg);
+	const ratio = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+	return {
+		color: cs.color,
+		backgroundColor: cs.backgroundColor,
+		ratio,
+		bgIsLight: L2 > 0.6
+	};
+});
+t("job id <code> exists in jobs table", !!jobCodeContrast);
+t("job id badge keeps dark background (not Bootstrap light chip)",
+	jobCodeContrast && jobCodeContrast.bgIsLight === false
+	&& !/f9f2f4|255,\s*255,\s*255/i.test(jobCodeContrast.backgroundColor));
+t("job id badge contrast readable (>= 7:1)",
+	jobCodeContrast && jobCodeContrast.ratio >= 7);
 t("create job posted", createBodies.length === 1
 	&& createBodies[0].family === "RLWC"
 	&& createBodies[0].cluster_name === "demo_cluster"

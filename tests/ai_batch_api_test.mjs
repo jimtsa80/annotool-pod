@@ -43,6 +43,17 @@ t("index has Online AI Batch entry distinct from liveSync",
 t("index loads ai-batch-api + ai-batch with cache busters",
 	/ai-batch-api\.js\?v=\d+/.test(indexHtml) && /ai-batch\.js\?v=\d+/.test(indexHtml)
 	&& /ai-batch\.css\?v=\d+/.test(indexHtml));
+const batchCss = fs.readFileSync(path.join(root, "css/ai-batch.css"), "utf8");
+const adminCss = fs.readFileSync(path.join(root, "css/admin.css"), "utf8");
+t("annotator jobs <code> overrides Bootstrap light background",
+	/#onlineAiBatchJobsTbl code/.test(batchCss)
+	&& /background(?:-color)?:\s*#0f171d/.test(batchCss)
+	&& /color:\s*#e8eef2/.test(batchCss)
+	&& !/background(?:-color)?:\s*#f9f2f4/.test(batchCss));
+t("admin jobs <code> uses dark surface + light text",
+	/#aiBatchJobsTbl code/.test(adminCss)
+	&& /background:\s*#0f171d/.test(adminCss)
+	&& /#aiBatchJobsTbl code[\s\S]{0,220}color:\s*#e8eef2/.test(adminCss));
 t("admin migrated off local runner URL",
 	!/aiBatchRunnerUrl/.test(adminHtml) && !/127\.0\.0\.1:8765/.test(adminHtml)
 	&& !/Local Runner/.test(adminHtml));
