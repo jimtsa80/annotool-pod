@@ -3434,6 +3434,47 @@ function mergeAnnotationPayload(data) {
     }
 }
 
+/* Apply an AI-reviewed annotation document (e.g. *_ai.json from Online AI Batch)
+ * into the existing AI Review workflow. Does not touch live predictions. */
+function AnnoAiApplyReviewDoc(doc, opts) {
+	var merge, lastCurrent, idx;
+	opts = opts || {};
+	if (!doc || typeof doc !== "object") throw new Error("κενό AI review JSON");
+	merge = !!opts.merge;
+	lastCurrent = doc.currentImage || "";
+	if (!merge) {
+		allAnnotations = doc;
+		if (!allAnnotations.images) allAnnotations.images = {};
+		if (!allAnnotations.presets) allAnnotations.presets = (typeof presets !== "undefined" ? presets : {});
+		annoAiClear();
+		annoAiIngestImages(allAnnotations.images);
+	} else {
+		mergeAnnotationPayload(doc);
+	}
+	if (prefs && prefs.seelater && prefs.seelater.length > 0) {
+		$("#laterdiv").show();
+		$("button#laterlist").click();
+	}
+	if (window.AnnoLive && AnnoLive.clearExposurePlan) AnnoLive.clearExposurePlan();
+	if (window.AnnoLive) AnnoLive.refresh();
+	if (annoAiHasAny()) annoAiSetFilter(ANNO_AI_FILTER_NEEDS);
+	syncAiReviewUi();
+	if (opts.silent !== true && typeof Noty === "function") {
+		new Noty({ type: "success", theme: "mint", layout: "topRight", text: "φορτώθηκε AI review JSON", timeout: 1600 }).show();
+	}
+	if (!(brd && brd.renderer)) return true;
+	idx = typeof imIndices !== "undefined" ? imIndices.indexOf(lastCurrent) : -1;
+	removeAllObj();
+	loadAnnotationImg();
+	if (idx !== -1 && idx !== imIndex && !imReadFlag) {
+		imReadFlag = !0;
+		loadImg(idx);
+	}
+	jumpToAiFilteredIfNeeded();
+	return true;
+}
+window.AnnoAiApplyReviewDoc = AnnoAiApplyReviewDoc;
+
 function loadAnnotations() {
     var input = document.getElementById("loadAnn"),
         files = input.files,

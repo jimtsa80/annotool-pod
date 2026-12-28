@@ -22,8 +22,9 @@
 	<link rel="stylesheet" href="css/webannotool.min.css?v=3" rel="stylesheet">
 	<link rel="stylesheet" href="css/livehud.css?v=24">
 	<link rel="stylesheet" href="css/video.css" id="workspace-css">
-	<link rel="stylesheet" href="css/modern.css?v=50">
-<link rel="stylesheet" href="css/server.css?v=7">
+	<link rel="stylesheet" href="css/modern.css?v=51">
+<link rel="stylesheet" href="css/server.css?v=8">
+	<link rel="stylesheet" href="css/ai-batch.css?v=1">
 	
 
 
@@ -126,6 +127,9 @@
 					<span id="liveTrainerPerClass" hidden></span>
 					<span id="liveTrainerErr"></span>
 				</span>
+			</span>
+			<span id="onlineAiBatchEntry" title="Online AI Batch στο pod — ξεχωριστό από Ζωντανά / live predictions">
+				<button type="button" id="onlineAiBatchBtn" disabled>AI Batch</button>
 			</span>
 			<label id="noTrainToggle" title="δουλεύει σαν το απλό tool: καμία σύνδεση με Ζωντανά ή server, χωρίς προτάσεις και χωρίς αυτόματη αποδοχή">
 				<input id="noTrainBox" type="checkbox"> Χωρίς εκπαίδευση
@@ -356,6 +360,61 @@
   </div>
 </div>
 
+<!-- Online AI Batch (pod) — distinct from live-predictions «Ζωντανά» -->
+<div id="onlineAiBatchModal" class="onlineAiBatchModal" hidden>
+	<div id="onlineAiBatchBackdrop" class="onlineAiBatchBackdrop" aria-hidden="true"></div>
+	<div class="onlineAiBatchPanel" role="dialog" aria-modal="true" aria-labelledby="onlineAiBatchTitle">
+		<header class="onlineAiBatchHead">
+			<div>
+				<p class="onlineAiBatchEyebrow">Online · στο pod</p>
+				<h2 id="onlineAiBatchTitle">AI Batch</h2>
+				<p class="onlineAiBatchSub">Ανεβάζεις καρέ στο pod για YOLO+Gemini. <strong>Δεν</strong> είναι η λειτουργία «Ζωντανά» (live predictions).</p>
+			</div>
+			<button type="button" id="onlineAiBatchClose" class="onlineAiBatchClose" aria-label="Κλείσιμο">×</button>
+		</header>
+		<div class="onlineAiBatchBody">
+			<div class="onlineAiBatchStatusRow">
+				<button type="button" id="onlineAiBatchStatusBtn">Έλεγχος pod</button>
+				<span id="onlineAiBatchStatusPill" class="onlineAiBatchPill badge-idle" role="status">—</span>
+				<span id="onlineAiBatchMaxHint" class="hint"></span>
+			</div>
+			<section class="onlineAiBatchForm" aria-label="Νέα εργασία AI Batch">
+				<h3>Νέα εργασία</h3>
+				<label>Οικογένεια
+					<select id="onlineAiBatchFamily"></select>
+				</label>
+				<label>Φάκελος καρέ
+					<input id="onlineAiBatchFrames" type="file" webkitdirectory multiple accept="image/*">
+					<span id="onlineAiBatchFrameCount" class="hint"></span>
+				</label>
+				<label>Όνομα cluster
+					<input id="onlineAiBatchCluster" type="text" placeholder="από όνομα φακέλου" autocomplete="off">
+				</label>
+				<label>pre_json (προαιρετικό — παρακάμπτει YOLO)
+					<input id="onlineAiBatchPreJson" type="file" accept=".json,application/json">
+				</label>
+				<label>Confidence
+					<input id="onlineAiBatchConf" type="number" value="0.25" min="0" max="1" step="0.01">
+				</label>
+				<div class="onlineAiBatchActions">
+					<button type="button" id="onlineAiBatchRun" class="btnPrimary">Εκκίνηση AI Batch</button>
+					<span id="onlineAiBatchUploadMsg" class="hint"></span>
+				</div>
+				<p id="onlineAiBatchMsg" class="hint" role="status"></p>
+			</section>
+			<section class="onlineAiBatchJobs" aria-label="Οι εργασίες μου">
+				<div class="onlineAiBatchJobsHead">
+					<h3>Οι εργασίες μου</h3>
+					<button type="button" id="onlineAiBatchJobsRefresh">Ανανέωση</button>
+				</div>
+				<div class="onlineAiBatchJobsScroll">
+					<table id="onlineAiBatchJobsTbl"></table>
+				</div>
+			</section>
+		</div>
+	</div>
+</div>
+
 <div id="presets"></div>
 
 <div id="btmtools">
@@ -434,7 +493,7 @@
 	<script type="text/javascript" src="js/libs/mousetrap/mousetrap-pause.js"></script>
     <script type="text/javascript" src="js/libs/mousetrap/mousetrap-bind-dictionary.min.js"></script>	
 	<script type="text/javascript" src="js/perflog.js?v=3"></script>
-	<script type="text/javascript" src="js/webannotool.js?v=55"></script>
+	<script type="text/javascript" src="js/webannotool.js?v=56"></script>
 	<script type="text/javascript" src="js/keyboard.js?v=15"></script>
 	<script type="text/javascript" src="js/imports.js?v=15"></script>
 	<script type="text/javascript" src="js/exports.js?v=15"></script>
@@ -485,8 +544,10 @@
 	</script>
 	<script type="text/javascript" src="js/livehud.js?v=36"></script>
 	<script type="text/javascript" src="js/suggest.js?v=24"></script>
-	<script type="text/javascript" src="js/serversync.js?v=20"></script>
+	<script type="text/javascript" src="js/serversync.js?v=21"></script>
 	<script type="text/javascript" src="js/livesync.js?v=40"></script>
+	<script type="text/javascript" src="js/ai-batch-api.js?v=1"></script>
+	<script type="text/javascript" src="js/ai-batch.js?v=1"></script>
 	<script type="text/javascript" src="js/shortcuts-modal.js?v=2"></script>
 	<script type="text/javascript" src="js/resetmode.js?v=2"></script>
 	<script type="text/javascript" src="js/anno.js?v=4"></script>

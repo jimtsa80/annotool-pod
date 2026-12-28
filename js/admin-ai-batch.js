@@ -1,19 +1,20 @@
-/* annotool admin — AI Batch tab (local runner on the annotator's PC) */
+/* annotool admin — Online AI Batch + pod-stored Auto-Brief (/ai-batch/*) */
 (function () {
 	"use strict";
 
-	var RUNNER_URL_KEY = "annotool.aiBatch.runnerUrl";
-	var DEFAULT_RUNNER = "http://127.0.0.1:8765";
 	var POLL_MS = 1500;
-	var LOG_TAIL = 200;
-
 	var bridge = null;
+	var api = null;
 	var pollTimer = null;
-	var activeJobId = null;
 	var briefPollTimer = null;
+	var activeJobId = null;
 	var activeBriefJobId = null;
 	var briefFetchGen = 0;
+	var statusCache = null;
+	var lastFrames = [];
+	var jobsCache = [];
 	var bound = false;
+	var panelVisible = false;
 
 	function $(id) { return document.getElementById(id); }
 	function esc(s) {
@@ -22,43 +23,14 @@
 			return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
 		});
 	}
-	function ls(k, v) {
-		try {
-			if (arguments.length === 1) return localStorage.getItem(k);
-			if (v == null) localStorage.removeItem(k);
-			else localStorage.setItem(k, v);
-		} catch (e) {}
-		return null;
-	}
-	function runnerBase() {
-		var el = $("aiBatchRunnerUrl");
-		var raw = (el && el.value.trim()) || ls(RUNNER_URL_KEY) || DEFAULT_RUNNER;
-		return String(raw).replace(/\/+$/, "");
-	}
-	function persistRunnerUrl() {
-		var el = $("aiBatchRunnerUrl");
-		if (!el) return;
-		var v = el.value.trim() || DEFAULT_RUNNER;
-		el.value = v;
-		ls(RUNNER_URL_KEY, v);
-	}
-	function runnerFetch(method, path, body) {
-		var init = { method: method, cache: "no-store", headers: {} };
-		if (body !== undefined) {
-			init.headers["Content-Type"] = "application/json";
-			init.body = JSON.stringify(body);
-		}
-		return fetch(runnerBase() + path, init).then(function (r) {
-			return r.text().then(function (t) {
-				var d;
-				try { d = JSON.parse(t); } catch (e) { d = t; }
-				if (!r.ok) {
-					var msg = (d && (d.detail || d.error || d.message)) || t || ("HTTP " + r.status);
-					throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
-				}
-				return d;
-			});
-		});
+	function ensureApi() {
+		if (api) return api;
+		if (!window.AnnoAiBatchApi) throw new Error("AnnoAiBatchApi μη διαθέσιμο");
+		api = window.AnnoAiBatchApi.create(
+			function () { return bridge && bridge.base ? bridge.base() : ""; },
+			function () { return bridge && bridge.token ? bridge.token() : ""; }
+		);
+		return api;
 	}
 	function setFormMsg(text, isErr) {
 		var el = $("aiBatchFormMsg");
@@ -80,7 +52,7 @@
 		var runBtn = $("aiBatchRun");
 		var cancelBtn = $("aiBatchCancel");
 		if (runBtn) runBtn.disabled = !!running;
-		if (cancelBtn) cancelBtn.disabled = !running;
+		if (cancelBtn) cancelBtn.disabled = !running && !activeJobId;
 	}
 	function stopPoll() {
 		if (pollTimer) {
@@ -90,14 +62,17 @@
 	}
 	function stageLabel(job) {
 		if (!job) return "—";
-		if (job.stage_label) return String(job.stage_label);
 		if (job.stage) return String(job.stage);
 		if (job.status === "done") return "Ολοκληρώθηκε";
 		if (job.status === "error") return "Σφάλμα";
 		if (job.status === "canceled") return "Ακυρώθηκε";
-		if (job.status === "queued") return "Σε ουρά…";
+		if (job.status === "uploading") return "Ανέβασμα…";
 		if (job.status === "running") return "Εκτέλεση…";
 		return String(job.status || "—");
+	}
+	function isActiveStatus(st) {
+		st = String(st || "").toLowerCase();
+		return st === "uploading" || st === "running" || st === "queued";
 	}
 	function renderProgress(job) {
 		var pct = Math.max(0, Math.min(100, Number(job && job.progress) || 0));
@@ -114,43 +89,20 @@
 			bar.classList.toggle("isError", !!(job && (job.status === "error" || job.status === "canceled")));
 		}
 
-		var logEl = $("aiBatchLog");
-		if (logEl) {
-			var logs = (job && job.logs) || [];
-			if (!Array.isArray(logs)) logs = [];
-			var tail = logs.length > LOG_TAIL ? logs.slice(-LOG_TAIL) : logs;
-			var text = tail.map(function (line) {
-				if (line == null) return "";
-				if (typeof line === "string") return line;
-				if (line.msg != null) return String(line.msg);
-				if (line.text != null) return String(line.text);
-				try { return JSON.stringify(line); } catch (e) { return String(line); }
-			}).join("\n");
-			var atBottom = (logEl.scrollTop + logEl.clientHeight) >= (logEl.scrollHeight - 24);
-			logEl.textContent = text || "(χωρίς logs ακόμα)";
-			if (atBottom) logEl.scrollTop = logEl.scrollHeight;
-		}
-
 		var okEl = $("aiBatchSuccess");
 		var errEl = $("aiBatchError");
 		if (okEl) okEl.hidden = true;
 		if (errEl) errEl.hidden = true;
 
 		if (job && job.status === "done") {
-			var outs = (job.outputs) || {};
-			var files = outs.json_files || outs.files || [];
-			if (!Array.isArray(files)) files = [];
-			var summary = outs.summary || {};
-			var autoOk = summary.auto_ok != null ? summary.auto_ok : summary.autoOk;
-			var needs = summary.needs_review != null ? summary.needs_review : summary.needsReview;
+			var autoOk = job.auto_ok;
+			var needs = job.needs_review;
+			var summary = job.summary || {};
+			if (autoOk == null && summary.auto_ok != null) autoOk = summary.auto_ok;
+			if (needs == null && summary.needs_review != null) needs = summary.needs_review;
 			var bits = ["Ολοκληρώθηκε με επιτυχία."];
 			if (autoOk != null || needs != null) {
 				bits.push("auto_ok: <b>" + esc(autoOk != null ? autoOk : "—") + "</b> · needs_review: <b>" + esc(needs != null ? needs : "—") + "</b>");
-			}
-			if (files.length) {
-				bits.push("Αρχεία εξόδου:<br>" + files.map(function (p) {
-					return "<code>" + esc(p) + "</code>";
-				}).join("<br>"));
 			}
 			if (okEl) {
 				okEl.innerHTML = bits.join("<br>");
@@ -165,9 +117,11 @@
 				errEl.hidden = false;
 			}
 		}
-	}
-	function isActiveStatus(st) {
-		return st === "queued" || st === "running";
+
+		var uploadEl = $("aiBatchUploadMsg");
+		if (uploadEl && job && job.status === "uploading") {
+			uploadEl.textContent = (job.uploaded_frames || 0) + " / " + (job.frames_total || "?") + " καρέ";
+		}
 	}
 	function watchJob(jobId) {
 		activeJobId = jobId;
@@ -175,7 +129,10 @@
 		setFormMsg("Job " + jobId + "…");
 		stopPoll();
 		function tick() {
-			return runnerFetch("GET", "/jobs/" + encodeURIComponent(jobId)).then(function (job) {
+			return ensureApi().getJob(jobId).then(function (payload) {
+				var job = payload && payload.ok != null ? payload : payload;
+				if (payload && payload.job) job = payload.job;
+				/* flatten: some servers nest under ok wrapper with fields on root */
 				renderProgress(job);
 				if (!isActiveStatus(job.status)) {
 					stopPoll();
@@ -183,36 +140,43 @@
 					activeJobId = null;
 					setFormMsg(job.status === "done" ? "Ολοκληρώθηκε." : (job.status === "canceled" ? "Ακυρώθηκε." : "Τελείωσε με σφάλμα."), job.status === "error");
 					loadRecentJobs().catch(function () {});
+					refreshBriefJobOptions().catch(function () {});
 				}
 			}, function (e) {
 				setFormMsg(e.message || String(e), true);
 			});
 		}
 		return tick().then(function () {
-			if (activeJobId === jobId) {
+			if (activeJobId === jobId && panelVisible) {
 				pollTimer = setInterval(function () {
-					if (activeJobId !== jobId) { stopPoll(); return; }
+					if (activeJobId !== jobId || !panelVisible) { stopPoll(); return; }
 					tick();
 				}, POLL_MS);
 			}
 		});
 	}
 	function checkHealth() {
-		persistRunnerUrl();
-		setPill("badge-idle", "Local Runner: Έλεγχος…", "");
-		return runnerFetch("GET", "/health").then(function (h) {
-			var gpu = h && (h.gpu != null ? h.gpu : h.GPU);
-			var gpuTxt = gpu != null && gpu !== "" ? String(gpu) : "—";
-			var keyHint = (h && h.has_gemini_key === false)
-				? "Προσοχή: δεν βρέθηκε Gemini API key στο runner."
-				: "";
-			setPill("badge-ok", "Local Runner: Συνδεδεμένο (GPU: " + gpuTxt + ")", keyHint);
+		setPill("badge-idle", "Online AI Batch: Έλεγχος…", "");
+		return ensureApi().status().then(function (h) {
+			statusCache = h;
+			if (h && h.enabled === false) {
+				setPill("badge-bad", "Online AI Batch: Απενεργοποιημένο",
+					"Λείπει GEMINI_API_KEY στο pod.");
+				setBriefPill("badge-bad", "Brief: AI Batch off");
+				return h;
+			}
+			var bits = ["Online AI Batch: Ενεργό"];
+			if (h && h.model) bits.push(h.model);
+			if (h && h.version) bits.push("v" + h.version);
+			setPill("badge-ok", bits.join(" · "),
+				h && h.max_files_per_request ? ("max " + h.max_files_per_request + " αρχεία / αίτημα") : "");
 			loadBriefStatus({ fillEditor: true }).catch(function () {});
 			return h;
-		}, function () {
-			setPill("badge-bad", "Local Runner: Κλειστό — τρέξε start_ai_runner.bat",
-				"Δεν απαντάει το " + runnerBase());
-			setBriefPill("badge-idle", "Brief: runner κλειστό");
+		}, function (e) {
+			statusCache = null;
+			setPill("badge-bad", e.status === 404 ? "Online AI Batch: Μη διαθέσιμο" : "Online AI Batch: Σφάλμα",
+				e.message || String(e));
+			setBriefPill("badge-bad", "Brief: μη διαθέσιμο");
 			return null;
 		});
 	}
@@ -255,11 +219,6 @@
 			return loadBriefStatus({ fillEditor: true });
 		});
 	}
-	function normalizeJobs(payload) {
-		if (Array.isArray(payload)) return payload;
-		if (payload && Array.isArray(payload.jobs)) return payload.jobs;
-		return [];
-	}
 	function statusClass(st) {
 		st = String(st || "").toLowerCase();
 		return "jobStatus " + st;
@@ -267,58 +226,200 @@
 	function loadRecentJobs() {
 		var tbl = $("aiBatchJobsTbl");
 		if (!tbl) return Promise.resolve();
-		return runnerFetch("GET", "/jobs").then(function (payload) {
-			var jobs = normalizeJobs(payload).slice().sort(function (a, b) {
-				var ta = a.updated_at || a.created_at || a.started_at || "";
-				var tb = b.updated_at || b.created_at || b.started_at || "";
+		return ensureApi().listJobs().then(function (payload) {
+			var jobs = ((payload && payload.jobs) || (Array.isArray(payload) ? payload : [])).slice();
+			jobsCache = jobs;
+			jobs.sort(function (a, b) {
+				var ta = a.updated_at || a.created_at || "";
+				var tb = b.updated_at || b.created_at || "";
 				return String(tb).localeCompare(String(ta));
-			}).slice(0, 20);
+			});
 			if (!jobs.length) {
 				tbl.innerHTML = '<tr><td class="hint">Καμία εκτέλεση ακόμα.</td></tr>';
-				return;
+				return jobs;
 			}
-			var html = "<tr><th>Job</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>Family</th><th></th></tr>";
-			jobs.forEach(function (j) {
+			var html = "<tr><th>Job</th><th>Ιδιοκτήτης</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>Family</th><th>OK / Έλεγχος</th><th></th></tr>";
+			jobs.slice(0, 40).forEach(function (j) {
 				var id = j.job_id || j.id || "";
 				var st = j.status || "—";
 				var pct = j.progress != null ? Math.round(Number(j.progress) || 0) + "%" : "—";
-				var fam = j.family || (j.request && j.request.family) || "—";
+				var fam = j.family || "—";
+				var ok = j.auto_ok != null ? j.auto_ok : "—";
+				var needs = j.needs_review != null ? j.needs_review : "—";
+				var acts = [];
+				acts.push('<button type="button" data-ai-job="' + esc(id) + '">Παρακολούθηση</button>');
+				if (isActiveStatus(st)) {
+					acts.push('<button type="button" data-ai-act="cancel" data-ai-job-id="' + esc(id) + '">Ακύρωση</button>');
+				}
+				if (st === "done") {
+					acts.push('<button type="button" data-ai-act="download" data-ai-job-id="' + esc(id) + '">Λήψη</button>');
+				}
+				if (st === "done" || st === "error" || st === "canceled") {
+					acts.push('<button type="button" class="danger" data-ai-act="delete" data-ai-job-id="' + esc(id) + '">Διαγραφή</button>');
+				}
 				html += "<tr>" +
 					"<td><code>" + esc(id) + "</code></td>" +
+					"<td>" + esc(j.owner || "—") + "</td>" +
 					'<td><span class="' + statusClass(st) + '">' + esc(st) + "</span></td>" +
 					"<td>" + esc(stageLabel(j)) + "</td>" +
 					"<td>" + esc(pct) + "</td>" +
 					"<td>" + esc(fam) + "</td>" +
-					'<td><button type="button" data-ai-job="' + esc(id) + '">Παρακολούθηση</button></td>' +
+					"<td>" + esc(ok) + " / " + esc(needs) + "</td>" +
+					'<td class="aiBatchJobActs">' + acts.join(" ") + "</td>" +
 					"</tr>";
 			});
 			tbl.innerHTML = html;
 
 			var running = jobs.filter(function (j) { return isActiveStatus(j.status); })[0];
-			if (running && !activeJobId) {
+			if (running && !activeJobId && panelVisible) {
 				var rid = running.job_id || running.id;
 				if (rid) watchJob(rid);
+			} else if (!jobs.some(function (j) { return isActiveStatus(j.status); })) {
+				stopPoll();
+			} else if (panelVisible && !pollTimer && !activeJobId) {
+				/* keep table fresh while jobs run */
+				pollTimer = setInterval(function () {
+					if (!panelVisible) { stopPoll(); return; }
+					loadRecentJobs().catch(function () {});
+				}, POLL_MS);
 			}
-		}, function () {
-			tbl.innerHTML = '<tr><td class="hint">Αδυναμία φόρτωσης jobs (έλεγξε το Local Runner).</td></tr>';
+			return jobs;
+		}, function (e) {
+			tbl.innerHTML = '<tr><td class="hint">' + esc(e.message || "Αδυναμία φόρτωσης jobs") + "</td></tr>";
+			return [];
 		});
 	}
-	function browse(kind, msgEl) {
-		var path = kind === "file" ? "/browse-file" : "/browse-folder";
-		var setMsg = msgEl === "brief" ? setBriefMsg : setFormMsg;
-		setMsg("Άνοιγμα διαλόγου…");
-		return runnerFetch("POST", path, {}).then(function (d) {
-			var p = d && d.path;
-			if (!p) throw new Error("Δεν επιλέχθηκε διαδρομή");
-			setMsg("");
-			return p;
+	function onFramesPicked() {
+		var input = $("aiBatchFrames");
+		var files = ensureApi().filterImageFiles(input && input.files);
+		lastFrames = files;
+		var countEl = $("aiBatchFrameCount");
+		var nameEl = $("aiBatchClusterName");
+		if (countEl) countEl.textContent = files.length ? (files.length + " εικόνες") : "";
+		if (nameEl && !nameEl.value.trim()) {
+			var folder = ensureApi().folderNameFromFiles(files);
+			if (folder) nameEl.value = folder;
+		}
+	}
+	function readPreJson() {
+		var input = $("aiBatchPreJson");
+		var f = input && input.files && input.files[0];
+		if (!f) return Promise.resolve(null);
+		return new Promise(function (resolve, reject) {
+			var r = new FileReader();
+			r.onload = function () {
+				try { resolve(JSON.parse(r.result)); }
+				catch (e) { reject(new Error("Το pre_json δεν είναι έγκυρο JSON")); }
+			};
+			r.onerror = function () { reject(new Error("Αδυναμία ανάγνωσης pre_json")); };
+			r.readAsText(f);
+		});
+	}
+	function startJob() {
+		var family = ($("aiBatchFamily") && $("aiBatchFamily").value) || "";
+		var cluster = ($("aiBatchClusterName") && $("aiBatchClusterName").value.trim()) || "";
+		var confRaw = $("aiBatchConf") && $("aiBatchConf").value;
+		var conf = confRaw === "" || confRaw == null ? 0.25 : Number(confRaw);
+		if (!family) { setFormMsg("Επίλεξε family.", true); return Promise.resolve(); }
+		if (!cluster) { setFormMsg("Δώσε όνομα cluster.", true); return Promise.resolve(); }
+		if (!lastFrames.length) { setFormMsg("Επίλεξε φάκελο με εικόνες.", true); return Promise.resolve(); }
+		if (!isFinite(conf) || conf < 0 || conf > 1) { setFormMsg("Το confidence πρέπει να είναι 0–1.", true); return Promise.resolve(); }
+		if (statusCache && statusCache.enabled === false) {
+			setFormMsg("Το Online AI Batch είναι απενεργοποιημένο στο pod.", true);
+			return Promise.resolve();
+		}
+
+		var maxPer = (statusCache && statusCache.max_files_per_request) || window.AnnoAiBatchApi.DEFAULT_MAX_FILES;
+		setBusy(true);
+		setFormMsg("Εκκίνηση…");
+		$("aiBatchSuccess") && ($("aiBatchSuccess").hidden = true);
+		$("aiBatchError") && ($("aiBatchError").hidden = true);
+		renderProgress({ status: "uploading", progress: 0, stage: "uploading" });
+
+		return readPreJson().then(function (pre) {
+			return ensureApi().runJobPipeline({
+				family: family,
+				cluster_name: cluster,
+				conf: conf,
+				pre_json: pre || undefined,
+				files: lastFrames,
+				maxPerRequest: maxPer,
+				onStage: function (stage) {
+					if (stage === "create") setFormMsg("Δημιουργία εργασίας…");
+					else if (stage === "upload") setFormMsg("Ανέβασμα καρέ…");
+					else if (stage === "start") setFormMsg("Εκκίνηση στο pod…");
+				},
+				onProgress: function (p) {
+					var el = $("aiBatchUploadMsg");
+					if (el) el.textContent = (p.uploaded || 0) + " / " + (p.total || 0) + " καρέ";
+					renderProgress({
+						status: "uploading",
+						stage: "uploading",
+						progress: p.total ? Math.round(100 * (p.uploaded || 0) / p.total) : 0,
+						uploaded_frames: p.uploaded,
+						frames_total: p.total
+					});
+				}
+			});
+		}).then(function (created) {
+			var id = created.job_id || created.id;
+			var el = $("aiBatchUploadMsg");
+			if (el) el.textContent = "";
+			return watchJob(id).then(function () { return loadRecentJobs(); });
 		}, function (e) {
-			setMsg(e.message || String(e), true);
-			throw e;
+			setBusy(false);
+			setFormMsg(e.message || String(e), true);
+		});
+	}
+	function cancelJob(id) {
+		id = id || activeJobId;
+		if (!id) return Promise.resolve();
+		setFormMsg("Ακύρωση…");
+		return ensureApi().cancelJob(id).then(function () {
+			setFormMsg("Αίτημα ακύρωσης στάλθηκε.");
+			return loadRecentJobs();
+		}, function (e) {
+			setFormMsg(e.message || String(e), true);
+		});
+	}
+	function downloadJob(id) {
+		setFormMsg("Λήψη…");
+		return ensureApi().getResult(id).then(function (res) {
+			return res.blob().then(function (blob) {
+				var cd = res.headers.get("Content-Disposition") || "";
+				var m = /filename="?([^";]+)"?/i.exec(cd);
+				var name = (m && m[1]) || (id + "_ai.json");
+				var url = URL.createObjectURL(blob);
+				var a = document.createElement("a");
+				a.href = url;
+				a.download = name;
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+				setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+				setFormMsg("Κατέβηκε: " + name, false);
+			});
+		}, function (e) {
+			setFormMsg(e.message || String(e), true);
+		});
+	}
+	function deleteJob(id) {
+		if (!id) return Promise.resolve();
+		if (!confirm("Διαγραφή εργασίας " + id + ";")) return Promise.resolve();
+		return ensureApi().deleteJob(id).then(function () {
+			setFormMsg("Διαγράφηκε.", false);
+			if (activeJobId === id) {
+				activeJobId = null;
+				setBusy(false);
+				stopPoll();
+			}
+			return loadRecentJobs();
+		}, function (e) {
+			setFormMsg(e.message || String(e), true);
 		});
 	}
 
-	/* ---- Auto-Brief ---- */
+	/* ---- Auto-Brief (pod-stored) ---- */
 	function selectedFamily() {
 		return ($("aiBatchFamily") && $("aiBatchFamily").value) || "";
 	}
@@ -393,7 +494,9 @@
 		var exists = d.exists === true || (d.exists == null && d.content != null && String(d.content).length > 0);
 		if (exists) {
 			var chars = d.chars != null ? d.chars : (d.content != null ? String(d.content).length : 0);
-			setBriefPill("badge-ok", "Brief ενεργό (" + chars + " χαρακτήρες)");
+			var lines = d.lines != null ? (" · " + d.lines + " γραμμές") : "";
+			var updated = d.updated_at ? (" · " + String(d.updated_at).replace("T", " ").replace(/Z$/, "")) : "";
+			setBriefPill("badge-ok", "Brief ενεργό (" + chars + " χαρακτήρες" + lines + updated + ")");
 		} else if (d.exists === false) {
 			setBriefPill("badge-warn", "Χωρίς brief ακόμα");
 		} else {
@@ -421,7 +524,7 @@
 		}
 		var gen = ++briefFetchGen;
 		setBriefPill("badge-idle", "Brief: φόρτωση…");
-		return runnerFetch("GET", "/api/brief?family=" + encodeURIComponent(family)).then(function (d) {
+		return ensureApi().brief(family).then(function (d) {
 			if (gen !== briefFetchGen) return null;
 			applyBriefPayload(d, { fillEditor: opts.fillEditor !== false });
 			return d;
@@ -432,13 +535,29 @@
 			return null;
 		});
 	}
+	function refreshBriefJobOptions() {
+		var sel = $("aiBriefJobId");
+		if (!sel) return Promise.resolve();
+		var family = selectedFamily();
+		var prev = sel.value;
+		var jobs = (jobsCache || []).filter(function (j) {
+			return (!family || j.family === family) && (j.status === "done");
+		});
+		sel.innerHTML = '<option value="">— χωρίς job_id —</option>' + jobs.map(function (j) {
+			var id = j.job_id || j.id;
+			var label = id + (j.cluster_name ? (" · " + j.cluster_name) : "");
+			return '<option value="' + esc(id) + '">' + esc(label) + "</option>";
+		}).join("");
+		if (prev) sel.value = prev;
+		return Promise.resolve();
+	}
 	function watchBriefJob(jobId) {
 		activeBriefJobId = jobId;
 		setBriefBusy(true);
 		setBriefMsg("Job " + jobId + "…");
 		stopBriefPoll();
 		function tick() {
-			return runnerFetch("GET", "/api/brief/status/" + encodeURIComponent(jobId)).then(function (st) {
+			return ensureApi().briefStatus(jobId).then(function (st) {
 				renderBriefProgress(st);
 				if (st.status === "done" || st.status === "error") {
 					stopBriefPoll();
@@ -481,24 +600,32 @@
 		});
 	}
 	function startBriefUpdate() {
-		persistRunnerUrl();
 		var family = selectedFamily();
-		var jsonPath = ($("aiBriefJsonPath") && $("aiBriefJsonPath").value.trim()) || "";
-		var imagesDir = ($("aiBriefImagesDir") && $("aiBriefImagesDir").value.trim()) || "";
+		var jsonInput = $("aiBriefJsonFile");
+		var framesInput = $("aiBriefFrames");
+		var jobSel = $("aiBriefJobId");
+		var jsonFile = jsonInput && jsonInput.files && jsonInput.files[0];
 		if (!family) { setBriefMsg("Επίλεξε family.", true); return Promise.resolve(); }
-		if (!jsonPath) { setBriefMsg("Δώσε διαδρομή διορθωμένου .json.", true); return Promise.resolve(); }
+		if (!jsonFile) { setBriefMsg("Δώσε διορθωμένο .json.", true); return Promise.resolve(); }
 
 		var sumEl = $("aiBriefSummary");
 		if (sumEl) { sumEl.hidden = true; sumEl.textContent = ""; }
 		setBriefBusy(true);
 		setBriefMsg("Εκκίνηση ενημέρωσης…");
-		return runnerFetch("POST", "/api/brief/update", {
-			family: family,
-			json_path: jsonPath,
-			images_dir: imagesDir || null
-		}).then(function (r) {
+
+		var fd = new FormData();
+		fd.append("family", family);
+		fd.append("json_file", jsonFile, jsonFile.name || "corrected.json");
+		if (jobSel && jobSel.value) fd.append("job_id", jobSel.value);
+		if (framesInput && framesInput.files && framesInput.files.length) {
+			Array.prototype.forEach.call(framesInput.files, function (f) {
+				if (ensureApi().isImageFile(f)) fd.append("frames", f, f.name);
+			});
+		}
+
+		return ensureApi().updateBrief(fd).then(function (r) {
 			var id = r.job_id || r.id;
-			if (!id) throw new Error("Ο runner δεν επέστρεψε job_id");
+			if (!id) throw new Error("Το pod δεν επέστρεψε job_id");
 			return watchBriefJob(id);
 		}, function (e) {
 			activeBriefJobId = null;
@@ -507,20 +634,18 @@
 		});
 	}
 	function saveBrief() {
-		persistRunnerUrl();
 		var family = selectedFamily();
 		var content = $("aiBriefEditor") ? $("aiBriefEditor").value : "";
 		if (!family) { setBriefSaveMsg("Επίλεξε family.", true); return Promise.resolve(); }
 		setBriefSaveMsg("Αποθήκευση…");
-		return runnerFetch("PUT", "/api/brief", {
-			family: family,
-			content: content
-		}).then(function (d) {
+		return ensureApi().putBrief(family, content).then(function (d) {
 			setBriefSaveMsg("Αποθηκεύτηκε.");
 			applyBriefPayload(d && d.exists != null ? d : {
 				exists: true,
 				chars: content.length,
-				content: content
+				content: content,
+				lines: String(content).split(/\n/).length,
+				updated_at: d && d.updated_at
 			}, { skipEditor: true });
 			setTimeout(function () {
 				var el = $("aiBriefSaveMsg");
@@ -530,103 +655,31 @@
 			setBriefSaveMsg(e.message || String(e), true);
 		});
 	}
-	function startJob() {
-		persistRunnerUrl();
-		var family = ($("aiBatchFamily") && $("aiBatchFamily").value) || "";
-		var clusterDir = ($("aiBatchClusterDir") && $("aiBatchClusterDir").value.trim()) || "";
-		var outDir = ($("aiBatchOutDir") && $("aiBatchOutDir").value.trim()) || "";
-		var brief = ($("aiBatchBrief") && $("aiBatchBrief").value.trim()) || "";
-		var model = ($("aiBatchModel") && $("aiBatchModel").value) || "gemini-3-flash-preview";
-		var confRaw = $("aiBatchConf") && $("aiBatchConf").value;
-		var conf = confRaw === "" || confRaw == null ? 0.25 : Number(confRaw);
-		var dryRun = !!($("aiBatchDryRun") && $("aiBatchDryRun").checked);
-
-		if (!family) { setFormMsg("Επίλεξε family.", true); return Promise.resolve(); }
-		if (!clusterDir) { setFormMsg("Δώσε φάκελο clusters.", true); return Promise.resolve(); }
-		if (!isFinite(conf) || conf < 0 || conf > 1) { setFormMsg("Το confidence πρέπει να είναι 0–1.", true); return Promise.resolve(); }
-		if (!bridge) { setFormMsg("Admin bridge μη διαθέσιμο.", true); return Promise.resolve(); }
-
-		var body = {
-			cluster_dir: clusterDir,
-			out_dir: outDir || null,
-			family: family,
-			pod_url: bridge.base(),
-			pod_token: bridge.token(),
-			brief: brief || null,
-			model: model,
-			conf: conf,
-			dry_run: dryRun
-		};
-
-		setBusy(true);
-		setFormMsg("Εκκίνηση…");
-		$("aiBatchSuccess") && ($("aiBatchSuccess").hidden = true);
-		$("aiBatchError") && ($("aiBatchError").hidden = true);
-		renderProgress({ status: "queued", progress: 0, stage_label: "Εκκίνηση…", logs: [] });
-
-		return runnerFetch("POST", "/jobs", body).then(function (r) {
-			var id = r.job_id || r.id;
-			if (!id) throw new Error("Ο runner δεν επέστρεψε job_id");
-			return watchJob(id).then(function () { return loadRecentJobs(); });
-		}, function (e) {
-			setBusy(false);
-			setFormMsg(e.message || String(e), true);
-		});
-	}
-	function cancelJob() {
-		if (!activeJobId) return Promise.resolve();
-		var id = activeJobId;
-		setFormMsg("Ακύρωση…");
-		return runnerFetch("POST", "/jobs/" + encodeURIComponent(id) + "/cancel", {}).then(function () {
-			setFormMsg("Αίτημα ακύρωσης στάλθηκε.");
-		}, function (e) {
-			setFormMsg(e.message || String(e), true);
-		});
-	}
 	function bind() {
 		if (bound) return;
 		bound = true;
-		var urlEl = $("aiBatchRunnerUrl");
-		if (urlEl && !urlEl.value) urlEl.value = ls(RUNNER_URL_KEY) || DEFAULT_RUNNER;
 
 		if ($("aiBatchHealthBtn")) $("aiBatchHealthBtn").addEventListener("click", function () {
 			checkHealth().then(function (h) {
 				if (h) loadRecentJobs().catch(function () {});
 			});
 		});
-		if (urlEl) {
-			urlEl.addEventListener("change", persistRunnerUrl);
-			urlEl.addEventListener("blur", persistRunnerUrl);
-		}
 		if ($("aiBatchFamRefresh")) $("aiBatchFamRefresh").addEventListener("click", function () {
 			loadFamilies().catch(function () {});
 		});
-		if ($("aiBatchBrowseCluster")) $("aiBatchBrowseCluster").addEventListener("click", function () {
-			browse("folder").then(function (p) { $("aiBatchClusterDir").value = p; }).catch(function () {});
-		});
-		if ($("aiBatchBrowseOut")) $("aiBatchBrowseOut").addEventListener("click", function () {
-			browse("folder").then(function (p) { $("aiBatchOutDir").value = p; }).catch(function () {});
-		});
-		if ($("aiBatchBrowseBrief")) $("aiBatchBrowseBrief").addEventListener("click", function () {
-			browse("file").then(function (p) { $("aiBatchBrief").value = p; }).catch(function () {});
-		});
+		if ($("aiBatchFrames")) $("aiBatchFrames").addEventListener("change", onFramesPicked);
 		if ($("aiBatchRun")) $("aiBatchRun").addEventListener("click", function () { startJob(); });
 		if ($("aiBatchCancel")) $("aiBatchCancel").addEventListener("click", function () { cancelJob(); });
 		if ($("aiBatchJobsRefresh")) $("aiBatchJobsRefresh").addEventListener("click", function () {
-			loadRecentJobs().catch(function () {});
+			loadRecentJobs().then(function () { return refreshBriefJobOptions(); }).catch(function () {});
 		});
 		var famSel = $("aiBatchFamily");
 		if (famSel) {
 			famSel.addEventListener("change", function () {
 				loadBriefStatus({ fillEditor: true }).catch(function () {});
+				refreshBriefJobOptions().catch(function () {});
 			});
 		}
-		if ($("aiBriefBrowseJson")) $("aiBriefBrowseJson").addEventListener("click", function () {
-			browse("file", "brief").then(function (p) { $("aiBriefJsonPath").value = p; }).catch(function () {});
-		});
-		if ($("aiBriefBrowseImages")) $("aiBriefBrowseImages").addEventListener("click", function () {
-			browse("folder", "brief").then(function (p) { $("aiBriefImagesDir").value = p; }).catch(function () {});
-		});
 		if ($("aiBriefUpdate")) $("aiBriefUpdate").addEventListener("click", function () { startBriefUpdate(); });
 		if ($("aiBriefSave")) $("aiBriefSave").addEventListener("click", function () { saveBrief(); });
 		if ($("aiBriefReload")) $("aiBriefReload").addEventListener("click", function () {
@@ -636,24 +689,36 @@
 		var tbl = $("aiBatchJobsTbl");
 		if (tbl) {
 			tbl.addEventListener("click", function (e) {
+				var actBtn = e.target.closest("[data-ai-act]");
+				if (actBtn) {
+					var act = actBtn.getAttribute("data-ai-act");
+					var jid = actBtn.getAttribute("data-ai-job-id");
+					if (act === "cancel") cancelJob(jid);
+					else if (act === "download") downloadJob(jid);
+					else if (act === "delete") deleteJob(jid);
+					return;
+				}
 				var b = e.target.closest("[data-ai-job]");
-				if (!b) return;
+				if (!b || b.getAttribute("data-ai-act")) return;
 				var id = b.getAttribute("data-ai-job");
 				if (id) watchJob(id);
 			});
 		}
 	}
 	function onShow() {
+		panelVisible = true;
 		bind();
-		persistRunnerUrl();
+		try { ensureApi(); } catch (e) { setFormMsg(e.message || String(e), true); }
 		return Promise.all([
 			checkHealth(),
 			loadFamilies(),
-			loadRecentJobs()
+			loadRecentJobs().then(function () { return refreshBriefJobOptions(); })
 		]).then(function () {});
 	}
 	function onHide() {
-		/* keep polling a running job so progress continues while browsing other tabs */
+		panelVisible = false;
+		stopPoll();
+		/* brief poll continues if an update is mid-flight */
 	}
 
 	window.AnnoAiBatch = {
@@ -661,8 +726,12 @@
 		onHide: onHide,
 		init: function (adminBridge) {
 			bridge = adminBridge || bridge;
+			api = null;
 			bind();
-		}
+		},
+		_api: function () { return ensureApi(); },
+		_setApi: function (a) { api = a; },
+		_jobsCache: function () { return jobsCache; }
 	};
 
 	function tryInit() {

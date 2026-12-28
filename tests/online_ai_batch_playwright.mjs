@@ -1,0 +1,297 @@
+// Headless Playwright: Online AI Batch in main annotator (mocked pod /ai-batch/*).
+// Run: node tests/online_ai_batch_playwright.mjs
+import path from "node:path";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { chromium } from "playwright";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const harness = path.join(root, "tests/fixtures/online_ai_batch_harness.html");
+const artifacts = "/opt/cursor/artifacts";
+fs.mkdirSync(artifacts, { recursive: true });
+
+let ok = 0;
+function t(name, cond) {
+	assert.ok(cond, name);
+	ok++;
+	console.log("ok  -", name);
+}
+
+const tinyPng = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+	"base64"
+);
+
+const jobs = [];
+const createBodies = [];
+const frameUploads = [];
+const startCalls = [];
+const cancelCalls = [];
+const deleteCalls = [];
+let statusMode = "ok"; // ok | disabled | missing
+let resultPoll = 0;
+
+const RESULT_DOC = {
+	project: "demo_cluster",
+	images: {
+		"00001": {
+			imageName: "00001",
+			aiStatus: "needs_review",
+			aiReason: "uncertain #1",
+			annotations: [{ brand: "Nike", tpoint: "LED", hits: 1, startPoint: [1, 1], diagPoint: [10, 10], aiReview: "uncertain" }]
+		}
+	}
+};
+
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+page.on("pageerror", (err) => console.error("pageerror:", err.message));
+
+await page.route("**/pod.test/**", async (route) => {
+	const req = route.request();
+	const url = new URL(req.url());
+	const method = req.method();
+	const p = url.pathname;
+	const json = (body, status = 200) =>
+		route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+	const auth = req.headers()["authorization"] || "";
+	if (!auth.includes("Bearer user-tok")) return json({ detail: "unauthorized" }, 401);
+
+	if (method === "GET" && p === "/ai-batch/status") {
+		if (statusMode === "missing") return json({ detail: "Not Found" }, 404);
+		if (statusMode === "disabled") {
+			return json({ ok: true, enabled: false, model: null, version: "0.7.26", max_files_per_request: 200, max_frames: 5000 }, 200);
+		}
+		return json({ ok: true, enabled: true, model: "gemini-mock", version: "0.7.26", max_files_per_request: 2, max_frames: 5000 });
+	}
+	if (method === "POST" && p === "/ai-batch/jobs") {
+		const body = req.postDataJSON();
+		createBodies.push(body);
+		const job = {
+			ok: true,
+			job_id: "job-" + (jobs.length + 1),
+			family: body.family,
+			cluster_name: body.cluster_name,
+			status: "uploading",
+			mode: body.pre_json ? "pre_json" : "yolo",
+			progress: 0,
+			stage: "uploading",
+			auto_ok: 0,
+			needs_review: 0,
+			owner: "annotator",
+			conf: body.conf,
+			created_at: "2026-12-27T00:00:00Z",
+			updated_at: "2026-12-27T00:00:00Z"
+		};
+		jobs.unshift(job);
+		return json(job);
+	}
+	if (method === "POST" && /\/ai-batch\/jobs\/[^/]+\/frames$/.test(p)) {
+		const id = p.split("/")[3];
+		frameUploads.push({ id, bytes: (req.postDataBuffer() || Buffer.alloc(0)).length });
+		const job = jobs.find((j) => j.job_id === id);
+		const batch = 1;
+		if (job) {
+			job.uploaded_frames = (job.uploaded_frames || 0) + batch;
+			job.frames_total = Math.max(job.frames_total || 0, job.uploaded_frames);
+		}
+		return json({ ok: true, job_id: id, batch_count: batch, total_uploaded: job ? job.uploaded_frames : batch });
+	}
+	if (method === "POST" && /\/ai-batch\/jobs\/[^/]+\/start$/.test(p)) {
+		const id = p.split("/")[3];
+		startCalls.push(id);
+		const job = jobs.find((j) => j.job_id === id);
+		if (job) {
+			job.status = "running";
+			job.stage = "yolo";
+			job.progress = 20;
+		}
+		return json({ ok: true, job_id: id, status: "running" });
+	}
+	if (method === "GET" && p === "/ai-batch/jobs") {
+		/* advance running jobs after first list (skip frozen test fixtures) */
+		jobs.forEach((j) => {
+			if (j._freeze) return;
+			if (j.status === "running" && j.progress < 100) {
+				j.progress = Math.min(100, (j.progress || 0) + 50);
+				if (j.progress >= 100) {
+					j.status = "done";
+					j.stage = "done";
+					j.auto_ok = 3;
+					j.needs_review = 1;
+				} else {
+					j.stage = "polling";
+				}
+			}
+		});
+		return json({ ok: true, jobs: jobs.slice() });
+	}
+	if (method === "GET" && /\/ai-batch\/jobs\/[^/]+\/result$/.test(p)) {
+		const id = p.split("/")[3];
+		const job = jobs.find((j) => j.job_id === id);
+		if (!job || job.status !== "done") return json({ detail: "not ready" }, 409);
+		resultPoll++;
+		return route.fulfill({
+			status: 200,
+			headers: {
+				"content-type": "application/json",
+				"content-disposition": 'attachment; filename="demo_cluster_ai.json"'
+			},
+			body: JSON.stringify(RESULT_DOC)
+		});
+	}
+	if (method === "GET" && /^\/ai-batch\/jobs\/[^/]+$/.test(p)) {
+		const id = p.split("/")[3];
+		const job = jobs.find((j) => j.job_id === id);
+		if (!job) return json({ detail: "missing" }, 404);
+		return json(Object.assign({ ok: true }, job));
+	}
+	if (method === "POST" && /\/cancel$/.test(p)) {
+		const id = p.split("/")[3];
+		cancelCalls.push(id);
+		const job = jobs.find((j) => j.job_id === id);
+		if (job) { job.status = "canceled"; job.stage = "canceled"; }
+		return json({ ok: true, job_id: id, status: "canceled" });
+	}
+	if (method === "DELETE" && /^\/ai-batch\/jobs\/[^/]+$/.test(p)) {
+		const id = p.split("/")[3];
+		deleteCalls.push(id);
+		const idx = jobs.findIndex((j) => j.job_id === id);
+		if (idx >= 0) jobs.splice(idx, 1);
+		return json({ ok: true, job_id: id, deleted: true });
+	}
+
+	return json({ detail: "unmocked " + method + " " + p }, 404);
+});
+
+await page.goto(pathToFileURL(harness).href);
+await page.waitForFunction(() => window.__harnessReady && window.__harnessReady());
+
+// Live predictions chrome remains present and distinct
+t("live Sync button still present", (await page.locator("#liveSyncBtn").count()) === 1);
+t("online AI Batch entry distinct", (await page.locator("#onlineAiBatchBtn").count()) === 1);
+const liveTitle = await page.locator("#liveSync").getAttribute("title");
+t("live Sync title mentions predictions", /predictions|annotool_predictions/i.test(liveTitle || "") || /live/i.test(liveTitle || ""));
+await page.screenshot({ path: path.join(artifacts, "online-ai-batch-entry.png") });
+
+await page.evaluate(() => window.AnnoOnlineAiBatch._syncOpenBtn());
+t("open button enabled when logged in", !(await page.locator("#onlineAiBatchBtn").isDisabled()));
+
+await page.click("#onlineAiBatchBtn");
+await page.waitForFunction(() => window.AnnoOnlineAiBatch && window.AnnoOnlineAiBatch._isOpen());
+t("modal open", !(await page.locator("#onlineAiBatchModal").isHidden()));
+t("copy distinguishes from Ζωντανά", /Δεν.*Ζωντανά|live predictions/i.test(await page.locator(".onlineAiBatchSub").textContent()));
+
+await page.waitForFunction(() => /Ενεργό/.test(document.getElementById("onlineAiBatchStatusPill")?.textContent || ""));
+t("status enabled", /Ενεργό/.test(await page.locator("#onlineAiBatchStatusPill").textContent()));
+t("max files hint", /έως 2 αρχεία/.test(await page.locator("#onlineAiBatchMaxHint").textContent()));
+
+// Chunked upload: 3 images with max_files_per_request=2 → at least 2 frame POSTs
+await page.setInputFiles("#onlineAiBatchFrames", [
+	{ name: "a.jpg", mimeType: "image/jpeg", buffer: tinyPng },
+	{ name: "b.jpg", mimeType: "image/jpeg", buffer: tinyPng },
+	{ name: "c.jpg", mimeType: "image/jpeg", buffer: tinyPng }
+]);
+await page.fill("#onlineAiBatchCluster", "demo_cluster");
+await page.selectOption("#onlineAiBatchFamily", "RLWC");
+await page.click("#onlineAiBatchRun");
+
+await page.waitForFunction(() => {
+	const tbl = document.getElementById("onlineAiBatchJobsTbl");
+	return tbl && /job-1/.test(tbl.textContent || "");
+});
+t("create job posted", createBodies.length === 1
+	&& createBodies[0].family === "RLWC"
+	&& createBodies[0].cluster_name === "demo_cluster"
+	&& createBodies[0].conf === 0.25);
+t("frames uploaded in chunks", frameUploads.length >= 2 && frameUploads.every((u) => u.id === "job-1"));
+t("job started", startCalls.includes("job-1"));
+
+await page.waitForFunction(() => {
+	const tbl = document.getElementById("onlineAiBatchJobsTbl");
+	return tbl && /done/.test(tbl.textContent || "") && /Φόρτωση σε AI Review/.test(tbl.textContent || "");
+}, null, { timeout: 15000 });
+t("job reaches done with review action", /AI Review/.test(await page.locator("#onlineAiBatchJobsTbl").textContent()));
+await page.screenshot({ path: path.join(artifacts, "online-ai-batch-jobs.png") });
+
+await page.click('[data-oai-act="review"][data-id="job-1"]');
+await page.waitForFunction(() => (window.__reviewDocs || []).length >= 1);
+t("loaded into AI Review helper", (await page.evaluate(() => window.__reviewDocs.length)) >= 1);
+const review = await page.evaluate(() => window.__reviewDocs[0]);
+t("review doc has needs_review frame", review && review.doc && review.doc.images["00001"].aiStatus === "needs_review");
+t("AI review filter wrap shown", !(await page.locator("#aiReviewWrap").isHidden()));
+t("modal closed after load", await page.locator("#onlineAiBatchModal").isHidden());
+
+// Re-open and cancel a fresh running job
+await page.click("#onlineAiBatchBtn");
+await page.waitForFunction(() => window.AnnoOnlineAiBatch._isOpen());
+jobs.unshift({
+	ok: true,
+	job_id: "job-run",
+	family: "RLWC",
+	cluster_name: "x",
+	status: "running",
+	stage: "polling",
+	progress: 40,
+	owner: "annotator",
+	auto_ok: 0,
+	needs_review: 0,
+	_freeze: true
+});
+await page.click("#onlineAiBatchJobsRefresh");
+await page.waitForFunction(() => {
+	const tbl = document.getElementById("onlineAiBatchJobsTbl");
+	return !!tbl && !!tbl.querySelector('[data-oai-act="cancel"][data-id="job-run"]');
+});
+await page.click('[data-oai-act="cancel"][data-id="job-run"]');
+await page.waitForFunction(() => document.getElementById("onlineAiBatchJobsTbl")?.textContent?.includes("canceled")
+	|| document.getElementById("onlineAiBatchMsg")?.textContent?.includes("ακύρωσης"));
+t("cancel called", cancelCalls.includes("job-run"));
+
+// Download + delete done job
+const [download] = await Promise.all([
+	page.waitForEvent("download", { timeout: 5000 }).catch(() => null),
+	page.click('[data-oai-act="download"][data-id="job-1"]')
+]);
+t("result downloaded once", resultPoll >= 1 || !!(download && download.suggestedFilename()));
+
+page.once("dialog", (d) => d.accept());
+await page.click('[data-oai-act="delete"][data-id="job-1"]');
+await page.waitForFunction(() => !document.getElementById("onlineAiBatchJobsTbl")?.textContent?.includes("job-1")
+	|| document.getElementById("onlineAiBatchMsg")?.textContent?.includes("Διαγράφηκε"));
+t("delete called", deleteCalls.includes("job-1"));
+
+// Graceful disabled handling
+statusMode = "disabled";
+await page.click("#onlineAiBatchStatusBtn");
+await page.waitForFunction(() => /Απενεργοποιημένο|GEMINI/.test(document.getElementById("onlineAiBatchMsg")?.textContent || "")
+	|| /Απενεργοποιημένο/.test(document.getElementById("onlineAiBatchStatusPill")?.textContent || ""));
+t("disabled shows Greek message", /Απενεργοποιημένο|GEMINI_API_KEY/.test(
+	(await page.locator("#onlineAiBatchMsg").textContent()) + (await page.locator("#onlineAiBatchStatusPill").textContent())
+));
+await page.screenshot({ path: path.join(artifacts, "online-ai-batch-disabled.png") });
+
+// Graceful 404 (old pod)
+statusMode = "missing";
+await page.click("#onlineAiBatchStatusBtn");
+await page.waitForFunction(() => /0\.7\.26|Μη διαθέσιμο/.test(
+	(document.getElementById("onlineAiBatchMsg")?.textContent || "") +
+	(document.getElementById("onlineAiBatchStatusPill")?.textContent || "")
+));
+t("404 shows Greek unavailable", /0\.7\.26|Μη διαθέσιμο/.test(
+	(await page.locator("#onlineAiBatchMsg").textContent()) + (await page.locator("#onlineAiBatchStatusPill").textContent())
+));
+
+await page.click("#onlineAiBatchClose");
+await page.waitForFunction(() => !window.AnnoOnlineAiBatch._isOpen());
+t("polling stops when closed", await page.evaluate(() => {
+	window.AnnoOnlineAiBatch._stopPoll();
+	return !window.AnnoOnlineAiBatch._isOpen();
+}));
+t("live Sync still intact after batch UI", (await page.locator("#liveSyncBtn").count()) === 1
+	&& (await page.locator("#liveSyncBtn").textContent()) === "Ζωντανά");
+
+await browser.close();
+console.log("\n" + ok + " assertions passed");

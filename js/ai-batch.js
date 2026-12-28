@@ -1,0 +1,408 @@
+/* Online AI Batch panel for the main annotator (pod /ai-batch/*).
+ * Visually and structurally separate from the live-predictions («Ζωντανά») workflow.
+ */
+(function () {
+	"use strict";
+
+	var POLL_MS = 2000;
+	var client = null;
+	var pollTimer = null;
+	var panelOpen = false;
+	var statusCache = null;
+	var lastFrames = [];
+	var bound = false;
+
+	function $(id) { return document.getElementById(id); }
+	function esc(s) {
+		return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+			return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+		});
+	}
+	function srv() { return window.AnnoServer || null; }
+	function loggedIn() {
+		var s = srv();
+		if (s && typeof s.loggedIn === "function") return !!s.loggedIn();
+		if (s && s.state) {
+			var st = s.state();
+			return !!(st && st.user);
+		}
+		try { return !!localStorage.getItem("annotool.server.token"); } catch (e) { return false; }
+	}
+	function ensureClient() {
+		if (client) return client;
+		if (!window.AnnoAiBatchApi) throw new Error("AnnoAiBatchApi μη διαθέσιμο");
+		client = window.AnnoAiBatchApi.create(
+			function () { return srv() && srv().base ? srv().base() : (localStorage.getItem("annotool.server.url") || ""); },
+			function () { return srv() && srv().token ? srv().token() : (localStorage.getItem("annotool.server.token") || ""); }
+		);
+		return client;
+	}
+	function setMsg(text, isErr) {
+		var el = $("onlineAiBatchMsg");
+		if (!el) return;
+		el.textContent = text || "";
+		el.classList.toggle("bad", !!isErr);
+		el.classList.toggle("ok", !!text && !isErr);
+	}
+	function setUploadMsg(text) {
+		var el = $("onlineAiBatchUploadMsg");
+		if (el) el.textContent = text || "";
+	}
+	function setPill(cls, text) {
+		var pill = $("onlineAiBatchStatusPill");
+		if (!pill) return;
+		pill.className = "onlineAiBatchPill " + (cls || "badge-idle");
+		pill.textContent = text || "—";
+	}
+	function stageLabel(job) {
+		if (!job) return "—";
+		if (job.stage) return String(job.stage);
+		return String(job.status || "—");
+	}
+	function isActive(st) {
+		st = String(st || "").toLowerCase();
+		return st === "uploading" || st === "running" || st === "queued";
+	}
+	function stopPoll() {
+		if (pollTimer) {
+			clearInterval(pollTimer);
+			pollTimer = null;
+		}
+	}
+	function syncOpenBtn() {
+		var btn = $("onlineAiBatchBtn");
+		if (!btn) return;
+		var on = loggedIn();
+		btn.hidden = false;
+		btn.disabled = !on;
+		btn.title = on
+			? "Online AI Batch στο pod (ξεχωριστό από Ζωντανά / live predictions)"
+			: "Συνδέσου στον server για Online AI Batch";
+		btn.classList.toggle("is-ready", on);
+	}
+	function fillFamilies() {
+		var sel = $("onlineAiBatchFamily");
+		if (!sel) return;
+		var fams = [];
+		var s = srv();
+		if (s && typeof s.families === "function") fams = s.families() || [];
+		else if (s && s.state) {
+			/* fall through */
+		}
+		try {
+			var u = JSON.parse(localStorage.getItem("annotool.server.user") || "null");
+			if ((!fams || !fams.length) && u && Array.isArray(u.families)) fams = u.families;
+		} catch (e) {}
+		var cur = "";
+		try { cur = localStorage.getItem("annotool.server.family") || ""; } catch (e2) {}
+		var prev = sel.value || cur;
+		if (!fams.length && cur) fams = [cur];
+		if (!fams.length) {
+			sel.innerHTML = '<option value="">— καμία οικογένεια —</option>';
+			return;
+		}
+		sel.innerHTML = fams.map(function (f) {
+			return '<option value="' + esc(f) + '">' + esc(f) + "</option>";
+		}).join("");
+		if (prev && fams.indexOf(prev) >= 0) sel.value = prev;
+	}
+	function onFramesPicked() {
+		var input = $("onlineAiBatchFrames");
+		var api = ensureClient();
+		var files = api.filterImageFiles(input && input.files);
+		lastFrames = files;
+		var nameEl = $("onlineAiBatchCluster");
+		var countEl = $("onlineAiBatchFrameCount");
+		if (countEl) countEl.textContent = files.length ? (files.length + " εικόνες") : "";
+		if (nameEl && !nameEl.value.trim()) {
+			var folder = api.folderNameFromFiles(files);
+			if (folder) nameEl.value = folder;
+		}
+	}
+	function readPreJson() {
+		var input = $("onlineAiBatchPreJson");
+		var f = input && input.files && input.files[0];
+		if (!f) return Promise.resolve(null);
+		return new Promise(function (resolve, reject) {
+			var r = new FileReader();
+			r.onload = function () {
+				try { resolve(JSON.parse(r.result)); }
+				catch (e) { reject(new Error("Το pre_json δεν είναι έγκυρο JSON")); }
+			};
+			r.onerror = function () { reject(new Error("Αδυναμία ανάγνωσης pre_json")); };
+			r.readAsText(f);
+		});
+	}
+	function checkStatus() {
+		var api = ensureClient();
+		setPill("badge-idle", "Έλεγχος…");
+		return api.status().then(function (st) {
+			statusCache = st;
+			var maxEl = $("onlineAiBatchMaxHint");
+			if (maxEl) {
+				maxEl.textContent = st && st.max_files_per_request
+					? ("έως " + st.max_files_per_request + " αρχεία / αίτημα")
+					: "";
+			}
+			if (st && st.enabled === false) {
+				setPill("badge-bad", "Απενεργοποιημένο");
+				setMsg("Το Online AI Batch είναι απενεργοποιημένο στο pod (λείπει GEMINI_API_KEY).", true);
+				return st;
+			}
+			var bits = ["Ενεργό"];
+			if (st && st.model) bits.push(st.model);
+			if (st && st.version) bits.push("v" + st.version);
+			setPill("badge-ok", bits.join(" · "));
+			setMsg("");
+			return st;
+		}, function (e) {
+			statusCache = null;
+			setPill("badge-bad", e.status === 404 ? "Μη διαθέσιμο" : "Σφάλμα");
+			setMsg(e.message || String(e), true);
+			return null;
+		});
+	}
+	function renderJobs(jobs) {
+		var tbl = $("onlineAiBatchJobsTbl");
+		if (!tbl) return;
+		jobs = Array.isArray(jobs) ? jobs : [];
+		if (!jobs.length) {
+			tbl.innerHTML = '<tr><td class="hint">Καμία εργασία ακόμα.</td></tr>';
+			return;
+		}
+		var html = "<tr><th>Job</th><th>Cluster</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>OK / Έλεγχος</th><th></th></tr>";
+		jobs.forEach(function (j) {
+			var id = j.job_id || j.id || "";
+			var st = j.status || "—";
+			var pct = j.progress != null ? Math.round(Number(j.progress) || 0) + "%" : "—";
+			var ok = j.auto_ok != null ? j.auto_ok : "—";
+			var needs = j.needs_review != null ? j.needs_review : "—";
+			var actions = [];
+			if (isActive(st)) {
+				actions.push('<button type="button" data-oai-act="cancel" data-id="' + esc(id) + '">Ακύρωση</button>');
+			}
+			if (st === "done") {
+				actions.push('<button type="button" data-oai-act="download" data-id="' + esc(id) + '">Λήψη JSON</button>');
+				actions.push('<button type="button" class="btnPrimary" data-oai-act="review" data-id="' + esc(id) + '">Φόρτωση σε AI Review</button>');
+			}
+			if (st === "done" || st === "error" || st === "canceled") {
+				actions.push('<button type="button" class="danger" data-oai-act="delete" data-id="' + esc(id) + '">Διαγραφή</button>');
+			}
+			html += "<tr>" +
+				"<td><code>" + esc(id) + "</code></td>" +
+				"<td>" + esc(j.cluster_name || "—") + "</td>" +
+				'<td><span class="jobStatus ' + esc(String(st).toLowerCase()) + '">' + esc(st) + "</span></td>" +
+				"<td>" + esc(stageLabel(j)) + "</td>" +
+				"<td>" + esc(pct) + "</td>" +
+				"<td>" + esc(ok) + " / " + esc(needs) + "</td>" +
+				'<td class="onlineAiBatchActs">' + actions.join(" ") + "</td>" +
+				"</tr>";
+		});
+		tbl.innerHTML = html;
+	}
+	function loadJobs() {
+		var api = ensureClient();
+		return api.listJobs().then(function (payload) {
+			var jobs = (payload && payload.jobs) || (Array.isArray(payload) ? payload : []);
+			renderJobs(jobs);
+			var anyActive = jobs.some(function (j) { return isActive(j.status); });
+			if (panelOpen && anyActive && !pollTimer) startPoll();
+			if (!anyActive) stopPoll();
+			return jobs;
+		}, function (e) {
+			var tbl = $("onlineAiBatchJobsTbl");
+			if (tbl) tbl.innerHTML = '<tr><td class="hint">' + esc(e.message || String(e)) + "</td></tr>";
+			stopPoll();
+			return [];
+		});
+	}
+	function startPoll() {
+		stopPoll();
+		pollTimer = setInterval(function () {
+			if (!panelOpen) { stopPoll(); return; }
+			loadJobs().catch(function () {});
+		}, POLL_MS);
+	}
+	function startBatch() {
+		var api = ensureClient();
+		var family = ($("onlineAiBatchFamily") && $("onlineAiBatchFamily").value) || "";
+		var cluster = ($("onlineAiBatchCluster") && $("onlineAiBatchCluster").value.trim()) || "";
+		var confRaw = $("onlineAiBatchConf") && $("onlineAiBatchConf").value;
+		var conf = confRaw === "" || confRaw == null ? 0.25 : Number(confRaw);
+		var runBtn = $("onlineAiBatchRun");
+		if (!family) { setMsg("Επίλεξε οικογένεια.", true); return Promise.resolve(); }
+		if (!cluster) { setMsg("Δώσε όνομα cluster.", true); return Promise.resolve(); }
+		if (!lastFrames.length) { setMsg("Επίλεξε φάκελο με εικόνες.", true); return Promise.resolve(); }
+		if (!isFinite(conf) || conf < 0 || conf > 1) { setMsg("Το confidence πρέπει να είναι 0–1.", true); return Promise.resolve(); }
+		if (statusCache && statusCache.enabled === false) {
+			setMsg("Το Online AI Batch είναι απενεργοποιημένο στο pod.", true);
+			return Promise.resolve();
+		}
+
+		var maxPer = (statusCache && statusCache.max_files_per_request) || window.AnnoAiBatchApi.DEFAULT_MAX_FILES;
+		if (runBtn) runBtn.disabled = true;
+		setMsg("Δημιουργία εργασίας…");
+		setUploadMsg("");
+
+		return readPreJson().then(function (pre) {
+			return api.runJobPipeline({
+				family: family,
+				cluster_name: cluster,
+				conf: conf,
+				pre_json: pre || undefined,
+				files: lastFrames,
+				maxPerRequest: maxPer,
+				onStage: function (stage) {
+					if (stage === "create") setMsg("Δημιουργία εργασίας…");
+					else if (stage === "upload") setMsg("Ανέβασμα καρέ…");
+					else if (stage === "start") setMsg("Εκκίνηση…");
+				},
+				onProgress: function (p) {
+					setUploadMsg((p.uploaded || 0) + " / " + (p.total || 0) + " καρέ");
+				}
+			});
+		}).then(function () {
+			setMsg("Η εργασία ξεκίνησε στο pod.", false);
+			setUploadMsg("");
+			if (runBtn) runBtn.disabled = false;
+			return loadJobs();
+		}, function (e) {
+			if (runBtn) runBtn.disabled = false;
+			setMsg(e.message || String(e), true);
+		});
+	}
+	function downloadResult(jobId) {
+		var api = ensureClient();
+		setMsg("Λήψη…");
+		return api.getResult(jobId).then(function (res) {
+			return res.blob().then(function (blob) {
+				var cd = res.headers.get("Content-Disposition") || "";
+				var m = /filename="?([^";]+)"?/i.exec(cd);
+				var name = (m && m[1]) || (jobId + "_ai.json");
+				var url = URL.createObjectURL(blob);
+				var a = document.createElement("a");
+				a.href = url;
+				a.download = name;
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+				setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+				setMsg("Κατέβηκε: " + name, false);
+			});
+		}, function (e) {
+			setMsg(e.message || String(e), true);
+		});
+	}
+	function loadIntoReview(jobId) {
+		var api = ensureClient();
+		setMsg("Φόρτωση σε AI Review…");
+		return api.getResult(jobId).then(function (res) {
+			return res.text().then(function (txt) {
+				var doc;
+				try { doc = JSON.parse(txt); }
+				catch (e) { throw new Error("Το αποτέλεσμα δεν είναι έγκυρο JSON"); }
+				if (typeof window.AnnoAiApplyReviewDoc === "function") {
+					window.AnnoAiApplyReviewDoc(doc, { merge: false });
+					setMsg("Φορτώθηκε στο AI Review (φίλτρο «Προς έλεγχο»).", false);
+					closePanel();
+					return;
+				}
+				throw new Error("AnnoAiApplyReviewDoc μη διαθέσιμο");
+			});
+		}, function (e) {
+			setMsg(e.message || String(e), true);
+		});
+	}
+	function onJobAction(act, id) {
+		var api = ensureClient();
+		if (!id) return;
+		if (act === "cancel") {
+			setMsg("Ακύρωση…");
+			return api.cancelJob(id).then(function () {
+				setMsg("Αίτημα ακύρωσης στάλθηκε.", false);
+				return loadJobs();
+			}, function (e) { setMsg(e.message || String(e), true); });
+		}
+		if (act === "delete") {
+			if (!confirm("Διαγραφή εργασίας " + id + ";")) return;
+			return api.deleteJob(id).then(function () {
+				setMsg("Διαγράφηκε.", false);
+				return loadJobs();
+			}, function (e) { setMsg(e.message || String(e), true); });
+		}
+		if (act === "download") return downloadResult(id);
+		if (act === "review") return loadIntoReview(id);
+	}
+	function openPanel() {
+		var modal = $("onlineAiBatchModal");
+		if (!modal) return;
+		if (!loggedIn()) {
+			setMsg("Κάνε login στον server πρώτα.", true);
+			return;
+		}
+		panelOpen = true;
+		modal.hidden = false;
+		document.body.classList.add("online-ai-batch-open");
+		fillFamilies();
+		setMsg("");
+		ensureClient();
+		checkStatus().then(function () { return loadJobs(); });
+	}
+	function closePanel() {
+		panelOpen = false;
+		stopPoll();
+		var modal = $("onlineAiBatchModal");
+		if (modal) modal.hidden = true;
+		document.body.classList.remove("online-ai-batch-open");
+	}
+	function bind() {
+		if (bound) return;
+		bound = true;
+		var btn = $("onlineAiBatchBtn");
+		if (btn) btn.addEventListener("click", function () { openPanel(); });
+		var closeBtn = $("onlineAiBatchClose");
+		if (closeBtn) closeBtn.addEventListener("click", closePanel);
+		var backdrop = $("onlineAiBatchBackdrop");
+		if (backdrop) backdrop.addEventListener("click", closePanel);
+		var frames = $("onlineAiBatchFrames");
+		if (frames) frames.addEventListener("change", onFramesPicked);
+		var run = $("onlineAiBatchRun");
+		if (run) run.addEventListener("click", function () { startBatch(); });
+		var refresh = $("onlineAiBatchJobsRefresh");
+		if (refresh) refresh.addEventListener("click", function () { loadJobs(); });
+		var statusBtn = $("onlineAiBatchStatusBtn");
+		if (statusBtn) statusBtn.addEventListener("click", function () { checkStatus(); });
+		var tbl = $("onlineAiBatchJobsTbl");
+		if (tbl) {
+			tbl.addEventListener("click", function (e) {
+				var b = e.target.closest("[data-oai-act]");
+				if (!b) return;
+				onJobAction(b.getAttribute("data-oai-act"), b.getAttribute("data-id"));
+			});
+		}
+		document.addEventListener("keydown", function (e) {
+			if (e.key === "Escape" && panelOpen) closePanel();
+		});
+		/* keep entry button in sync with login state */
+		setInterval(syncOpenBtn, 2000);
+		syncOpenBtn();
+	}
+
+	window.AnnoOnlineAiBatch = {
+		open: openPanel,
+		close: closePanel,
+		_client: function () { return ensureClient(); },
+		_setClient: function (c) { client = c; },
+		_statusCache: function () { return statusCache; },
+		_isOpen: function () { return panelOpen; },
+		_stopPoll: stopPoll,
+		_loadJobs: loadJobs,
+		_checkStatus: checkStatus,
+		_startBatch: startBatch,
+		_renderJobs: renderJobs,
+		_syncOpenBtn: syncOpenBtn
+	};
+
+	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind);
+	else bind();
+})();
