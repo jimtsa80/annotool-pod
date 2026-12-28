@@ -224,9 +224,18 @@
 	vertical-align: top;
 }
 #onlineAiBatchJobsTbl th { color: #9eb0bc; font-weight: 650; }
-#onlineAiBatchJobsTbl code {
+/* Override Bootstrap's light `code` chip (pink on #f9f2f4) for dark panel contrast */
+#onlineAiBatchJobsTbl code,
+.onlineAiBatchPanel code {
+	display: inline-block;
 	font-size: 11px;
-	color: #d4e4f0;
+	font-weight: 600;
+	line-height: 1.35;
+	color: #e8eef2;
+	background-color: #0f171d;
+	border: 1px solid rgba(255, 255, 255, 0.12);
+	padding: 2px 6px;
+	border-radius: 4px;
 }
 #onlineAiBatchJobsTbl .jobStatus.running,
 #onlineAiBatchJobsTbl .jobStatus.uploading,
