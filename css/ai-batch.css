@@ -1,0 +1,247 @@
+/* Online AI Batch panel — visually distinct from #liveSync (live predictions) */
+
+#onlineAiBatchEntry {
+	display: inline-flex;
+	align-items: center;
+	margin-left: 8px;
+	vertical-align: middle;
+}
+#onlineAiBatchBtn {
+	height: 18px;
+	padding: 0 8px;
+	border: 1px solid rgba(196, 140, 64, 0.55);
+	border-radius: 3px;
+	background: rgba(120, 78, 22, 0.55);
+	color: #f6e6c8;
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 16px;
+	letter-spacing: 0.02em;
+	cursor: pointer;
+}
+#onlineAiBatchBtn:hover:not(:disabled) {
+	background: rgba(150, 98, 28, 0.75);
+	border-color: rgba(220, 170, 80, 0.8);
+}
+#onlineAiBatchBtn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+#onlineAiBatchBtn.is-ready {
+	box-shadow: 0 0 0 1px rgba(196, 140, 64, 0.25);
+}
+
+.onlineAiBatchModal[hidden] { display: none !important; }
+.onlineAiBatchModal {
+	position: fixed;
+	inset: 0;
+	z-index: 100100;
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	padding: 36px 12px 24px;
+	box-sizing: border-box;
+}
+.onlineAiBatchBackdrop {
+	position: absolute;
+	inset: 0;
+	background: rgba(12, 16, 20, 0.62);
+}
+.onlineAiBatchPanel {
+	position: relative;
+	z-index: 1;
+	width: min(920px, 96vw);
+	max-height: calc(100vh - 60px);
+	overflow: auto;
+	border: 1px solid #3d4f5c;
+	border-radius: 8px;
+	background: linear-gradient(165deg, #1a2630 0%, #152028 48%, #1c2a24 100%);
+	color: #e8eef2;
+	box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+	font-size: 13px;
+	line-height: 1.4;
+}
+.onlineAiBatchHead {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 16px 18px 12px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+	background: linear-gradient(90deg, rgba(120, 78, 22, 0.28), transparent 70%);
+}
+.onlineAiBatchEyebrow {
+	margin: 0 0 2px;
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: #d4a356;
+}
+.onlineAiBatchHead h2 {
+	margin: 0 0 4px;
+	font-size: 20px;
+	font-weight: 700;
+	color: #f6e6c8;
+}
+.onlineAiBatchSub {
+	margin: 0;
+	max-width: 42rem;
+	color: #b7c5cf;
+	font-size: 12px;
+}
+.onlineAiBatchSub strong { color: #f0d29a; }
+.onlineAiBatchClose {
+	flex: 0 0 auto;
+	width: 32px;
+	height: 32px;
+	border: 0;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.08);
+	color: #e8eef2;
+	font-size: 22px;
+	line-height: 1;
+	cursor: pointer;
+}
+.onlineAiBatchClose:hover { background: rgba(255, 255, 255, 0.16); }
+
+.onlineAiBatchBody { padding: 14px 18px 20px; }
+.onlineAiBatchStatusRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	margin-bottom: 14px;
+}
+.onlineAiBatchPill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 9px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 700;
+}
+.onlineAiBatchPill.badge-ok { background: rgba(61, 206, 122, 0.18); color: #7de3a8; }
+.onlineAiBatchPill.badge-bad { background: rgba(210, 59, 46, 0.2); color: #ffb0a6; }
+.onlineAiBatchPill.badge-idle { background: rgba(255, 255, 255, 0.08); color: #c7d6e0; }
+.onlineAiBatchPill.badge-warn { background: rgba(242, 194, 48, 0.18); color: #f2d978; }
+
+.onlineAiBatchForm,
+.onlineAiBatchJobs {
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 6px;
+	padding: 12px 14px;
+	margin-bottom: 12px;
+	background: rgba(0, 0, 0, 0.18);
+}
+.onlineAiBatchForm h3,
+.onlineAiBatchJobs h3 {
+	margin: 0 0 10px;
+	font-size: 14px;
+	color: #f0d29a;
+}
+.onlineAiBatchForm label {
+	display: block;
+	margin: 0 0 10px;
+	font-size: 12px;
+	font-weight: 600;
+	color: #c7d6e0;
+}
+.onlineAiBatchForm select,
+.onlineAiBatchForm input[type="text"],
+.onlineAiBatchForm input[type="number"],
+.onlineAiBatchForm input[type="file"] {
+	display: block;
+	width: 100%;
+	margin-top: 4px;
+	box-sizing: border-box;
+	padding: 5px 8px;
+	border: 1px solid #3d4f5c;
+	border-radius: 4px;
+	background: #0f171d;
+	color: #e8eef2;
+	font-size: 12px;
+}
+.onlineAiBatchActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	margin-top: 4px;
+}
+.onlineAiBatchForm .btnPrimary,
+.onlineAiBatchActs .btnPrimary,
+#onlineAiBatchStatusBtn,
+#onlineAiBatchJobsRefresh,
+.onlineAiBatchActs button {
+	height: 28px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 4px;
+	background: #1f7eb0;
+	color: #fff;
+	font-size: 12px;
+	font-weight: 650;
+	cursor: pointer;
+}
+.onlineAiBatchForm .btnPrimary { background: #a56b1c; }
+.onlineAiBatchForm .btnPrimary:hover { background: #c07e22; }
+.onlineAiBatchActs .danger,
+.onlineAiBatchActs button.danger {
+	background: #8a2f26;
+}
+.onlineAiBatchForm .hint,
+.onlineAiBatchStatusRow .hint,
+#onlineAiBatchMsg {
+	font-size: 12px;
+	color: #9eb0bc;
+	font-weight: 500;
+}
+#onlineAiBatchMsg.bad { color: #ffb0a6; }
+#onlineAiBatchMsg.ok { color: #7de3a8; }
+
+.onlineAiBatchJobsHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+.onlineAiBatchJobsScroll {
+	overflow: auto;
+	max-height: 280px;
+}
+#onlineAiBatchJobsTbl {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 12px;
+}
+#onlineAiBatchJobsTbl th,
+#onlineAiBatchJobsTbl td {
+	padding: 6px 8px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+	text-align: left;
+	vertical-align: top;
+}
+#onlineAiBatchJobsTbl th { color: #9eb0bc; font-weight: 650; }
+#onlineAiBatchJobsTbl code {
+	font-size: 11px;
+	color: #d4e4f0;
+}
+#onlineAiBatchJobsTbl .jobStatus.running,
+#onlineAiBatchJobsTbl .jobStatus.uploading,
+#onlineAiBatchJobsTbl .jobStatus.queued { color: #7eb8dc; font-weight: 700; }
+#onlineAiBatchJobsTbl .jobStatus.done { color: #7de3a8; font-weight: 700; }
+#onlineAiBatchJobsTbl .jobStatus.error { color: #ffb0a6; font-weight: 700; }
+#onlineAiBatchJobsTbl .jobStatus.canceled { color: #f2d978; font-weight: 700; }
+.onlineAiBatchActs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.onlineAiBatchActs button { height: 24px; font-size: 11px; }
+
+/* Keep live-predictions chrome untouched; only dim when this modal is open */
+body.online-ai-batch-open #liveSync {
+	opacity: 0.55;
+}

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=12">
+<link rel="stylesheet" href="css/admin.css?v=13">
 </head>
 <body>
 <div class="admin-shell">
@@ -176,21 +176,18 @@
 			<div class="paneHead">
 				<div>
 					<h2>AI Batch</h2>
-					<p class="paneSub">Τοπική εκτέλεση YOLO + Gemini στο PC σου μέσω Local Runner</p>
+					<p class="paneSub">Online YOLO + Gemini στο pod (χωρίς τοπικό runner / API keys)</p>
 				</div>
 			</div>
 
 			<div class="toolbarCard aiBatchRunnerBar">
-				<label class="aiBatchUrlLabel">Runner URL
-					<input id="aiBatchRunnerUrl" type="url" placeholder="http://127.0.0.1:8765" autocomplete="off">
-				</label>
-				<button type="button" id="aiBatchHealthBtn">Έλεγχος</button>
-				<span id="aiBatchHealthPill" class="aiBatchPill badge-idle" role="status">Local Runner: —</span>
+				<button type="button" id="aiBatchHealthBtn">Έλεγχος pod</button>
+				<span id="aiBatchHealthPill" class="aiBatchPill badge-idle" role="status">Online AI Batch: —</span>
 				<span id="aiBatchHealthHint" class="hint"></span>
 			</div>
 
 			<div class="panelBlock aiBatchForm">
-				<h3>Νέα εκτέλεση</h3>
+				<h3>Νέα Online εκτέλεση</h3>
 				<div class="filterBar aiBatchFields">
 					<label class="aiBatchField grow">Family (μοντέλο)
 						<span class="aiBatchFieldRow">
@@ -198,40 +195,26 @@
 							<button type="button" id="aiBatchFamRefresh" title="Ανανέωση families">↻</button>
 						</span>
 					</label>
-					<label class="aiBatchField grow">Φάκελος clusters (ή μεμονωμένο cluster)
+					<label class="aiBatchField grow">Φάκελος καρέ (από browser)
 						<span class="aiBatchFieldRow">
-							<input id="aiBatchClusterDir" type="text" placeholder="C:\data\clusters\…" autocomplete="off">
-							<button type="button" id="aiBatchBrowseCluster">Επιλογή φακέλου</button>
+							<input id="aiBatchFrames" type="file" webkitdirectory multiple accept="image/*">
 						</span>
+						<span id="aiBatchFrameCount" class="hint"></span>
 					</label>
-					<label class="aiBatchField grow">Φάκελος εξόδου (out_dir, προαιρετικό)
-						<span class="aiBatchFieldRow">
-							<input id="aiBatchOutDir" type="text" placeholder="κενό → &lt;cluster_dir&gt;/_ai_out" autocomplete="off">
-							<button type="button" id="aiBatchBrowseOut">Επιλογή</button>
-						</span>
+					<label class="aiBatchField grow">Όνομα cluster
+						<input id="aiBatchClusterName" type="text" placeholder="από όνομα φακέλου" autocomplete="off">
 					</label>
-					<label class="aiBatchField grow">Brief (.xlsx / .txt, προαιρετικό)
-						<span class="aiBatchFieldRow">
-							<input id="aiBatchBrief" type="text" placeholder="προαιρετικό brief…" autocomplete="off">
-							<button type="button" id="aiBatchBrowseBrief">Επιλογή αρχείου</button>
-						</span>
-					</label>
-					<label class="aiBatchField">Μοντέλο Gemini
-						<select id="aiBatchModel">
-							<option value="gemini-3-flash-preview" selected>gemini-3-flash-preview (προεπιλογή — πιο αυστηρό)</option>
-							<option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (πιο οικονομικό)</option>
-						</select>
+					<label class="aiBatchField grow">pre_json (προαιρετικό — παρακάμπτει YOLO)
+						<input id="aiBatchPreJson" type="file" accept=".json,application/json">
 					</label>
 					<label class="aiBatchField">Confidence threshold
 						<input id="aiBatchConf" type="number" class="numInput" value="0.25" min="0" max="1" step="0.01">
-					</label>
-					<label class="aiBatchField aiBatchCheck">
-						<input id="aiBatchDryRun" type="checkbox"> Μόνο δοκιμή (χωρίς κλήση Gemini)
 					</label>
 				</div>
 				<div class="btnRow aiBatchActions">
 					<button type="button" id="aiBatchRun" class="btnPrimary">Εκτέλεση</button>
 					<button type="button" id="aiBatchCancel" class="danger" disabled>Ακύρωση</button>
+					<span id="aiBatchUploadMsg" class="hint"></span>
 					<span id="aiBatchFormMsg" class="hint"></span>
 				</div>
 			</div>
@@ -239,23 +222,22 @@
 			<div class="panelBlock aiBriefBlock">
 				<div class="aiBriefHead">
 					<div>
-						<h3>Auto-Brief</h3>
-						<p class="paneSub aiBriefSub">Οδηγίες για το επιλεγμένο family από διορθωμένο .json (briefs/&lt;family&gt;.txt)</p>
+						<h3>Auto-Brief (στο pod)</h3>
+						<p class="paneSub aiBriefSub">Οδηγίες ανά family αποθηκευμένες στο pod — χωρίς τοπικό δίσκο</p>
 					</div>
 					<span id="aiBriefStatusPill" class="aiBatchPill badge-idle" role="status">Brief: —</span>
 				</div>
 				<div class="filterBar aiBatchFields aiBriefFields">
 					<label class="aiBatchField grow">Διορθωμένο .json (ανθρώπινη επιμέλεια)
-						<span class="aiBatchFieldRow">
-							<input id="aiBriefJsonPath" type="text" placeholder="C:\data\…\corrected.json" autocomplete="off">
-							<button type="button" id="aiBriefBrowseJson">Επιλογή αρχείου</button>
-						</span>
+						<input id="aiBriefJsonFile" type="file" accept=".json,application/json">
 					</label>
-					<label class="aiBatchField grow">Φάκελος εικόνων (προαιρετικό)
-						<span class="aiBatchFieldRow">
-							<input id="aiBriefImagesDir" type="text" placeholder="κενό → αυτόματη ανίχνευση από τον φάκελο του JSON" autocomplete="off">
-							<button type="button" id="aiBriefBrowseImages">Επιλογή φακέλου</button>
-						</span>
+					<label class="aiBatchField grow">job_id (προαιρετικό, από πρόσφατα jobs)
+						<select id="aiBriefJobId">
+							<option value="">— χωρίς job_id —</option>
+						</select>
+					</label>
+					<label class="aiBatchField grow">Καρέ (προαιρετικό)
+						<input id="aiBriefFrames" type="file" webkitdirectory multiple accept="image/*">
 					</label>
 				</div>
 				<div class="btnRow aiBriefActions">
@@ -275,7 +257,7 @@
 					<textarea id="aiBriefEditor" class="aiBriefTextarea" rows="12" spellcheck="false" placeholder="Το brief του επιλεγμένου family εμφανίζεται εδώ…"></textarea>
 					<div class="btnRow aiBriefEditorActions">
 						<button type="button" id="aiBriefSave" class="btnPrimary">Αποθήκευση Brief</button>
-						<button type="button" id="aiBriefReload">Ανανέωση από δίσκο</button>
+						<button type="button" id="aiBriefReload">Ανανέωση από pod</button>
 						<span id="aiBriefSaveMsg" class="hint"></span>
 					</div>
 				</details>
@@ -290,15 +272,11 @@
 				<div class="aiBatchBar" aria-hidden="true"><span id="aiBatchBarFill"></span></div>
 				<div id="aiBatchSuccess" class="aiBatchSuccess" hidden></div>
 				<div id="aiBatchError" class="aiBatchError" hidden></div>
-				<details class="collapsible open aiBatchLogDetails" open>
-					<summary>Live log</summary>
-					<pre id="aiBatchLog" class="aiBatchLog"></pre>
-				</details>
 			</div>
 
 			<div class="panelBlock">
 				<div class="aiBatchRecentHead">
-					<h3>Πρόσφατες εκτελέσεις</h3>
+					<h3>Όλες οι Online εκτελέσεις</h3>
 					<button type="button" id="aiBatchJobsRefresh">Ανανέωση</button>
 				</div>
 				<div class="tableScroll shortScroll" data-scroll="aiBatchJobs">
@@ -443,7 +421,8 @@
 		<div id="cropModalMeta" class="cropModalMeta"></div>
 	</div>
 </div>
+<script src="js/ai-batch-api.js?v=1"></script>
 <script src="js/admin.js?v=17"></script>
-<script src="js/admin-ai-batch.js?v=2"></script>
+<script src="js/admin-ai-batch.js?v=3"></script>
 </body>
 </html>

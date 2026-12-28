@@ -1,4 +1,4 @@
-// Headless Playwright check for Admin Auto-Brief UI (mocked local runner).
+// Headless Playwright check for Admin Online Auto-Brief (pod /ai-batch/*).
 // Run: node tests/admin_ai_brief_playwright.mjs
 import path from "node:path";
 import fs from "node:fs";
@@ -24,7 +24,6 @@ const briefs = {
 		ok: true,
 		family: "RLWC",
 		exists: true,
-		path: "briefs/RLWC.txt",
 		content: RLWC_CONTENT,
 		chars: RLWC_CONTENT.length,
 		lines: 2,
@@ -34,7 +33,6 @@ const briefs = {
 		ok: true,
 		family: "SerieA",
 		exists: false,
-		path: "briefs/SerieA.txt",
 		content: "",
 		chars: 0,
 		lines: 0,
@@ -52,7 +50,7 @@ const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
 page.on("pageerror", (err) => console.error("pageerror:", err.message));
 
-await page.route("**/127.0.0.1:8765/**", async (route) => {
+await page.route("**/pod.test/**", async (route) => {
 	const req = route.request();
 	const url = new URL(req.url());
 	const method = req.method();
@@ -65,19 +63,51 @@ await page.route("**/127.0.0.1:8765/**", async (route) => {
 			body: JSON.stringify(body)
 		});
 
-	if (method === "GET" && p === "/health") {
-		return json({ ok: true, gpu: "mock-GPU", has_gemini_key: true });
+	const auth = req.headers()["authorization"] || "";
+	if (!auth.includes("Bearer tok") && p.startsWith("/ai-batch")) {
+		return json({ detail: "unauthorized" }, 401);
 	}
-	if (method === "GET" && p === "/jobs") {
-		return json({ jobs: [] });
+
+	if (method === "GET" && p === "/ai-batch/status") {
+		return json({ ok: true, enabled: true, model: "gemini-mock", version: "0.7.26", max_files_per_request: 200, max_frames: 5000 });
 	}
-	if (method === "GET" && p === "/api/brief") {
+	if (method === "GET" && p === "/ai-batch/jobs") {
+		return json({
+			ok: true,
+			jobs: [
+				{
+					job_id: "admin-job-1",
+					owner: "anna",
+					family: "RLWC",
+					cluster_name: "c1",
+					status: "done",
+					stage: "done",
+					progress: 100,
+					auto_ok: 5,
+					needs_review: 2,
+					updated_at: "2026-12-26T14:00:00Z"
+				},
+				{
+					job_id: "admin-job-2",
+					owner: "bob",
+					family: "SerieA",
+					cluster_name: "c2",
+					status: "running",
+					stage: "polling",
+					progress: 55,
+					auto_ok: 0,
+					needs_review: 0,
+					updated_at: "2026-12-26T15:00:00Z"
+				}
+			]
+		});
+	}
+	if (method === "GET" && p === "/ai-batch/brief") {
 		const family = url.searchParams.get("family") || "";
 		const d = briefs[family] || {
 			ok: true,
 			family,
 			exists: false,
-			path: "briefs/" + family + ".txt",
 			content: "",
 			chars: 0,
 			lines: 0,
@@ -85,12 +115,16 @@ await page.route("**/127.0.0.1:8765/**", async (route) => {
 		};
 		return json(d);
 	}
-	if (method === "POST" && p === "/api/brief/update") {
-		const body = req.postDataJSON();
-		updateCalls.push(body);
-		return json({ ok: true, job_id: BRIEF_JOB });
+	if (method === "POST" && p === "/ai-batch/brief/update") {
+		const ct = req.headers()["content-type"] || "";
+		if (ct.includes("multipart/form-data")) {
+			updateCalls.push({ multipart: true, hasPostData: !!req.postDataBuffer() });
+		} else {
+			updateCalls.push(req.postDataJSON());
+		}
+		return json({ ok: true, job_id: BRIEF_JOB, status: "running" });
 	}
-	if (method === "GET" && p.startsWith("/api/brief/status/")) {
+	if (method === "GET" && p.startsWith("/ai-batch/brief/status/")) {
 		briefJobPolls++;
 		const jobId = p.split("/").pop();
 		if (briefJobPolls === 1) {
@@ -108,7 +142,6 @@ await page.route("**/127.0.0.1:8765/**", async (route) => {
 			ok: true,
 			family: "SerieA",
 			exists: true,
-			path: "briefs/SerieA.txt",
 			content,
 			chars: content.length,
 			lines: 2,
@@ -128,7 +161,7 @@ await page.route("**/127.0.0.1:8765/**", async (route) => {
 			summary: "Ενημερώθηκε από 12 frames · 4 brands."
 		});
 	}
-	if (method === "PUT" && p === "/api/brief") {
+	if (method === "PUT" && p === "/ai-batch/brief") {
 		const body = req.postDataJSON();
 		putCalls.push(body);
 		const family = body.family;
@@ -137,7 +170,6 @@ await page.route("**/127.0.0.1:8765/**", async (route) => {
 			ok: true,
 			family,
 			exists: true,
-			path: "briefs/" + family + ".txt",
 			content,
 			chars: content.length,
 			lines: String(content).split(/\n/).length,
@@ -145,29 +177,28 @@ await page.route("**/127.0.0.1:8765/**", async (route) => {
 		};
 		return json(briefs[family]);
 	}
-	if (method === "POST" && (p === "/browse-file" || p === "/browse-folder")) {
-		return json({ path: p === "/browse-file" ? "C:\\data\\corrected.json" : "C:\\data\\images" });
-	}
 
-	return json({ ok: false, error: "unmocked " + method + " " + p }, 404);
+	return json({ ok: false, detail: "unmocked " + method + " " + p }, 404);
 });
 
 await page.goto(pathToFileURL(harness).href);
 await page.waitForFunction(() => window.__harnessReady && window.__harnessReady());
 await page.evaluate(() => window.AnnoAiBatch.onShow());
 
-// Wait for initial brief status for RLWC
 await page.waitForFunction(() => {
 	const pill = document.getElementById("aiBriefStatusPill");
-	return pill && /Brief ενεργό/.test(pill.textContent || "");
+	const health = document.getElementById("aiBatchHealthPill");
+	return pill && /Brief ενεργό/.test(pill.textContent || "")
+		&& health && /Ενεργό/.test(health.textContent || "");
 });
 let pill = await page.locator("#aiBriefStatusPill").textContent();
-t("status pill: RLWC exists", new RegExp("Brief ενεργό \\(" + RLWC_CONTENT.length + " χαρακτήρες\\)").test(pill));
+t("status pill: RLWC exists", new RegExp("Brief ενεργό \\(" + RLWC_CONTENT.length + " χαρακτήρες").test(pill));
 let editor = await page.locator("#aiBriefEditor").inputValue();
 t("editor filled with RLWC content", /Prefer LED boards/.test(editor));
+t("health pill online", /Online AI Batch: Ενεργό/.test(await page.locator("#aiBatchHealthPill").textContent()));
+t("no local runner URL field", (await page.locator("#aiBatchRunnerUrl").count()) === 0);
 await page.screenshot({ path: path.join(artifacts, "admin-auto-brief-rlwc.png") });
 
-// Family change → SerieA has no brief
 await page.selectOption("#aiBatchFamily", "SerieA");
 await page.waitForFunction(() => {
 	const pill = document.getElementById("aiBriefStatusPill");
@@ -178,8 +209,11 @@ t("status pill: SerieA missing", /Χωρίς brief ακόμα/.test(pill));
 editor = await page.locator("#aiBriefEditor").inputValue();
 t("editor cleared for missing brief", editor === "");
 
-// Ενημέρωση Brief → update + poll + content
-await page.fill("#aiBriefJsonPath", "C:\\data\\seriea_corrected.json");
+await page.setInputFiles("#aiBriefJsonFile", {
+	name: "seriea_corrected.json",
+	mimeType: "application/json",
+	buffer: Buffer.from(JSON.stringify({ images: {} }), "utf8")
+});
 await page.click("#aiBriefUpdate");
 await page.waitForFunction(() => {
 	const pill = document.getElementById("aiBriefStatusPill");
@@ -189,12 +223,10 @@ await page.waitForFunction(() => {
 		&& ed && /Updated SerieA brief/.test(ed.value || "")
 		&& sum && !sum.hidden && /Ενημερώθηκε από 12 frames/.test(sum.textContent || "");
 });
-t("update posted family+json_path", updateCalls.length === 1
-	&& updateCalls[0].family === "SerieA"
-	&& updateCalls[0].json_path === "C:\\data\\seriea_corrected.json");
+t("update posted multipart", updateCalls.length === 1 && updateCalls[0].multipart === true);
 t("brief status polled at least twice", briefJobPolls >= 2);
 pill = await page.locator("#aiBriefStatusPill").textContent();
-t("pill after update shows char count", /Brief ενεργό \(\d+ χαρακτήρες\)/.test(pill));
+t("pill after update shows char count", /Brief ενεργό \(\d+ χαρακτήρες/.test(pill));
 editor = await page.locator("#aiBriefEditor").inputValue();
 t("editor shows updated content", editor === UPDATED_CONTENT);
 const stage = await page.locator("#aiBriefStage").textContent();
@@ -203,7 +235,6 @@ const pct = await page.locator("#aiBriefPct").textContent();
 t("progress 100%", pct === "100%");
 await page.screenshot({ path: path.join(artifacts, "admin-auto-brief-updated.png") });
 
-// Manual edit + Αποθήκευση Brief → PUT
 const manual = "Manual edit for SerieA brief.\nKeep stadium LEDs.";
 await page.fill("#aiBriefEditor", manual);
 await page.click("#aiBriefSave");
@@ -211,12 +242,20 @@ await page.waitForFunction((len) => {
 	const msg = document.getElementById("aiBriefSaveMsg");
 	const pill = document.getElementById("aiBriefStatusPill");
 	return msg && /Αποθηκεύτηκε/.test(msg.textContent || "")
-		&& pill && new RegExp("Brief ενεργό \\(" + len + " χαρακτήρες\\)").test(pill.textContent || "");
+		&& pill && new RegExp("Brief ενεργό \\(" + len + " χαρακτήρες").test(pill.textContent || "");
 }, manual.length);
-t("PUT /api/brief called once", putCalls.length === 1
+t("PUT /ai-batch/brief called once", putCalls.length === 1
 	&& putCalls[0].family === "SerieA"
 	&& putCalls[0].content === manual);
 await page.screenshot({ path: path.join(artifacts, "admin-auto-brief-saved.png") });
+
+const jobsTxt = await page.locator("#aiBatchJobsTbl").textContent();
+t("admin jobs table lists all users", /admin-job-1/.test(jobsTxt) && /anna/.test(jobsTxt) && /bob/.test(jobsTxt));
+t("admin jobs show auto_ok / needs_review", /5 \/ 2/.test(jobsTxt));
+t("admin jobs have download + cancel actions",
+	(await page.locator('[data-ai-act="download"][data-ai-job-id="admin-job-1"]').count()) === 1
+	&& (await page.locator('[data-ai-act="cancel"][data-ai-job-id="admin-job-2"]').count()) === 1);
+await page.screenshot({ path: path.join(artifacts, "admin-online-ai-batch-jobs.png") });
 
 await browser.close();
 console.log("\n" + ok + " assertions passed");

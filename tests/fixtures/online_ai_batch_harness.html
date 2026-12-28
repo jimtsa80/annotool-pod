@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>online AI batch harness</title>
+<link rel="stylesheet" href="../../css/ai-batch.css">
+<style>
+body { margin: 0; background: #1a2228; color: #e8eef2; font-family: system-ui, sans-serif; padding: 12px; }
+#liveSync { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; background: #0c6b5c; border-radius: 3px; }
+#liveSyncBtn { height: 18px; border: 0; background: #0a5a4d; color: #fff; border-radius: 3px; font-size: 11px; font-weight: 700; }
+#aiReviewWrap[hidden] { display: none !important; }
+.ai-filter-seg { display: inline-flex; gap: 2px; }
+</style>
+</head>
+<body>
+<span id="liveSync" title="live predictions">
+	<button type="button" id="liveSyncBtn">Ζωντανά</button>
+	<span id="liveSyncState">εκτός</span>
+</span>
+<span id="onlineAiBatchEntry">
+	<button type="button" id="onlineAiBatchBtn" disabled>AI Batch</button>
+</span>
+<span id="aiReviewWrap" hidden>
+	<span id="aiReviewFilter" class="ai-filter-seg" role="group">
+		<button type="button" class="ai-filter-btn" data-ai-filter="all">Όλα</button>
+		<button type="button" class="ai-filter-btn" data-ai-filter="needs">Προς έλεγχο</button>
+		<button type="button" class="ai-filter-btn" data-ai-filter="ok">AI OK</button>
+	</span>
+</span>
+
+<div id="onlineAiBatchModal" class="onlineAiBatchModal" hidden>
+	<div id="onlineAiBatchBackdrop" class="onlineAiBatchBackdrop"></div>
+	<div class="onlineAiBatchPanel" role="dialog" aria-modal="true" aria-labelledby="onlineAiBatchTitle">
+		<header class="onlineAiBatchHead">
+			<div>
+				<p class="onlineAiBatchEyebrow">Online · στο pod</p>
+				<h2 id="onlineAiBatchTitle">AI Batch</h2>
+				<p class="onlineAiBatchSub">Ανεβάζεις καρέ στο pod για YOLO+Gemini. <strong>Δεν</strong> είναι η λειτουργία «Ζωντανά» (live predictions).</p>
+			</div>
+			<button type="button" id="onlineAiBatchClose" class="onlineAiBatchClose" aria-label="Κλείσιμο">×</button>
+		</header>
+		<div class="onlineAiBatchBody">
+			<div class="onlineAiBatchStatusRow">
+				<button type="button" id="onlineAiBatchStatusBtn">Έλεγχος pod</button>
+				<span id="onlineAiBatchStatusPill" class="onlineAiBatchPill badge-idle" role="status">—</span>
+				<span id="onlineAiBatchMaxHint" class="hint"></span>
+			</div>
+			<section class="onlineAiBatchForm">
+				<h3>Νέα εργασία</h3>
+				<label>Οικογένεια
+					<select id="onlineAiBatchFamily">
+						<option value="RLWC">RLWC</option>
+						<option value="SerieA">SerieA</option>
+					</select>
+				</label>
+				<label>Φάκελος καρέ
+					<input id="onlineAiBatchFrames" type="file" multiple accept="image/*">
+					<span id="onlineAiBatchFrameCount" class="hint"></span>
+				</label>
+				<label>Όνομα cluster
+					<input id="onlineAiBatchCluster" type="text" value="demo_cluster" autocomplete="off">
+				</label>
+				<label>pre_json
+					<input id="onlineAiBatchPreJson" type="file" accept=".json,application/json">
+				</label>
+				<label>Confidence
+					<input id="onlineAiBatchConf" type="number" value="0.25" min="0" max="1" step="0.01">
+				</label>
+				<div class="onlineAiBatchActions">
+					<button type="button" id="onlineAiBatchRun" class="btnPrimary">Εκκίνηση AI Batch</button>
+					<span id="onlineAiBatchUploadMsg" class="hint"></span>
+				</div>
+				<p id="onlineAiBatchMsg" class="hint" role="status"></p>
+			</section>
+			<section class="onlineAiBatchJobs">
+				<div class="onlineAiBatchJobsHead">
+					<h3>Οι εργασίες μου</h3>
+					<button type="button" id="onlineAiBatchJobsRefresh">Ανανέωση</button>
+				</div>
+				<div class="onlineAiBatchJobsScroll">
+					<table id="onlineAiBatchJobsTbl"></table>
+				</div>
+			</section>
+		</div>
+	</div>
+</div>
+
+<script>
+window.__reviewDocs = [];
+window.AnnoAiApplyReviewDoc = function (doc, opts) {
+	window.__reviewDocs.push({ doc: doc, opts: opts || {} });
+	var wrap = document.getElementById("aiReviewWrap");
+	if (wrap) wrap.hidden = false;
+	return true;
+};
+window.AnnoServer = {
+	base: function () { return "http://pod.test"; },
+	token: function () { return "user-tok"; },
+	families: function () { return ["RLWC", "SerieA"]; },
+	loggedIn: function () { return true; },
+	state: function () { return { user: { username: "annotator" } }; }
+};
+</script>
+<script src="../../js/ai-batch-api.js"></script>
+<script src="../../js/ai-batch.js"></script>
+<script>
+window.__harnessReady = function () {
+	return !!(window.AnnoOnlineAiBatch && window.AnnoAiBatchApi);
+};
+</script>
+</body>
+</html>

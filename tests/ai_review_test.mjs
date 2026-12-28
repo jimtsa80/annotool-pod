@@ -34,13 +34,15 @@ const css = read("css/modern.css");
 /* ---- UI markup & cache bust ---- */
 t("ai review filter in index.html", /id="aiReviewFilter"/.test(html) && /Προς έλεγχο/.test(html) && /data-ai-filter="needs"/.test(html) && /data-ai-filter="ok"/.test(html));
 t("ai review filter has no Relabel button", !/data-ai-filter="relabel"/.test(html));
+t("Online AI Batch entry is separate from liveSync", /id="onlineAiBatchBtn"/.test(html) && /id="liveSync"/.test(html));
+t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.AnnoAiApplyReviewDoc/.test(src));
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v55", /webannotool\.js\?v=55/.test(html));
+t("webannotool cache bust v56", /webannotool\.js\?v=56/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v50", /modern\.css\?v=50/.test(html));
+t("modern.css cache bust v51", /modern\.css\?v=51/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
 t("ai frame box list in index.html", /id="aiFrameBoxList"/.test(html));
 t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css) && !/\.ai-relabel/.test(css));
