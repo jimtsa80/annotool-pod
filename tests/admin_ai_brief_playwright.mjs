@@ -42,9 +42,16 @@ const briefs = {
 
 const putCalls = [];
 const updateCalls = [];
+const createBodies = [];
+const frameUploads = [];
+const startCalls = [];
 let briefJobPolls = 0;
 const BRIEF_JOB = "brief-job-1";
 const UPDATED_CONTENT = "Updated SerieA brief from corrected JSON.\nWatch corner boards.";
+const tinyPng = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+	"base64"
+);
 
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
@@ -177,6 +184,41 @@ await page.route("**/pod.test/**", async (route) => {
 		};
 		return json(briefs[family]);
 	}
+	if (method === "POST" && p === "/ai-batch/jobs") {
+		const body = req.postDataJSON();
+		createBodies.push(body);
+		return json({
+			ok: true,
+			job_id: "range-job-1",
+			family: body.family,
+			cluster_name: body.cluster_name,
+			status: "uploading",
+			progress: 0,
+			stage: "uploading"
+		});
+	}
+	if (method === "POST" && /\/ai-batch\/jobs\/[^/]+\/frames$/.test(p)) {
+		const id = p.split("/")[3];
+		frameUploads.push({ id, bytes: (req.postDataBuffer() || Buffer.alloc(0)).length });
+		return json({ ok: true, job_id: id, batch_count: 1, total_uploaded: frameUploads.length });
+	}
+	if (method === "POST" && /\/ai-batch\/jobs\/[^/]+\/start$/.test(p)) {
+		const id = p.split("/")[3];
+		startCalls.push(id);
+		return json({ ok: true, job_id: id, status: "running", progress: 10, stage: "yolo" });
+	}
+	if (method === "GET" && /^\/ai-batch\/jobs\/[^/]+$/.test(p)) {
+		const id = p.split("/")[3];
+		return json({
+			ok: true,
+			job_id: id,
+			status: "done",
+			stage: "done",
+			progress: 100,
+			auto_ok: 1,
+			needs_review: 0
+		});
+	}
 
 	return json({ ok: false, detail: "unmocked " + method + " " + p }, 404);
 });
@@ -287,6 +329,105 @@ t("admin job id badge uses dark surface",
 t("admin job id badge contrast readable (>= 7:1)",
 	adminJobCodeContrast && adminJobCodeContrast.ratio >= 7);
 await page.screenshot({ path: path.join(artifacts, "admin-online-ai-batch-jobs.png") });
+
+// Admin frame range filter (Από / Έως καρέ)
+await page.evaluate(() => {
+	const api = window.AnnoAiBatch._api();
+	const orig = api.runJobPipeline.bind(api);
+	window.__adminUploadedFrameNames = null;
+	api.runJobPipeline = function (opts) {
+		window.__adminUploadedFrameNames = (opts.files || []).map((f) => f.name);
+		return orig(opts);
+	};
+});
+const adminRangeFiles = [];
+for (let i = 1; i <= 10; i++) {
+	adminRangeFiles.push({
+		name: "admin_" + i + ".jpg",
+		mimeType: "image/jpeg",
+		buffer: tinyPng
+	});
+}
+await page.setInputFiles("#aiBatchFrames", adminRangeFiles);
+await page.waitForFunction(() => {
+	const n = (window.AnnoAiBatch._lastFrames() || []).length;
+	const from = document.getElementById("aiBatchFrom")?.value;
+	const to = document.getElementById("aiBatchTo")?.value;
+	return n === 10 && from === "1" && to === "10";
+});
+t("admin range: defaults Από=1 Έως=N",
+	(await page.locator("#aiBatchFrom").inputValue()) === "1"
+	&& (await page.locator("#aiBatchTo").inputValue()) === "10");
+t("admin range: full default not narrowed",
+	!(await page.evaluate(() => window.AnnoAiBatch._currentRange().narrowed)));
+await page.fill("#aiBatchFrom", "4");
+await page.fill("#aiBatchTo", "6");
+await page.waitForFunction(() => {
+	const count = document.getElementById("aiBatchFrameCount")?.textContent || "";
+	return /3 από 10 καρέ \(4–6\)/.test(count);
+});
+t("admin range: live count", /3 από 10 καρέ \(4–6\)/.test(
+	await page.locator("#aiBatchFrameCount").textContent()
+));
+t("admin range: sliced names",
+	JSON.stringify(await page.evaluate(() => window.AnnoAiBatch._slicedFrames().map((f) => f.name))) ===
+	JSON.stringify(["admin_4.jpg", "admin_5.jpg", "admin_6.jpg"]));
+
+await page.fill("#aiBatchFrom", "8");
+await page.fill("#aiBatchTo", "3");
+await page.waitForFunction(() => {
+	const warn = document.getElementById("aiBatchRangeWarn");
+	return warn && !warn.hidden && /Άκυρο εύρος/.test(warn.textContent || "");
+});
+t("admin range: invalid from>to disables run",
+	await page.locator("#aiBatchRun").isDisabled()
+	&& /Άκυρο εύρος/.test(await page.locator("#aiBatchRangeWarn").textContent()));
+
+await page.fill("#aiBatchFrom", "4");
+await page.fill("#aiBatchTo", "6");
+await page.evaluate(() => {
+	window.AnnoAiBatch._setStatusCache({
+		enabled: true,
+		model: "gemini-mock",
+		version: "0.7.26",
+		max_files_per_request: 200,
+		max_frames: 2
+	});
+	window.AnnoAiBatch._updateRangeUi();
+});
+await page.waitForFunction(() => {
+	const warn = document.getElementById("aiBatchRangeWarn");
+	return warn && !warn.hidden && /max_frames/.test(warn.textContent || "");
+});
+t("admin range: max_frames on sliced count",
+	/max_frames/.test(await page.locator("#aiBatchRangeWarn").textContent())
+	&& (await page.locator("#aiBatchRun").isDisabled()));
+
+await page.fill("#aiBatchClusterName", "admin_slice");
+await page.selectOption("#aiBatchFamily", "RLWC");
+const adminUploaded = await page.evaluate(async () => {
+	window.AnnoAiBatch._setStatusCache({
+		enabled: true,
+		model: "gemini-mock",
+		version: "0.7.26",
+		max_files_per_request: 200,
+		max_frames: 5000
+	});
+	window.AnnoAiBatch._updateRangeUi();
+	const api = window.AnnoAiBatch._api();
+	const orig = api.runJobPipeline.bind(api);
+	let names = null;
+	api.runJobPipeline = function (opts) {
+		names = (opts.files || []).map((f) => f.name);
+		return orig(opts);
+	};
+	await window.AnnoAiBatch._startJob();
+	return names;
+});
+t("admin range: only sliced frames uploaded",
+	JSON.stringify(adminUploaded) ===
+	JSON.stringify(["admin_4.jpg", "admin_5.jpg", "admin_6.jpg"]));
+await page.screenshot({ path: path.join(artifacts, "admin-ai-batch-frame-range.png") });
 
 await browser.close();
 console.log("\n" + ok + " assertions passed");

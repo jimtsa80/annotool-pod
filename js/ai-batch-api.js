@@ -7,6 +7,188 @@
 
 	var DEFAULT_MAX_FILES = 200;
 	var IMAGE_RE = /\.(jpe?g|png|webp|bmp|gif)$/i;
+	var RANGE_SUFFIX_RE = /_\d+-\d+$/;
+
+	/**
+	 * Case-insensitive natural (alphanum) compare — same algorithm as
+	 * js/libs/alphanum.min.js `alphanumCase`, which webannotool uses for
+	 * imIndices / project folder frame order (#1, #2, … #10, #100).
+	 */
+	function alphanumCaseCompare(a, b) {
+		function chunks(s) {
+			var out = [], i = 0, k = -1, inNum = 0, ch, code, isNum;
+			s = String(s == null ? "" : s).toLowerCase();
+			while ((code = (ch = s.charAt(i++)).charCodeAt(0))) {
+				isNum = code === 46 || (code >= 48 && code <= 57) ? 1 : 0;
+				if (isNum !== inNum) {
+					out[++k] = "";
+					inNum = isNum;
+				}
+				out[k] += ch;
+			}
+			return out;
+		}
+		var aa = chunks(a), bb = chunks(b), x, na, nb;
+		for (x = 0; aa[x] && bb[x]; x++) {
+			if (aa[x] !== bb[x]) {
+				na = Number(aa[x]);
+				nb = Number(bb[x]);
+				if (na == aa[x] && nb == bb[x]) return na - nb;
+				return aa[x] > bb[x] ? 1 : -1;
+			}
+		}
+		return aa.length - bb.length;
+	}
+
+	function fileSortKey(f) {
+		if (!f) return "";
+		var rel = f.webkitRelativePath || f.relativePath || "";
+		if (rel) {
+			var parts = String(rel).replace(/\\/g, "/").split("/");
+			return parts[parts.length - 1] || f.name || "";
+		}
+		return f.name || "";
+	}
+
+	function sortImageFiles(files) {
+		var list = Array.prototype.slice.call(files || []);
+		list.sort(function (a, b) {
+			return alphanumCaseCompare(fileSortKey(a), fileSortKey(b));
+		});
+		return list;
+	}
+
+	function parseOptionalInt(raw) {
+		if (raw == null) return null;
+		var s = String(raw).trim();
+		if (!s) return null;
+		if (!/^\d+$/.test(s)) return NaN;
+		return parseInt(s, 10);
+	}
+
+	function formatElCount(n) {
+		n = Number(n) || 0;
+		try { return n.toLocaleString("el-GR"); } catch (e) { return String(n); }
+	}
+
+	/**
+	 * Parse 1-based inclusive frame range against a sorted list of length N.
+	 * Empty from → 1, empty to → N. Returns:
+	 *   { ok, active, narrowed, from, to, count, error, hint }
+	 * `narrowed` is true only when the effective range is a proper subset of 1..N
+	 * (used for live count wording + cluster `_from-to` suffix).
+	 */
+	function parseFrameRange(fromRaw, toRaw, total) {
+		var N = Math.max(0, Number(total) || 0);
+		var fromVal = parseOptionalInt(fromRaw);
+		var toVal = parseOptionalInt(toRaw);
+		var active = fromVal != null || toVal != null;
+		var from = 1;
+		var to = N;
+		var err = null;
+
+		if (N < 1) {
+			return {
+				ok: false,
+				active: !!active,
+				narrowed: false,
+				from: 0,
+				to: 0,
+				count: 0,
+				error: "Επίλεξε φάκελο με εικόνες.",
+				hint: ""
+			};
+		}
+		if (fromVal != null && (!isFinite(fromVal) || fromVal !== Math.floor(fromVal))) {
+			err = "Το «Από καρέ» πρέπει να είναι ακέραιος ≥ 1.";
+		} else if (toVal != null && (!isFinite(toVal) || toVal !== Math.floor(toVal))) {
+			err = "Το «Έως καρέ» πρέπει να είναι ακέραιος ≥ 1.";
+		} else {
+			if (fromVal != null) from = fromVal;
+			if (toVal != null) to = toVal;
+			if (fromVal != null && from < 1) err = "Το «Από καρέ» πρέπει να είναι ≥ 1.";
+			else if (toVal != null && to < 1) err = "Το «Έως καρέ» πρέπει να είναι ≥ 1.";
+			else if (from > N) err = "Το «Από καρέ» (" + from + ") υπερβαίνει τα " + formatElCount(N) + " καρέ.";
+			else if (to > N) err = "Το «Έως καρέ» (" + to + ") υπερβαίνει τα " + formatElCount(N) + " καρέ.";
+			else if (from > to) err = "Άκυρο εύρος: Από (" + from + ") > Έως (" + to + ").";
+		}
+
+		if (err) {
+			return {
+				ok: false,
+				active: true,
+				narrowed: false,
+				from: from,
+				to: to,
+				count: 0,
+				error: err,
+				hint: ""
+			};
+		}
+
+		var count = to - from + 1;
+		var narrowed = from > 1 || to < N;
+		var hint;
+		if (!narrowed) {
+			hint = formatElCount(N) + " καρέ";
+		} else {
+			hint = formatElCount(count) + " από " + formatElCount(N) + " καρέ (" + from + "–" + to + ")";
+		}
+		return {
+			ok: true,
+			active: !!active,
+			narrowed: !!narrowed,
+			from: from,
+			to: to,
+			count: count,
+			error: null,
+			hint: hint
+		};
+	}
+
+	/** 1-based inclusive slice of an already-sorted files array. */
+	function sliceFrames(files, from1, to1) {
+		var list = Array.prototype.slice.call(files || []);
+		var N = list.length;
+		var from = Math.max(1, Number(from1) || 1);
+		var to = Math.min(N, Number(to1) || N);
+		if (from > to || N < 1) return [];
+		return list.slice(from - 1, to);
+	}
+
+	function rangeClusterSuffix(from1, to1) {
+		return "_" + Number(from1) + "-" + Number(to1);
+	}
+
+	/** Strip a trailing _from-to suffix previously auto-appended. */
+	function stripRangeClusterSuffix(name) {
+		return String(name == null ? "" : name).replace(RANGE_SUFFIX_RE, "");
+	}
+
+	function suggestClusterName(baseName, range) {
+		var base = String(baseName || "").trim();
+		if (!base) return "";
+		/* Only append _from-to when the user narrowed away from full 1..N. */
+		if (range && range.ok && range.narrowed) {
+			return base + rangeClusterSuffix(range.from, range.to);
+		}
+		return base;
+	}
+
+	/**
+	 * Check sliced count against pod max_frames (if present).
+	 * Returns Greek error or null when ok.
+	 */
+	function maxFramesError(count, maxFrames) {
+		var max = Number(maxFrames);
+		if (!isFinite(max) || max <= 0) return null;
+		count = Number(count) || 0;
+		if (count > max) {
+			return "Το επιλεγμένο εύρος έχει " + formatElCount(count) +
+				" καρέ, αλλά το όριο του pod είναι " + formatElCount(max) + " (max_frames).";
+		}
+		return null;
+	}
 
 	/**
 	 * Parse Annotool project taxonomy .txt:
@@ -188,7 +370,7 @@
 					f = arr[i];
 					if (this.isImageFile(f)) out.push(f);
 				}
-				return out;
+				return sortImageFiles(out);
 			},
 			folderNameFromFiles: function (files) {
 				var f = files && files[0];
@@ -199,6 +381,14 @@
 				}
 				return "";
 			},
+			sortImageFiles: sortImageFiles,
+			parseFrameRange: parseFrameRange,
+			sliceFrames: sliceFrames,
+			suggestClusterName: suggestClusterName,
+			maxFramesError: maxFramesError,
+			formatElCount: formatElCount,
+			alphanumCaseCompare: alphanumCaseCompare,
+			fileSortKey: fileSortKey,
 			chunkedUpload: function (jobId, files, opts) {
 				opts = opts || {};
 				var self = this;
@@ -266,6 +456,16 @@
 		parsePresetsTxt: parsePresetsTxt,
 		summarizePresets: summarizePresets,
 		normalizeExcludedLabels: normalizeExcludedLabels,
+		alphanumCaseCompare: alphanumCaseCompare,
+		fileSortKey: fileSortKey,
+		sortImageFiles: sortImageFiles,
+		parseFrameRange: parseFrameRange,
+		sliceFrames: sliceFrames,
+		rangeClusterSuffix: rangeClusterSuffix,
+		stripRangeClusterSuffix: stripRangeClusterSuffix,
+		suggestClusterName: suggestClusterName,
+		maxFramesError: maxFramesError,
+		formatElCount: formatElCount,
 		DEFAULT_MAX_FILES: DEFAULT_MAX_FILES,
 		IMAGE_RE: IMAGE_RE
 	};

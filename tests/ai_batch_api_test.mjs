@@ -144,6 +144,76 @@ t("filterImageFiles drops non-images", api.filterImageFiles(files).length === 3)
 t("folderNameFromFiles uses webkitRelativePath",
 	api.folderNameFromFiles([{ name: "x.jpg", webkitRelativePath: "clusterA/x.jpg" }]) === "clusterA");
 
+const unsorted = [
+	{ name: "frame_10.jpg", type: "image/jpeg" },
+	{ name: "frame_2.jpg", type: "image/jpeg" },
+	{ name: "frame_1.jpg", type: "image/jpeg" },
+	{ name: "readme.txt", type: "text/plain" }
+];
+const sortedImgs = api.filterImageFiles(unsorted);
+t("filterImageFiles sorts natural like alphanumCase",
+	sortedImgs.map((f) => f.name).join(",") === "frame_1.jpg,frame_2.jpg,frame_10.jpg");
+t("alphanumCaseCompare matches annotator order",
+	w.AnnoAiBatchApi.alphanumCaseCompare("img_2.jpg", "img_10.jpg") < 0
+	&& w.AnnoAiBatchApi.alphanumCaseCompare("IMG_10.jpg", "img_2.jpg") > 0);
+
+const allRange = w.AnnoAiBatchApi.parseFrameRange("", "", 1500);
+t("parseFrameRange empty = all frames",
+	allRange.ok && !allRange.active && !allRange.narrowed
+	&& allRange.from === 1 && allRange.to === 1500 && allRange.count === 1500
+	&& /1\.500 καρέ|1500 καρέ/.test(allRange.hint));
+const fullDefaults = w.AnnoAiBatchApi.parseFrameRange("1", "1500", 1500);
+t("parseFrameRange 1..N is not narrowed",
+	fullDefaults.ok && fullDefaults.active && !fullDefaults.narrowed
+	&& fullDefaults.count === 1500
+	&& /1\.500 καρέ|1500 καρέ/.test(fullDefaults.hint)
+	&& !/\(1–1500\)/.test(fullDefaults.hint));
+const fromOnly = w.AnnoAiBatchApi.parseFrameRange("101", "", 1500);
+t("parseFrameRange from-only = from..N",
+	fromOnly.ok && fromOnly.active && fromOnly.narrowed
+	&& fromOnly.from === 101 && fromOnly.to === 1500 && fromOnly.count === 1400);
+const toOnly = w.AnnoAiBatchApi.parseFrameRange("", "200", 1500);
+t("parseFrameRange to-only = 1..to",
+	toOnly.ok && toOnly.active && toOnly.narrowed
+	&& toOnly.from === 1 && toOnly.to === 200 && toOnly.count === 200);
+const both = w.AnnoAiBatchApi.parseFrameRange("101", "300", 1500);
+t("parseFrameRange both inclusive",
+	both.ok && both.narrowed && both.from === 101 && both.to === 300 && both.count === 200
+	&& /200 από 1\.500 καρέ \(101–300\)|200 από 1500 καρέ \(101–300\)/.test(both.hint));
+t("parseFrameRange rejects from>to",
+	!w.AnnoAiBatchApi.parseFrameRange("300", "101", 1500).ok);
+t("parseFrameRange rejects to>N",
+	!w.AnnoAiBatchApi.parseFrameRange("1", "1501", 1500).ok
+	&& /υπερβαίνει/.test(w.AnnoAiBatchApi.parseFrameRange("1", "1501", 1500).error || ""));
+t("parseFrameRange rejects from>N",
+	!w.AnnoAiBatchApi.parseFrameRange("1501", "", 1500).ok);
+t("parseFrameRange rejects from<1",
+	!w.AnnoAiBatchApi.parseFrameRange("0", "10", 1500).ok);
+
+const sliced = w.AnnoAiBatchApi.sliceFrames(sortedImgs, 2, 3);
+t("sliceFrames 1-based inclusive",
+	sliced.length === 2 && sliced[0].name === "frame_2.jpg" && sliced[1].name === "frame_10.jpg");
+t("maxFramesError flags over-limit sliced count",
+	!!w.AnnoAiBatchApi.maxFramesError(500, 400)
+	&& !w.AnnoAiBatchApi.maxFramesError(500, 1000)
+	&& !w.AnnoAiBatchApi.maxFramesError(500, null));
+t("suggestClusterName appends suffix only when narrowed",
+	w.AnnoAiBatchApi.suggestClusterName("matchA", both) === "matchA_101-300"
+	&& w.AnnoAiBatchApi.suggestClusterName("matchA", allRange) === "matchA"
+	&& w.AnnoAiBatchApi.suggestClusterName("matchA", fullDefaults) === "matchA");
+t("stripRangeClusterSuffix restores base",
+	w.AnnoAiBatchApi.stripRangeClusterSuffix("matchA_101-300") === "matchA");
+
+t("index has Από/Έως καρέ range inputs",
+	/id="onlineAiBatchFrom"/.test(indexHtml) && /id="onlineAiBatchTo"/.test(indexHtml)
+	&& /Από καρέ/.test(indexHtml) && /Έως καρέ/.test(indexHtml));
+t("admin has Από/Έως καρέ range inputs",
+	/id="aiBatchFrom"/.test(adminHtml) && /id="aiBatchTo"/.test(adminHtml)
+	&& /Από καρέ/.test(adminHtml) && /Έως καρέ/.test(adminHtml));
+t("batch JS uses sliced frames for upload",
+	/sliceFrames|slicedFrames/.test(batchJs) && /sliceFrames|slicedFrames/.test(adminJs)
+	&& /maxFramesError|max_frames/.test(batchJs) && /maxFramesError|max_frames/.test(adminJs));
+
 const blobFiles = [
 	new w.File([new Uint8Array([1, 2, 3])], "a.jpg", { type: "image/jpeg" }),
 	new w.File([new Uint8Array([1, 2, 3])], "b.png", { type: "image/png" }),

@@ -200,6 +200,37 @@
 #onlineAiBatchMsg.bad { color: #ffb0a6; }
 #onlineAiBatchMsg.ok { color: #7de3a8; }
 
+.onlineAiBatchRangeRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px 12px;
+	margin: 0 0 8px;
+}
+.onlineAiBatchRangeField {
+	flex: 0 1 120px;
+	min-width: 96px;
+	margin: 0 !important;
+}
+.onlineAiBatchRangeField input[type="number"] {
+	width: 100%;
+	max-width: 140px;
+}
+.onlineAiBatchRangeRow .onlineAiBatchGhostBtn {
+	margin-bottom: 2px;
+}
+.onlineAiBatchRangeWarn {
+	margin: -2px 0 10px;
+	font-size: 12px;
+	font-weight: 600;
+	color: #ffb0a6;
+}
+.onlineAiBatchRangeWarn[hidden] { display: none !important; }
+#onlineAiBatchRun:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
 .onlineAiBatchJobsHead {
 	display: flex;
 	align-items: center;

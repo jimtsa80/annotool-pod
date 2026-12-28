@@ -984,6 +984,36 @@ td .hint { font-size: 11px; }
 .aiBatchFieldRow input,
 .aiBatchFieldRow select { flex: 1 1 200px; min-width: 0; }
 .aiBatchFieldRow button { flex: 0 0 auto; }
+.aiBatchRangeRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px 12px;
+	grid-column: 1 / -1;
+}
+.aiBatchRangeField {
+	flex: 0 1 120px;
+	min-width: 96px;
+}
+.aiBatchRangeField input[type="number"] {
+	width: 100%;
+	max-width: 140px;
+}
+.aiBatchRangeRow .aiBatchGhostBtn {
+	margin-bottom: 1px;
+}
+.aiBatchRangeWarn {
+	grid-column: 1 / -1;
+	margin: -4px 0 0;
+	font-size: 12px;
+	font-weight: 600;
+	color: #ffb0a6;
+}
+.aiBatchRangeWarn[hidden] { display: none !important; }
+#aiBatchRun:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
 .aiBatchCheck {
 	display: inline-flex;
 	flex-direction: row;

@@ -60,6 +60,16 @@ body { margin: 0; background: #1a2228; color: #e8eef2; font-family: system-ui, s
 					<input id="onlineAiBatchFrames" type="file" multiple accept="image/*">
 					<span id="onlineAiBatchFrameCount" class="hint"></span>
 				</label>
+				<div class="onlineAiBatchRangeRow" id="onlineAiBatchRangeRow">
+					<label class="onlineAiBatchRangeField">Από καρέ
+						<input id="onlineAiBatchFrom" type="number" min="1" step="1" placeholder="1" inputmode="numeric">
+					</label>
+					<label class="onlineAiBatchRangeField">Έως καρέ
+						<input id="onlineAiBatchTo" type="number" min="1" step="1" placeholder="τελευταίο" inputmode="numeric">
+					</label>
+					<button type="button" id="onlineAiBatchRangeClear" class="onlineAiBatchGhostBtn" title="Καθαρισμός εύρους">Καθαρισμός</button>
+				</div>
+				<p id="onlineAiBatchRangeWarn" class="onlineAiBatchRangeWarn" hidden role="alert"></p>
 				<label>Όνομα cluster
 					<input id="onlineAiBatchCluster" type="text" value="demo_cluster" autocomplete="off">
 				</label>

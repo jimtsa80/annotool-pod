@@ -24,7 +24,7 @@
 	<link rel="stylesheet" href="css/video.css" id="workspace-css">
 	<link rel="stylesheet" href="css/modern.css?v=52">
 <link rel="stylesheet" href="css/server.css?v=8">
-	<link rel="stylesheet" href="css/ai-batch.css?v=3">
+	<link rel="stylesheet" href="css/ai-batch.css?v=4">
 	
 
 
@@ -387,6 +387,16 @@
 					<input id="onlineAiBatchFrames" type="file" webkitdirectory multiple accept="image/*">
 					<span id="onlineAiBatchFrameCount" class="hint"></span>
 				</label>
+				<div class="onlineAiBatchRangeRow" id="onlineAiBatchRangeRow">
+					<label class="onlineAiBatchRangeField">Από καρέ
+						<input id="onlineAiBatchFrom" type="number" min="1" step="1" placeholder="1" inputmode="numeric">
+					</label>
+					<label class="onlineAiBatchRangeField">Έως καρέ
+						<input id="onlineAiBatchTo" type="number" min="1" step="1" placeholder="τελευταίο" inputmode="numeric">
+					</label>
+					<button type="button" id="onlineAiBatchRangeClear" class="onlineAiBatchGhostBtn" title="Καθαρισμός εύρους">Καθαρισμός</button>
+				</div>
+				<p id="onlineAiBatchRangeWarn" class="onlineAiBatchRangeWarn" hidden role="alert"></p>
 				<label>Όνομα cluster
 					<input id="onlineAiBatchCluster" type="text" placeholder="από όνομα φακέλου" autocomplete="off">
 				</label>
@@ -567,8 +577,8 @@
 	<script type="text/javascript" src="js/suggest.js?v=24"></script>
 	<script type="text/javascript" src="js/serversync.js?v=21"></script>
 	<script type="text/javascript" src="js/livesync.js?v=40"></script>
-	<script type="text/javascript" src="js/ai-batch-api.js?v=2"></script>
-	<script type="text/javascript" src="js/ai-batch.js?v=2"></script>
+	<script type="text/javascript" src="js/ai-batch-api.js?v=4"></script>
+	<script type="text/javascript" src="js/ai-batch.js?v=4"></script>
 	<script type="text/javascript" src="js/shortcuts-modal.js?v=2"></script>
 	<script type="text/javascript" src="js/resetmode.js?v=2"></script>
 	<script type="text/javascript" src="js/anno.js?v=4"></script>
