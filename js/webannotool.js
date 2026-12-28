@@ -1265,12 +1265,47 @@ function annoAiSameGeom(a, b) {
 	return annoAiPointClose(a.startPoint, b.startPoint) && annoAiPointClose(a.diagPoint, b.diagPoint);
 }
 
+function annoAiGeomCenter(ann) {
+	var s, d;
+	if (!ann || !ann.startPoint || !ann.diagPoint) return null;
+	s = ann.startPoint;
+	d = ann.diagPoint;
+	return [
+		(Number(s[0]) + Number(d[0])) / 2,
+		(Number(s[1]) + Number(d[1])) / 2
+	];
+}
+
+function annoAiClosestIndexByCenter(indices, anns, needle) {
+	var i, idx, ann, c, nc, best, bestDist, dist, dx, dy;
+	nc = annoAiGeomCenter(needle);
+	if (!nc || !indices || !indices.length) return indices && indices.length ? indices[0] : -1;
+	best = -1;
+	bestDist = Infinity;
+	for (i = 0; i < indices.length; i++) {
+		idx = indices[i];
+		ann = anns[idx];
+		c = annoAiGeomCenter(ann);
+		if (!c) continue;
+		dx = c[0] - nc[0];
+		dy = c[1] - nc[1];
+		dist = dx * dx + dy * dy;
+		if (dist < bestDist) {
+			bestDist = dist;
+			best = idx;
+		}
+	}
+	return best >= 0 ? best : indices[0];
+}
+
 function annoAiFindRelabelIndex(name, needle) {
-	var anns, i, ann, from, to, nFrom, nTo;
+	var anns, i, ann, from, to, nFrom, nTo, exact, labelOnly;
 	if (!needle) return -1;
 	anns = annoAiFrameAnnotations(name);
 	nFrom = String(needle.aiOriginalLabel || "").trim();
 	nTo = annoAiLabelOf(needle);
+	exact = [];
+	labelOnly = [];
 	for (i = 0; i < anns.length; i++) {
 		ann = anns[i];
 		if (!annoAiIsRelabelAnn(ann)) continue;
@@ -1279,19 +1314,52 @@ function annoAiFindRelabelIndex(name, needle) {
 		if (nFrom && from !== nFrom) continue;
 		if (nTo && to !== nTo) continue;
 		if (needle.startPoint && needle.diagPoint && ann.startPoint && ann.diagPoint) {
-			if (!annoAiSameGeom(ann, needle)) continue;
+			if (annoAiSameGeom(ann, needle)) exact.push(i);
+			else labelOnly.push(i);
+		} else {
+			labelOnly.push(i);
 		}
-		return i;
 	}
-	/* Fallback: match only by current label + original when geometry missing. */
-	if (nFrom && nTo) {
-		for (i = 0; i < anns.length; i++) {
-			ann = anns[i];
-			if (!annoAiIsRelabelAnn(ann)) continue;
-			if (String(ann.aiOriginalLabel || "").trim() !== nFrom) continue;
-			if (annoAiLabelOf(ann) !== nTo) continue;
-			return i;
+	/* Prefer exact geometry; never return the first same-label neighbor blindly. */
+	if (exact.length === 1) return exact[0];
+	if (exact.length > 1) return annoAiClosestIndexByCenter(exact, anns, needle);
+	if (labelOnly.length === 1) return labelOnly[0];
+	if (labelOnly.length > 1) {
+		if (needle.startPoint && needle.diagPoint) {
+			return annoAiClosestIndexByCenter(labelOnly, anns, needle);
 		}
+		/* Ambiguous without geometry — refuse rather than undo the wrong box. */
+		return -1;
+	}
+	return -1;
+}
+
+function annoAiFindDeletedIndex(name, needle) {
+	var deleted, i, item, exact, labelOnly, nLabel, label;
+	if (!needle) return -1;
+	deleted = annoAiFrameDeleted(name);
+	nLabel = annoAiLabelOf(needle);
+	exact = [];
+	labelOnly = [];
+	for (i = 0; i < deleted.length; i++) {
+		item = deleted[i];
+		label = annoAiLabelOf(item);
+		if (nLabel && label !== nLabel) continue;
+		if (needle.startPoint && needle.diagPoint && item.startPoint && item.diagPoint) {
+			if (annoAiSameGeom(item, needle)) exact.push(i);
+			else labelOnly.push(i);
+		} else {
+			labelOnly.push(i);
+		}
+	}
+	if (exact.length === 1) return exact[0];
+	if (exact.length > 1) return annoAiClosestIndexByCenter(exact, deleted, needle);
+	if (labelOnly.length === 1) return labelOnly[0];
+	if (labelOnly.length > 1) {
+		if (needle.startPoint && needle.diagPoint) {
+			return annoAiClosestIndexByCenter(labelOnly, deleted, needle);
+		}
+		return -1;
 	}
 	return -1;
 }
@@ -1823,15 +1891,92 @@ function ensureAiBoxUndoLayer() {
 		layer.id = "aiBoxUndoLayer";
 		box.appendChild(layer);
 	}
+	ensureAiBoxUndoLayerRepaintHook();
 	return layer;
 }
 
+function ensureAiBoxUndoLayerRepaintHook() {
+	var wrap;
+	if (typeof brd === "undefined" || !brd || brd._aiUndoLayerHooked) return;
+	brd._aiUndoLayerHooked = true;
+	wrap = function (methodName) {
+		var orig = brd[methodName];
+		if (typeof orig !== "function") return;
+		brd[methodName] = function () {
+			var r = orig.apply(this, arguments);
+			try { paintAiBoxUndoLayer(); } catch (e) {}
+			return r;
+		};
+	};
+	/* Keep ↩ badges aligned after zoom / pan (bounding-box changes). */
+	wrap("applyZoom");
+	wrap("setBoundingBox");
+}
+
+function annoAiUserRectToPixels(startPoint, diagPoint) {
+	var x1, y1, x2, y2, c1, c2, sx, sy;
+	if (!startPoint || !diagPoint) return null;
+	x1 = Number(startPoint[0]);
+	y1 = Number(startPoint[1]);
+	x2 = Number(diagPoint[0]);
+	y2 = Number(diagPoint[1]);
+	if (!(isFinite(x1) && isFinite(y1) && isFinite(x2) && isFinite(y2))) return null;
+	if (typeof brd !== "undefined" && brd && typeof JXG !== "undefined" && JXG.Coords) {
+		try {
+			c1 = new JXG.Coords(JXG.COORDS_BY_USER, [x1, y1], brd);
+			c2 = new JXG.Coords(JXG.COORDS_BY_USER, [x2, y2], brd);
+			return {
+				x: Math.min(c1.scrCoords[1], c2.scrCoords[1]),
+				y: Math.min(c1.scrCoords[2], c2.scrCoords[2]),
+				w: Math.abs(c1.scrCoords[1] - c2.scrCoords[1]),
+				h: Math.abs(c1.scrCoords[2] - c2.scrCoords[2])
+			};
+		} catch (e) {}
+	}
+	/* Harness / no JSXGraph: board user coords map 1:1 onto the canvas. */
+	if (typeof brd !== "undefined" && brd && brd.canvasWidth && brd.canvasHeight &&
+		typeof imWidth === "number" && imWidth > 0 && typeof imHeight === "number" && imHeight > 0) {
+		sx = brd.canvasWidth / imWidth;
+		sy = brd.canvasHeight / imHeight;
+		return {
+			x: Math.min(x1, x2) * sx,
+			y: Math.min(y1, y2) * sy,
+			w: Math.abs(x2 - x1) * sx,
+			h: Math.abs(y2 - y1) * sy
+		};
+	}
+	return {
+		x: Math.min(x1, x2),
+		y: Math.min(y1, y2),
+		w: Math.abs(x2 - x1),
+		h: Math.abs(y2 - y1)
+	};
+}
+
+function annoAiPolyLiveGeom(poly) {
+	var sd, ann;
+	if (!poly) return null;
+	if (typeof getPolyStartDiag === "function") {
+		try {
+			sd = getPolyStartDiag(poly);
+			if (sd && sd.start && sd.diag) {
+				return { startPoint: sd.start.slice(), diagPoint: sd.diag.slice() };
+			}
+		} catch (e) {}
+	}
+	ann = poly.annotation;
+	if (ann && ann.startPoint && ann.diagPoint) {
+		return { startPoint: ann.startPoint.slice(), diagPoint: ann.diagPoint.slice() };
+	}
+	return null;
+}
+
 function annoAiPolyPixelBounds(poly) {
-	var parents, i, p, minX, minY, maxX, maxY, n, sd, x1, y1, x2, y2, sx, sy;
+	var parents, i, p, minX, minY, maxX, maxY, n, geom;
 	if (!poly) return null;
 	minX = Infinity; minY = Infinity; maxX = -Infinity; maxY = -Infinity; n = 0;
 	parents = poly.getParents ? poly.getParents() : [];
-	if (parents && parents.length && typeof brd !== "undefined" && brd && brd.objects && typeof JXG !== "undefined") {
+	if (parents && parents.length && typeof brd !== "undefined" && brd && brd.objects && typeof JXG !== "undefined" && JXG.Coords) {
 		for (i = 0; i < parents.length; i++) {
 			p = brd.objects[parents[i]];
 			if (!p || typeof p.X !== "function") continue;
@@ -1847,39 +1992,54 @@ function annoAiPolyPixelBounds(poly) {
 		}
 		if (n >= 2) return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 	}
-	if (typeof getPolyStartDiag === "function") {
-		try {
-			sd = getPolyStartDiag(poly);
-			if (sd && sd.start && sd.diag) {
-				x1 = Math.min(sd.start[0], sd.diag[0]);
-				y1 = Math.min(sd.start[1], sd.diag[1]);
-				x2 = Math.max(sd.start[0], sd.diag[0]);
-				y2 = Math.max(sd.start[1], sd.diag[1]);
-				sx = (typeof imWidth === "number" && imWidth > 0 && brd && brd.canvasWidth) ? (brd.canvasWidth / imWidth) : 1;
-				sy = (typeof imHeight === "number" && imHeight > 0 && brd && brd.canvasHeight) ? (brd.canvasHeight / imHeight) : 1;
-				return { x: x1 * sx, y: y1 * sy, w: (x2 - x1) * sx, h: (y2 - y1) * sy };
-			}
-		} catch (e2) {}
-	}
-	if (poly.annotation && poly.annotation.startPoint && poly.annotation.diagPoint) {
-		x1 = Math.min(poly.annotation.startPoint[0], poly.annotation.diagPoint[0]);
-		y1 = Math.min(poly.annotation.startPoint[1], poly.annotation.diagPoint[1]);
-		x2 = Math.max(poly.annotation.startPoint[0], poly.annotation.diagPoint[0]);
-		y2 = Math.max(poly.annotation.startPoint[1], poly.annotation.diagPoint[1]);
-		return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
-	}
+	geom = annoAiPolyLiveGeom(poly);
+	if (geom) return annoAiUserRectToPixels(geom.startPoint, geom.diagPoint);
 	return null;
+}
+
+function annoAiUndoBtnRectsOverlap(a, b) {
+	return !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+}
+
+function annoAiPlaceUndoBtnPos(preferredLeft, preferredTop, layerW, layerH, occupied) {
+	var left, top, size, tries, slot, i, hit;
+	size = 22;
+	left = preferredLeft;
+	top = preferredTop;
+	if (top < 2) top = preferredTop + 24;
+	if (layerW > size) left = Math.max(2, Math.min(layerW - size, left));
+	if (layerH > size) top = Math.max(2, Math.min(layerH - size, top));
+	for (tries = 0; tries < 16; tries++) {
+		slot = { left: left, top: top, right: left + size, bottom: top + size };
+		hit = false;
+		for (i = 0; i < occupied.length; i++) {
+			if (annoAiUndoBtnRectsOverlap(slot, occupied[i])) {
+				hit = true;
+				break;
+			}
+		}
+		if (!hit) {
+			occupied.push(slot);
+			return { left: left, top: top };
+		}
+		/* Nudge right, then wrap to next row so adjacent boxes keep distinct click targets. */
+		left += size + 2;
+		if (layerW > size && left > layerW - size) {
+			left = 2;
+			top += size + 2;
+			if (layerH > size && top > layerH - size) top = 2;
+		}
+	}
+	occupied.push({ left: left, top: top, right: left + size, bottom: top + size });
+	return { left: left, top: top };
 }
 
 function paintAiBoxUndoLayer() {
 	var layer, list, i, poly, ann, b, btn, name, idx, box, layerW, layerH;
+	var usedRelabel, usedDeleted, occupied, geom, deleted, item, pos, liveNeedle;
 	name = (typeof imName !== "undefined") ? imName : "";
 	layer = document.getElementById("aiBoxUndoLayer");
 	if (!name || !annoAiHasAny() || !annoAiFrameHasUndoable(name)) {
-		if (layer) layer.innerHTML = "";
-		return;
-	}
-	if (typeof brd === "undefined" || !brd || !brd.objectsList) {
 		if (layer) layer.innerHTML = "";
 		return;
 	}
@@ -1889,7 +2049,10 @@ function paintAiBoxUndoLayer() {
 	box = document.getElementById("box");
 	layerW = (box && box.clientWidth) || 0;
 	layerH = (box && box.clientHeight) || 0;
-	list = brd.objectsList || [];
+	usedRelabel = {};
+	usedDeleted = {};
+	occupied = [];
+	list = (typeof brd !== "undefined" && brd && brd.objectsList) ? brd.objectsList : [];
 	for (i = 0; i < list.length; i++) {
 		poly = list[i];
 		if (!poly) continue;
@@ -1899,28 +2062,24 @@ function paintAiBoxUndoLayer() {
 		if (poly.elType && poly.elType !== "polygon" && !(poly.getType && poly.getType() === "polygon")) continue;
 		ann = poly.annotation;
 		if (!annoAiIsRelabelAnn(ann)) continue;
-		idx = annoAiFindRelabelIndex(name, {
+		geom = annoAiPolyLiveGeom(poly);
+		liveNeedle = {
 			aiOriginalLabel: ann.aiOriginalLabel,
 			brand: ann.brand,
-			tpoint: ann.tpoint,
-			startPoint: ann.startPoint,
-			diagPoint: ann.diagPoint
-		});
-		if (idx < 0 && typeof getPolyStartDiag === "function") {
-			try {
-				var sd = getPolyStartDiag(poly);
-				idx = annoAiFindRelabelIndex(name, {
-					aiOriginalLabel: ann.aiOriginalLabel,
-					brand: ann.brand,
-					tpoint: ann.tpoint,
-					startPoint: sd && sd.start,
-					diagPoint: sd && sd.diag
-				});
-			} catch (e) {}
+			tpoint: ann.tpoint
+		};
+		if (geom) {
+			liveNeedle.startPoint = geom.startPoint;
+			liveNeedle.diagPoint = geom.diagPoint;
+		} else if (ann.startPoint && ann.diagPoint) {
+			liveNeedle.startPoint = ann.startPoint;
+			liveNeedle.diagPoint = ann.diagPoint;
 		}
-		if (idx < 0) idx = annoAiFindRelabelIndex(name, ann);
-		if (idx < 0) continue;
+		idx = annoAiFindRelabelIndex(name, liveNeedle);
+		if (idx < 0 || usedRelabel[idx]) continue;
+		usedRelabel[idx] = 1;
 		b = annoAiPolyPixelBounds(poly);
+		if (!b && geom) b = annoAiUserRectToPixels(geom.startPoint, geom.diagPoint);
 		if (!b) continue;
 		btn = document.createElement("button");
 		btn.type = "button";
@@ -1947,14 +2106,48 @@ function paintAiBoxUndoLayer() {
 				}
 			});
 		})(idx);
-		/* Sit outside top-left of the box so drag/resize handles stay clear. */
-		var left = Math.round(b.x + 2);
-		var top = Math.round(b.y - 22);
-		if (top < 2) top = Math.round(b.y + 2);
-		if (layerW > 24) left = Math.max(2, Math.min(layerW - 24, left));
-		if (layerH > 24) top = Math.max(2, Math.min(layerH - 24, top));
-		btn.style.left = left + "px";
-		btn.style.top = top + "px";
+		pos = annoAiPlaceUndoBtnPos(Math.round(b.x + 2), Math.round(b.y - 22), layerW, layerH, occupied);
+		btn.style.left = pos.left + "px";
+		btn.style.top = pos.top + "px";
+		layer.appendChild(btn);
+	}
+	/* Deleted ghosts: place ↩ on stored geometry so list isn't the only hit target. */
+	deleted = annoAiFrameDeleted(name);
+	for (i = 0; i < deleted.length; i++) {
+		item = deleted[i];
+		if (usedDeleted[i]) continue;
+		idx = i;
+		usedDeleted[idx] = 1;
+		b = annoAiUserRectToPixels(item.startPoint, item.diagPoint);
+		if (!b) continue;
+		btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "ai-box-undo-btn ai-box-restore-btn";
+		btn.textContent = "↩";
+		btn.setAttribute("data-ai-undo", "deleted");
+		btn.setAttribute("data-ai-index", String(idx));
+		btn.title = "Επαναφορά διαγραμμένου: " + (annoAiLabelOf(item) || "");
+		btn.setAttribute("aria-label", btn.title);
+		(function (delIndex) {
+			btn.addEventListener("mousedown", function (ev) { ev.stopPropagation(); ev.preventDefault(); });
+			btn.addEventListener("click", function (ev) {
+				ev.stopPropagation();
+				ev.preventDefault();
+				var n = annoAiRestoreOneDeleted(imName, delIndex);
+				if (typeof Noty === "function") {
+					new Noty({
+						type: n ? "success" : "warning",
+						theme: "mint",
+						layout: "topRight",
+						text: n ? "επαναφέρθηκε 1 κουτί" : "δεν επαναφέρθηκε",
+						timeout: 1400
+					}).show();
+				}
+			});
+		})(idx);
+		pos = annoAiPlaceUndoBtnPos(Math.round(b.x + 2), Math.round(b.y - 22), layerW, layerH, occupied);
+		btn.style.left = pos.left + "px";
+		btn.style.top = pos.top + "px";
 		layer.appendChild(btn);
 	}
 }
@@ -2239,8 +2432,10 @@ window.AnnoAi = {
 	restoreOneDeleted: annoAiRestoreOneDeleted,
 	undoBoardRelabel: annoAiUndoBoardRelabel,
 	findRelabelIndex: annoAiFindRelabelIndex,
+	findDeletedIndex: annoAiFindDeletedIndex,
 	rebuildMeta: annoAiRebuildFrameMeta,
 	paintBoxList: paintAiFrameBoxList,
+	paintBoxUndoLayer: paintAiBoxUndoLayer,
 	openUndoModal: annoAiOpenUndoModal,
 	closeUndoModal: annoAiCloseUndoModal
 };
@@ -3716,7 +3911,10 @@ function loadAnnotationImg() {
                 tpoint: tpointText(a[b].tpoint),
                 hits: a[b].hits,
                 timestamp: a[b].timestamp || "",
-                locked: !!a[b].locked
+                locked: !!a[b].locked,
+                /* Keep board-space corners so per-box AI undo can match by geometry. */
+                startPoint: [a[b].startPoint[0] * sx, a[b].startPoint[1] * sy],
+                diagPoint: [a[b].diagPoint[0] * sx, a[b].diagPoint[1] * sy]
             };
             if (a[b].fromSuggest) {
                 poly.annotation.fromSuggest = true;
