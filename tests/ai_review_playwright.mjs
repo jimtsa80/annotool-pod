@@ -362,6 +362,80 @@ t("overlap: second undone without phantom clear", snap.frames.ov1.annotations.ev
 t("overlap: changes cleared", snap.changes === 0);
 await page.screenshot({ path: path.join(artifacts, "ai-overlap-undo-done.png") });
 
+/* ---- Gemini aiReview:"added" boxes (anno-server 0.7.29) ---- */
+await page.evaluate(() => window.__harnessLoadAdded());
+st = await page.evaluate(() => window.__harnessState());
+t("added: lands on needs_review frame", st.frame === "00001" && st.filterMode === "needs");
+t("added: changeCount includes 2 Gemini boxes", st.changeCount === 2);
+t("added: mock boxes marked ai-added", st.mocks.filter((m) => m.added).length === 2);
+t("added: teal dashed stroke", st.styles.filter((s) => s.aiReview === "added" && s.dash === 3 && s.strokeColor === "#3dcdc1").length === 2);
+t("added: AI+ badges on canvas", st.addedBadges.length === 2 && st.addedBadges.every((b) => b.text === "AI +"));
+t("added: badge tooltip shows aiReason", st.addedBadges.some((b) => /top-left LED/.test(b.title)));
+t("added: list rows + canvas ↩ for each",
+	st.boxListRows.filter((r) => r.kind === "added").length === 2
+	&& st.canvasUndoBtns.filter((b) => b.kind === "added").length === 2);
+t("added: canvas undo indices distinct", (() => {
+	const idxs = st.canvasUndoBtns.filter((b) => b.kind === "added").map((b) => b.index);
+	return idxs.length === 2 && idxs[0] !== idxs[1];
+})());
+await page.screenshot({ path: path.join(artifacts, "ai-added-boxes.png") });
+
+// Per-box ↩ removes ONLY the clicked Gemini-added neighbor
+await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="added"][data-ai-index="2"]');
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+st = await page.evaluate(() => window.__harnessState());
+t("added: removed only Boundary Rope neighbor",
+	snap.frames["00001"].annotations.filter((a) => a.aiReview === "added").length === 1
+	&& snap.frames["00001"].annotations.some((a) => a.brand === "ANZ" && a.tpoint === "LED Sign" && a.aiReview === "added")
+	&& !snap.frames["00001"].annotations.some((a) => a.tpoint === "Boundary Rope"));
+t("added: Nike ok box untouched", snap.frames["00001"].annotations.some((a) => a.brand === "Nike" && a.aiReview === "ok"));
+t("added: one AI+ + one ↩ remain", st.addedBadges.length === 1 && st.canvasUndoBtns.filter((b) => b.kind === "added").length === 1);
+await page.screenshot({ path: path.join(artifacts, "ai-added-one-undone.png") });
+
+// Right Arrow / Next accepts remaining Gemini-added box (leaves it in annotations)
+await page.evaluate(() => {
+	annoAiSetFilter("all");
+	syncAiReviewUi();
+	if (typeof storeAnnotationImg === "function") storeAnnotationImg();
+	window.loadNextImg();
+});
+let saved = await page.evaluate(() => {
+	const frame = allAnnotations.images["00001"];
+	return {
+		frame: imName,
+		added: (frame.annotations || []).filter((a) => a.aiReview === "added").map((a) => ({
+			brand: a.brand, tpoint: a.tpoint, aiSource: a.aiSource || null, aiReason: a.aiReason || null,
+			confidence: Object.prototype.hasOwnProperty.call(a, "confidence") ? a.confidence : undefined
+		}))
+	};
+});
+t("added: next nav left frame", saved.frame === "00002");
+t("added: untouched Gemini box accepted/persisted",
+	saved.added.length === 1
+	&& saved.added[0].brand === "ANZ"
+	&& saved.added[0].tpoint === "LED Sign"
+	&& saved.added[0].aiSource === "gemini"
+	&& saved.added[0].aiReason === "top-left LED"
+	&& saved.added[0].confidence === null);
+
+// Bulk Undo AI removes remaining added boxes
+await page.evaluate(() => {
+	annoAiSetFilter("all");
+	imName = "00001";
+	imIndex = 0;
+	loadImg(0);
+	syncAiReviewUi();
+});
+const beforeBulk = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("added: bulk still sees remaining added", beforeBulk.changes >= 1 && beforeBulk.collected.addeds && beforeBulk.collected.addeds.length >= 1);
+await page.evaluate(() => annoAiUndoAllChanges());
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("added: bulk undo removed Gemini additions",
+	snap.changes === 0
+	&& !(snap.frames["00001"].annotations || []).some((a) => a.aiReview === "added")
+	&& (snap.frames["00001"].annotations || []).some((a) => a.brand === "Nike"));
+await page.screenshot({ path: path.join(artifacts, "ai-added-bulk-undone.png") });
+
 await browser.close();
 console.log("\n" + ok + " playwright assertions passed");
 console.log("artifacts:", artifacts);

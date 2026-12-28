@@ -24,6 +24,10 @@ body { margin: 24px; background: #1a242c; color: #fff; font-family: "Didact Goth
 	border-color: #e6a100;
 	border-style: dashed;
 }
+.mock-box.ai-added {
+	border-color: #3dcdc1;
+	border-style: dashed;
+}
 </style>
 </head>
 <body>
@@ -160,11 +164,16 @@ function paintMockBoxes(anns) {
 			startPoint: a.startPoint ? a.startPoint.slice() : undefined,
 			diagPoint: a.diagPoint ? a.diagPoint.slice() : undefined
 		}, a.startPoint, a.diagPoint);
+		if (a.aiSource) poly.annotation.aiSource = a.aiSource;
+		if (a.aiReason) poly.annotation.aiReason = a.aiReason;
+		if (a.confidence === null) poly.annotation.confidence = null;
 		if (typeof applyAiReviewStyle === "function") applyAiReviewStyle(poly);
 		brd.objectsList.push(poly);
 		el = document.createElement("div");
 		el.className = "mock-box";
 		if (boxNeedsAiAttention(poly)) el.className += " ai-flagged";
+		if (typeof boxIsAiAdded === "function" && boxIsAiAdded(poly)) el.className += " ai-added";
+		else if (a.aiReview === "added") el.className += " ai-added";
 		x1 = Math.min(a.startPoint[0], a.diagPoint[0]);
 		y1 = Math.min(a.startPoint[1], a.diagPoint[1]);
 		x2 = Math.max(a.startPoint[0], a.diagPoint[0]);
@@ -174,6 +183,7 @@ function paintMockBoxes(anns) {
 		el.style.width = Math.max(8, x2 - x1) + "px";
 		el.style.height = Math.max(8, y2 - y1) + "px";
 		el.setAttribute("data-aireview", a.aiReview || "");
+		if (a.aiReason) el.setAttribute("title", a.aiReason);
 		box.appendChild(el);
 	}
 }
@@ -375,7 +385,9 @@ window.__harnessState = function () {
 	var mocks = Array.prototype.slice.call(document.querySelectorAll(".mock-box")).map(function (el) {
 		return {
 			flagged: el.className.indexOf("ai-flagged") >= 0,
-			aiReview: el.getAttribute("data-aireview") || ""
+			added: el.className.indexOf("ai-added") >= 0,
+			aiReview: el.getAttribute("data-aireview") || "",
+			title: el.getAttribute("title") || ""
 		};
 	});
 	var styles = (brd.objectsList || []).map(function (p) {
@@ -422,6 +434,13 @@ window.__harnessState = function () {
 			bottom: top + 22
 		};
 	});
+	var addedBadges = Array.prototype.slice.call(document.querySelectorAll("#aiBoxUndoLayer .ai-box-added-badge")).map(function (el) {
+		return {
+			index: el.getAttribute("data-ai-index") || "",
+			text: el.textContent || "",
+			title: el.title || ""
+		};
+	});
 	return {
 		wrapHidden: !!document.getElementById("aiReviewWrap").hidden,
 		btnHidden: !!document.getElementById("aiMarkOkBtn").hidden,
@@ -453,8 +472,70 @@ window.__harnessState = function () {
 		boxListHidden: boxList ? !!boxList.hidden : true,
 		boxListRows: boxListRows,
 		canvasUndoBtns: canvasUndoBtns,
+		addedBadges: addedBadges,
 		reviewed: AnnoSync.status().reviewed.slice(),
 		autoOk: annoAiAutoOkNames()
+	};
+};
+
+window.__harnessLoadAdded = function () {
+	try { localStorage.removeItem("annotool.aiReasonHint"); } catch (e) {}
+	imIndices = ["00001", "00002"];
+	var doc = {
+		"00001": {
+			imageName: "00001",
+			aiStatus: "needs_review",
+			aiReason: "added #1 (ANZ|LED Sign)",
+			annotations: [
+				{ brand: "Nike", tpoint: "Shirt", hits: 1, startPoint: [40, 80], diagPoint: [140, 160], aiReview: "ok" },
+				{
+					brand: "ANZ", tpoint: "LED Sign", hits: 1,
+					startPoint: [200, 90], diagPoint: [320, 180],
+					aiReview: "added", aiSource: "gemini", aiReason: "top-left LED", confidence: null
+				},
+				{
+					brand: "ANZ", tpoint: "Boundary Rope", hits: 1,
+					startPoint: [360, 100], diagPoint: [480, 190],
+					aiReview: "added", aiSource: "gemini", aiReason: "sideline rope", confidence: null
+				}
+			]
+		},
+		"00002": {
+			imageName: "00002",
+			aiStatus: "auto_ok",
+			annotations: [
+				{ brand: "Puma", tpoint: "Shirt", hits: 1, startPoint: [50, 50], diagPoint: [150, 130], aiReview: "ok" }
+			]
+		}
+	};
+	allAnnotations.images = doc;
+	annoAiClear();
+	annoAiIngestImages(doc);
+	annoAiSetFilter("needs");
+	syncAiReviewUi();
+	jumpToAiFilteredIfNeeded();
+	paintFrameAiBadge();
+	loadImg(imIndex);
+	logLine("loaded Gemini added; filter=" + annoAiGetFilter() + " frame=" + imName + " changes=" + annoAiChangeCount());
+};
+
+window.__harnessStoreCurrent = function () {
+	if (typeof storeAnnotationImg === "function") storeAnnotationImg();
+	var frame = allAnnotations.images[imName] || {};
+	return {
+		frame: imName,
+		annotations: (frame.annotations || []).map(function (a) {
+			return {
+				brand: a.brand,
+				tpoint: a.tpoint,
+				aiReview: a.aiReview || null,
+				aiSource: a.aiSource || null,
+				aiReason: a.aiReason || null,
+				confidence: (a.confidence === null) ? null : (typeof a.confidence === "number" ? a.confidence : undefined),
+				startPoint: a.startPoint ? a.startPoint.slice() : null,
+				diagPoint: a.diagPoint ? a.diagPoint.slice() : null
+			};
+		})
 	};
 };
 </script>

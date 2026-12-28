@@ -925,6 +925,10 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 .ai-frame-box-relabel .ai-frame-box-label {
 	color: #ffe7b0;
 }
+.ai-frame-box-added .ai-frame-box-label {
+	color: #b8fff6;
+	font-weight: 700;
+}
 .ai-box-undo-btn {
 	flex: 0 0 auto;
 	width: 22px;
@@ -956,6 +960,35 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	background: rgba(36, 115, 82, 0.98);
 	color: #fff;
 }
+.ai-box-added-undo {
+	border-color: rgba(61, 205, 193, 0.65);
+	background: rgba(18, 88, 84, 0.92);
+	color: #e8fffb;
+}
+.ai-box-added-undo:hover {
+	background: rgba(28, 120, 112, 0.98);
+	color: #fff;
+}
+.ai-box-added-badge {
+	position: absolute;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 34px;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: 3px;
+	border: 1px solid rgba(61, 205, 193, 0.7);
+	background: rgba(12, 64, 60, 0.92);
+	color: #e8fffb;
+	font-size: 10px;
+	font-weight: 800;
+	letter-spacing: 0.02em;
+	line-height: 16px;
+	pointer-events: none;
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+	white-space: nowrap;
+}
 #aiBoxUndoLayer {
 	position: absolute;
 	inset: 0;
@@ -963,9 +996,13 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	z-index: 11;
 	overflow: hidden;
 }
-#aiBoxUndoLayer .ai-box-undo-btn {
+#aiBoxUndoLayer .ai-box-undo-btn,
+#aiBoxUndoLayer .ai-box-added-badge {
 	position: absolute;
 	pointer-events: auto;
+}
+#aiBoxUndoLayer .ai-box-added-badge {
+	pointer-events: none;
 }
 #aiUndoModal {
 	position: fixed;

@@ -66,6 +66,27 @@ body { margin: 0; background: #1a2228; color: #e8eef2; font-family: system-ui, s
 				<label>pre_json
 					<input id="onlineAiBatchPreJson" type="file" accept=".json,application/json">
 				</label>
+				<label>Αρχείο `.txt` project (brands &amp; touchpoints — προαιρετικό)
+					<input id="onlineAiBatchPresetsTxt" type="file" accept=".txt,text/plain">
+				</label>
+				<div class="onlineAiBatchTaxonomyMeta" id="onlineAiBatchTaxonomyMeta">
+					<span id="onlineAiBatchPresetsBadge" class="onlineAiBatchTaxonomyBadge" hidden></span>
+					<button type="button" id="onlineAiBatchPresetsClear" class="onlineAiBatchGhostBtn" hidden>Καθαρισμός `.txt`</button>
+				</div>
+				<details class="onlineAiBatchExclusions" id="onlineAiBatchExclusions">
+					<summary>Εξαιρέσεις (προαιρετικό)</summary>
+					<div class="onlineAiBatchExclusionsBody">
+						<p class="hint">Εξαίρεσε ολόκληρο Brand ή συγκεκριμένο Brand|Touchpoint για όλο το job.</p>
+						<div id="onlineAiBatchExclusionsList" class="onlineAiBatchExclusionsList"></div>
+						<label class="onlineAiBatchManualExcl">Χειροκίνητα (Brand ή Brand|Touchpoint)
+							<span class="onlineAiBatchFieldRow">
+								<input id="onlineAiBatchExclusionManual" type="text" placeholder="π.χ. ANZ ή ANZ|LED Sign" autocomplete="off">
+								<button type="button" id="onlineAiBatchExclusionAdd">Προσθήκη</button>
+							</span>
+						</label>
+						<div id="onlineAiBatchExclusionTags" class="onlineAiBatchExclusionTags"></div>
+					</div>
+				</details>
 				<label>Confidence
 					<input id="onlineAiBatchConf" type="number" value="0.25" min="0" max="1" step="0.01">
 				</label>

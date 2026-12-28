@@ -985,13 +985,120 @@ td .hint { font-size: 11px; }
 .aiBatchFieldRow select { flex: 1 1 200px; min-width: 0; }
 .aiBatchFieldRow button { flex: 0 0 auto; }
 .aiBatchCheck {
+	display: inline-flex;
 	flex-direction: row;
 	align-items: center;
 	gap: 8px;
-	padding-top: 18px;
+	padding-top: 0;
 	color: var(--text);
 	font-size: 13px;
+	cursor: pointer;
+	margin: 0;
 }
+.aiBatchCheck input { margin: 0; accent-color: var(--warn); }
+.aiBatchTaxonomyBadge {
+	display: inline-flex;
+	align-items: center;
+	margin-top: 4px;
+	padding: 2px 9px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 700;
+	color: #e8eef2;
+	background: #0f171d;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	width: fit-content;
+}
+.aiBatchTaxonomyBadge[hidden],
+.aiBatchGhostBtn[hidden] { display: none !important; }
+.aiBatchGhostBtn {
+	flex: 0 0 auto;
+	height: 32px;
+	padding: 0 10px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--bg-elev);
+	color: var(--text);
+	font-size: 12px;
+	font-weight: 650;
+	cursor: pointer;
+}
+.aiBatchGhostBtn:hover {
+	background: var(--bg-panel);
+	border-color: var(--border-soft);
+}
+.aiBatchExclusions {
+	margin: 0 0 12px;
+	border: 1px solid var(--border-soft);
+	border-radius: 8px;
+	background: var(--bg-elev);
+	color: var(--text);
+}
+.aiBatchExclusions > summary {
+	cursor: pointer;
+	padding: 10px 12px;
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--warn);
+	list-style: none;
+}
+.aiBatchExclusions > summary::-webkit-details-marker { display: none; }
+.aiBatchExclusions > summary::before {
+	content: "▸ ";
+	color: var(--warn);
+}
+.aiBatchExclusions[open] > summary::before { content: "▾ "; }
+.aiBatchExclusionsBody { padding: 0 12px 12px; }
+.aiBatchExclusionsList {
+	max-height: 200px;
+	overflow: auto;
+	margin-bottom: 10px;
+}
+.aiBatchExclBrand {
+	margin: 0 0 8px;
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: rgba(15, 23, 29, 0.55);
+	border: 1px solid var(--border-soft);
+}
+.aiBatchExclTps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	margin: 8px 0 0 18px;
+}
+.aiBatchExclusionTags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 4px;
+}
+.aiBatchExclusionTags[hidden] { display: none !important; }
+.aiBatchExclTag {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 650;
+	color: #e8eef2;
+	background: #0f171d;
+	border: 1px solid rgba(240, 180, 41, 0.45);
+}
+.aiBatchExclTag button {
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: rgba(255, 255, 255, 0.12);
+	color: #e8eef2;
+	font-size: 13px;
+	line-height: 1;
+	cursor: pointer;
+}
+.aiBatchExclTag button:hover { background: rgba(224, 90, 78, 0.55); }
 .aiBatchActions { margin: 0; }
 .aiBatchProgressBlock { margin-bottom: 12px; }
 .aiBatchStageRow {

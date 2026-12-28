@@ -15,6 +15,9 @@
 	var jobsCache = [];
 	var bound = false;
 	var panelVisible = false;
+	var presetsTxtRaw = null;
+	var presetsParsed = null;
+	var excludedLabels = {};
 
 	function $(id) { return document.getElementById(id); }
 	function esc(s) {
@@ -315,6 +318,113 @@
 			r.readAsText(f);
 		});
 	}
+	function excludedList() {
+		var apiObj = window.AnnoAiBatchApi;
+		var keys = Object.keys(excludedLabels);
+		return apiObj && apiObj.normalizeExcludedLabels ? apiObj.normalizeExcludedLabels(keys) : keys;
+	}
+	function setExcluded(token, on) {
+		token = String(token || "").trim();
+		if (!token) return;
+		if (on) excludedLabels[token] = 1;
+		else delete excludedLabels[token];
+		renderExclusionUi();
+	}
+	function clearPresetsTxt() {
+		presetsTxtRaw = null;
+		presetsParsed = null;
+		var input = $("aiBatchPresetsTxt");
+		if (input) input.value = "";
+		renderPresetsUi();
+		renderExclusionUi();
+	}
+	function renderPresetsUi() {
+		var badge = $("aiBatchPresetsBadge");
+		var clearBtn = $("aiBatchPresetsClear");
+		var apiObj = window.AnnoAiBatchApi;
+		var summary = presetsParsed && apiObj && apiObj.summarizePresets
+			? apiObj.summarizePresets(presetsParsed)
+			: "";
+		if (badge) {
+			badge.textContent = summary || "";
+			badge.hidden = !summary;
+		}
+		if (clearBtn) clearBtn.hidden = !presetsTxtRaw;
+	}
+	function renderExclusionUi() {
+		var listEl = $("aiBatchExclusionsList");
+		var tagsEl = $("aiBatchExclusionTags");
+		var brands = (presetsParsed && presetsParsed.brands) || [];
+		var html = "";
+		var selected = excludedList();
+		var selectedMap = {};
+		var i, j, b, tp, pair, tok;
+		selected.forEach(function (s) { selectedMap[s] = 1; });
+		if (listEl) {
+			if (!brands.length) {
+				listEl.innerHTML = '<p class="hint">Φόρτωσε `.txt` για checklist, ή πρόσθεσε χειροκίνητα παρακάτω.</p>';
+			} else {
+				for (i = 0; i < brands.length; i++) {
+					b = brands[i];
+					html += '<div class="aiBatchExclBrand">' +
+						'<label class="aiBatchCheck"><input type="checkbox" data-excl="' + esc(b.name) + '"' +
+						(selectedMap[b.name] ? " checked" : "") + "> <strong>" + esc(b.name) + "</strong> (ολόκληρο)</label>";
+					if (b.touchpoints && b.touchpoints.length) {
+						html += '<div class="aiBatchExclTps">';
+						for (j = 0; j < b.touchpoints.length; j++) {
+							tp = b.touchpoints[j];
+							pair = b.name + "|" + tp;
+							html += '<label class="aiBatchCheck"><input type="checkbox" data-excl="' + esc(pair) + '"' +
+								(selectedMap[pair] ? " checked" : "") + "> " + esc(tp) + "</label>";
+						}
+						html += "</div>";
+					}
+					html += "</div>";
+				}
+				listEl.innerHTML = html;
+			}
+		}
+		if (tagsEl) {
+			html = "";
+			for (i = 0; i < selected.length; i++) {
+				tok = selected[i];
+				html += '<span class="aiBatchExclTag" data-excl-tag="' + esc(tok) + '">' +
+					esc(tok) +
+					' <button type="button" data-excl-remove="' + esc(tok) + '" aria-label="Αφαίρεση">×</button></span>';
+			}
+			tagsEl.innerHTML = html;
+			tagsEl.hidden = !selected.length;
+		}
+	}
+	function onPresetsTxtPicked() {
+		var input = $("aiBatchPresetsTxt");
+		var f = input && input.files && input.files[0];
+		var apiObj = window.AnnoAiBatchApi;
+		if (!f) {
+			clearPresetsTxt();
+			return;
+		}
+		var r = new FileReader();
+		r.onload = function () {
+			presetsTxtRaw = String(r.result || "");
+			presetsParsed = apiObj && apiObj.parsePresetsTxt ? apiObj.parsePresetsTxt(presetsTxtRaw) : null;
+			renderPresetsUi();
+			renderExclusionUi();
+		};
+		r.onerror = function () {
+			setFormMsg("Αδυναμία ανάγνωσης του `.txt`.", true);
+			clearPresetsTxt();
+		};
+		r.readAsText(f);
+	}
+	function addManualExclusion() {
+		var input = $("aiBatchExclusionManual");
+		var raw = input && input.value;
+		var tok = String(raw || "").trim();
+		if (!tok) return;
+		setExcluded(tok, true);
+		if (input) input.value = "";
+	}
 	function startJob() {
 		var family = ($("aiBatchFamily") && $("aiBatchFamily").value) || "";
 		var cluster = ($("aiBatchClusterName") && $("aiBatchClusterName").value.trim()) || "";
@@ -337,11 +447,14 @@
 		renderProgress({ status: "uploading", progress: 0, stage: "uploading" });
 
 		return readPreJson().then(function (pre) {
+			var excl = excludedList();
 			return ensureApi().runJobPipeline({
 				family: family,
 				cluster_name: cluster,
 				conf: conf,
 				pre_json: pre || undefined,
+				presets_txt: presetsTxtRaw || undefined,
+				excluded_labels: excl.length ? excl : undefined,
 				files: lastFrames,
 				maxPerRequest: maxPer,
 				onStage: function (stage) {
@@ -668,6 +781,33 @@
 			loadFamilies().catch(function () {});
 		});
 		if ($("aiBatchFrames")) $("aiBatchFrames").addEventListener("change", onFramesPicked);
+		if ($("aiBatchPresetsTxt")) $("aiBatchPresetsTxt").addEventListener("change", onPresetsTxtPicked);
+		if ($("aiBatchPresetsClear")) $("aiBatchPresetsClear").addEventListener("click", function () { clearPresetsTxt(); });
+		if ($("aiBatchExclusionAdd")) $("aiBatchExclusionAdd").addEventListener("click", addManualExclusion);
+		if ($("aiBatchExclusionManual")) {
+			$("aiBatchExclusionManual").addEventListener("keydown", function (e) {
+				if (e.key === "Enter") {
+					e.preventDefault();
+					addManualExclusion();
+				}
+			});
+		}
+		if ($("aiBatchExclusionsList")) {
+			$("aiBatchExclusionsList").addEventListener("change", function (e) {
+				var t = e.target;
+				if (!t || !t.getAttribute) return;
+				var tok = t.getAttribute("data-excl");
+				if (!tok) return;
+				setExcluded(tok, !!t.checked);
+			});
+		}
+		if ($("aiBatchExclusionTags")) {
+			$("aiBatchExclusionTags").addEventListener("click", function (e) {
+				var b = e.target.closest("[data-excl-remove]");
+				if (!b) return;
+				setExcluded(b.getAttribute("data-excl-remove"), false);
+			});
+		}
 		if ($("aiBatchRun")) $("aiBatchRun").addEventListener("click", function () { startJob(); });
 		if ($("aiBatchCancel")) $("aiBatchCancel").addEventListener("click", function () { cancelJob(); });
 		if ($("aiBatchJobsRefresh")) $("aiBatchJobsRefresh").addEventListener("click", function () {
@@ -680,6 +820,8 @@
 				refreshBriefJobOptions().catch(function () {});
 			});
 		}
+		renderPresetsUi();
+		renderExclusionUi();
 		if ($("aiBriefUpdate")) $("aiBriefUpdate").addEventListener("click", function () { startBriefUpdate(); });
 		if ($("aiBriefSave")) $("aiBriefSave").addEventListener("click", function () { saveBrief(); });
 		if ($("aiBriefReload")) $("aiBriefReload").addEventListener("click", function () {

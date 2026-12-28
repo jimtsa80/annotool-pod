@@ -65,6 +65,17 @@ t("admin JS uses AnnoAiBatchApi not local runner",
 	&& !/\/browse-file|\/browse-folder|json_path/.test(adminJs));
 t("admin brief update uses multipart json_file",
 	/json_file/.test(adminJs) && /brief\/update|updateBrief/.test(adminJs));
+t("index has optional presets_txt + exclusions UI",
+	/id="onlineAiBatchPresetsTxt"/.test(indexHtml)
+	&& /id="onlineAiBatchExclusions"/.test(indexHtml)
+	&& /id="onlineAiBatchExclusionManual"/.test(indexHtml));
+t("admin has optional presets_txt + exclusions UI",
+	/id="aiBatchPresetsTxt"/.test(adminHtml)
+	&& /id="aiBatchExclusions"/.test(adminHtml)
+	&& /id="aiBatchExclusionManual"/.test(adminHtml));
+t("batch JS wires presets_txt + excluded_labels",
+	/presets_txt/.test(batchJs) && /excluded_labels/.test(batchJs)
+	&& /presets_txt/.test(adminJs) && /excluded_labels/.test(adminJs));
 t("webannotool exposes AnnoAiApplyReviewDoc", /AnnoAiApplyReviewDoc/.test(webJs));
 t("serversync exposes base/token/families/loggedIn",
 	/base:\s*baseUrl/.test(serverJs) && /loggedIn:/.test(serverJs) && /families:/.test(serverJs));
@@ -106,6 +117,19 @@ w.fetch = async (url, init = {}) => {
 w.eval(apiSrc);
 const api = w.AnnoAiBatchApi.create(() => "http://pod.test", () => "tok");
 
+const SAMPLE_TXT = `-- Comment\n#ANZ\nLED Sign\nBoundary Rope\n#Nike\nShirt\nVisor\n`;
+const parsedTxt = w.AnnoAiBatchApi.parsePresetsTxt(SAMPLE_TXT);
+t("parsePresetsTxt counts brands+labels",
+	parsedTxt.brandCount === 2 && parsedTxt.labelCount === 4
+	&& parsedTxt.pairs.includes("ANZ|LED Sign") && parsedTxt.pairs.includes("Nike|Visor"));
+t("parsePresetsTxt ignores comments",
+	!parsedTxt.brands.some((b) => /Comment/i.test(b.name)));
+t("summarizePresets badge text",
+	w.AnnoAiBatchApi.summarizePresets(parsedTxt) === "2 brands · 4 labels");
+t("normalizeExcludedLabels trims+dedupes",
+	JSON.stringify(w.AnnoAiBatchApi.normalizeExcludedLabels([" ANZ ", "ANZ", "Nike|Shirt", ""])) ===
+	JSON.stringify(["ANZ", "Nike|Shirt"]));
+
 const st = await api.status();
 t("status fetch ok", st.enabled === true && st.max_files_per_request === 2);
 t("Authorization bearer set", calls[0].headers.Authorization === "Bearer tok");
@@ -137,6 +161,31 @@ const pipeline = await api.runJobPipeline({
 t("pipeline create+chunk+start", pipeline.job_id === "j1" && pipeline.status === "running");
 t("chunked uploads respect max 2", calls.filter((c) => /\/frames$/.test(c.path)).length === 2);
 t("progress callbacks fired", progress.length >= 2);
+const defaultCreate = calls.find((c) => c.method === "POST" && c.path === "/ai-batch/jobs");
+const defaultBody = JSON.parse(defaultCreate.body);
+t("default create omits presets_txt + excluded_labels",
+	defaultBody.presets_txt == null && defaultBody.excluded_labels == null);
+
+calls.length = 0;
+const pipeline2 = await api.runJobPipeline({
+	family: "RLWC",
+	cluster_name: "clusterB",
+	conf: 0.25,
+	presets_txt: SAMPLE_TXT,
+	excluded_labels: ["ANZ", "Nike|Shirt", ""],
+	files: blobFiles.slice(0, 1),
+	maxPerRequest: 2
+});
+t("pipeline with taxonomy ok", pipeline2.job_id === "j1");
+const taxCreate = calls.find((c) => c.method === "POST" && c.path === "/ai-batch/jobs");
+const taxBody = JSON.parse(taxCreate.body);
+t("create includes presets_txt raw text",
+	taxBody.presets_txt === SAMPLE_TXT && /#ANZ/.test(taxBody.presets_txt));
+t("create includes normalized excluded_labels",
+	Array.isArray(taxBody.excluded_labels)
+	&& taxBody.excluded_labels.length === 2
+	&& taxBody.excluded_labels[0] === "ANZ"
+	&& taxBody.excluded_labels[1] === "Nike|Shirt");
 
 try {
 	await api.request?.();

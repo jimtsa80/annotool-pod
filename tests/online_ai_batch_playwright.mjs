@@ -238,6 +238,8 @@ t("create job posted", createBodies.length === 1
 	&& createBodies[0].family === "RLWC"
 	&& createBodies[0].cluster_name === "demo_cluster"
 	&& createBodies[0].conf === 0.25);
+t("default create omits presets_txt + excluded_labels",
+	createBodies[0].presets_txt == null && createBodies[0].excluded_labels == null);
 t("frames uploaded in chunks", frameUploads.length >= 2 && frameUploads.every((u) => u.id === "job-1"));
 t("job started", startCalls.includes("job-1"));
 
@@ -324,6 +326,66 @@ t("polling stops when closed", await page.evaluate(() => {
 }));
 t("live Sync still intact after batch UI", (await page.locator("#liveSyncBtn").count()) === 1
 	&& (await page.locator("#liveSyncBtn").textContent()) === "Ζωντανά");
+
+// Optional taxonomy .txt + exclusions (anno-server 0.7.29)
+statusMode = "ok";
+const sampleTxt = Buffer.from("-- Comment\n#ANZ\nLED Sign\nBoundary Rope\n#Nike\nShirt\nVisor\n", "utf8");
+createBodies.length = 0;
+frameUploads.length = 0;
+startCalls.length = 0;
+await page.click("#onlineAiBatchBtn");
+await page.waitForFunction(() => window.AnnoOnlineAiBatch && window.AnnoOnlineAiBatch._isOpen());
+await page.setInputFiles("#onlineAiBatchPresetsTxt", {
+	name: "project.txt",
+	mimeType: "text/plain",
+	buffer: sampleTxt
+});
+await page.waitForFunction(() => {
+	const badge = document.getElementById("onlineAiBatchPresetsBadge");
+	return badge && !badge.hidden && /2 brands/.test(badge.textContent || "");
+});
+t("presets badge shows brand/label summary",
+	/2 brands · 4 labels/.test(await page.locator("#onlineAiBatchPresetsBadge").textContent()));
+await page.locator("#onlineAiBatchExclusions").evaluate((el) => { el.open = true; });
+await page.waitForFunction(() => !!document.querySelector('#onlineAiBatchExclusionsList input[data-excl="ANZ"]'));
+await page.check('#onlineAiBatchExclusionsList input[data-excl="ANZ"]');
+await page.check('#onlineAiBatchExclusionsList input[data-excl="Nike|Shirt"]');
+await page.fill("#onlineAiBatchExclusionManual", "Castore|Arm");
+await page.click("#onlineAiBatchExclusionAdd");
+await page.waitForFunction(() =>
+	!!document.querySelector('#onlineAiBatchExclusionTags [data-excl-tag="Castore|Arm"]'));
+await page.setInputFiles("#onlineAiBatchFrames", [
+	{ name: "tax-a.jpg", mimeType: "image/jpeg", buffer: tinyPng }
+]);
+await page.fill("#onlineAiBatchCluster", "tax_cluster");
+await page.selectOption("#onlineAiBatchFamily", "RLWC");
+await page.click("#onlineAiBatchRun");
+await page.waitForFunction(() => {
+	const msg = document.getElementById("onlineAiBatchMsg")?.textContent || "";
+	const tbl = document.getElementById("onlineAiBatchJobsTbl")?.textContent || "";
+	return /ξεκίνησε|job-/i.test(msg + tbl);
+}, null, { timeout: 10000 });
+for (let i = 0; i < 40 && createBodies.length < 1; i++) {
+	await new Promise((r) => setTimeout(r, 50));
+}
+t("taxonomy create includes presets_txt",
+	createBodies.length >= 1
+	&& typeof createBodies[0].presets_txt === "string"
+	&& /#ANZ/.test(createBodies[0].presets_txt)
+	&& /Boundary Rope/.test(createBodies[0].presets_txt));
+t("taxonomy create includes excluded_labels from checklist + manual",
+	createBodies.length >= 1
+	&& Array.isArray(createBodies[0].excluded_labels)
+	&& createBodies[0].excluded_labels.includes("ANZ")
+	&& createBodies[0].excluded_labels.includes("Nike|Shirt")
+	&& createBodies[0].excluded_labels.includes("Castore|Arm"));
+await page.click("#onlineAiBatchPresetsClear");
+await page.waitForFunction(() => {
+	const badge = document.getElementById("onlineAiBatchPresetsBadge");
+	return badge && badge.hidden;
+});
+t("clear presets removes badge", await page.locator("#onlineAiBatchPresetsBadge").isHidden());
+await page.screenshot({ path: path.join(artifacts, "online-ai-batch-taxonomy.png") });
 
 await browser.close();
 console.log("\n" + ok + " assertions passed");

@@ -254,3 +254,133 @@
 body.online-ai-batch-open #liveSync {
 	opacity: 0.55;
 }
+
+/* Optional taxonomy .txt + exclusions (anno-server >= 0.7.29) */
+.onlineAiBatchTaxonomyMeta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin: -4px 0 10px;
+	min-height: 0;
+}
+.onlineAiBatchTaxonomyBadge {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 9px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 700;
+	color: #e8eef2;
+	background: #0f171d;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.onlineAiBatchTaxonomyBadge[hidden],
+.onlineAiBatchGhostBtn[hidden] { display: none !important; }
+.onlineAiBatchGhostBtn,
+#onlineAiBatchExclusionAdd {
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid #3d4f5c;
+	border-radius: 4px;
+	background: #152028;
+	color: #e8eef2;
+	font-size: 12px;
+	font-weight: 650;
+	cursor: pointer;
+}
+.onlineAiBatchGhostBtn:hover,
+#onlineAiBatchExclusionAdd:hover {
+	background: #1c2a34;
+	border-color: #5a6f7e;
+}
+.onlineAiBatchExclusions {
+	margin: 0 0 12px;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 6px;
+	background: rgba(0, 0, 0, 0.14);
+	color: #e8eef2;
+}
+.onlineAiBatchExclusions > summary {
+	cursor: pointer;
+	padding: 8px 12px;
+	font-size: 12px;
+	font-weight: 700;
+	color: #f0d29a;
+	list-style: none;
+}
+.onlineAiBatchExclusions > summary::-webkit-details-marker { display: none; }
+.onlineAiBatchExclusions > summary::before {
+	content: "▸ ";
+	color: #d4a356;
+}
+.onlineAiBatchExclusions[open] > summary::before { content: "▾ "; }
+.onlineAiBatchExclusionsBody { padding: 0 12px 12px; }
+.onlineAiBatchExclusionsList {
+	max-height: 180px;
+	overflow: auto;
+	margin-bottom: 10px;
+}
+.onlineAiBatchExclBrand {
+	margin: 0 0 8px;
+	padding: 6px 8px;
+	border-radius: 4px;
+	background: rgba(15, 23, 29, 0.55);
+	border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.onlineAiBatchExclTps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+	margin: 6px 0 0 18px;
+}
+.onlineAiBatchCheck {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	font-size: 12px;
+	font-weight: 500;
+	color: #e8eef2;
+	cursor: pointer;
+}
+.onlineAiBatchCheck input { margin: 0; accent-color: #d4a356; }
+.onlineAiBatchManualExcl { margin-bottom: 8px !important; }
+.onlineAiBatchFieldRow {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	margin-top: 4px;
+}
+.onlineAiBatchFieldRow input[type="text"] { flex: 1 1 auto; min-width: 0; margin-top: 0 !important; }
+.onlineAiBatchExclusionTags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.onlineAiBatchExclusionTags[hidden] { display: none !important; }
+.onlineAiBatchExclTag {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 650;
+	color: #e8eef2;
+	background: #0f171d;
+	border: 1px solid rgba(212, 163, 86, 0.45);
+}
+.onlineAiBatchExclTag button {
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: rgba(255, 255, 255, 0.12);
+	color: #e8eef2;
+	font-size: 13px;
+	line-height: 1;
+	cursor: pointer;
+}
+.onlineAiBatchExclTag button:hover { background: rgba(210, 59, 46, 0.55); }

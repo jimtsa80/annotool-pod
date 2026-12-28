@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=14">
+<link rel="stylesheet" href="css/admin.css?v=15">
 </head>
 <body>
 <div class="admin-shell">
@@ -207,10 +207,31 @@
 					<label class="aiBatchField grow">pre_json (προαιρετικό — παρακάμπτει YOLO)
 						<input id="aiBatchPreJson" type="file" accept=".json,application/json">
 					</label>
+					<label class="aiBatchField grow">Αρχείο `.txt` project (brands &amp; touchpoints — προαιρετικό)
+						<span class="aiBatchFieldRow">
+							<input id="aiBatchPresetsTxt" type="file" accept=".txt,text/plain">
+							<button type="button" id="aiBatchPresetsClear" class="aiBatchGhostBtn" hidden>Καθαρισμός</button>
+						</span>
+						<span id="aiBatchPresetsBadge" class="aiBatchTaxonomyBadge" hidden></span>
+					</label>
 					<label class="aiBatchField">Confidence threshold
 						<input id="aiBatchConf" type="number" class="numInput" value="0.25" min="0" max="1" step="0.01">
 					</label>
 				</div>
+				<details class="aiBatchExclusions" id="aiBatchExclusions">
+					<summary>Εξαιρέσεις (προαιρετικό)</summary>
+					<div class="aiBatchExclusionsBody">
+						<p class="hint">Εξαίρεσε ολόκληρο Brand ή συγκεκριμένο Brand|Touchpoint για όλο το job. Μπορείς να επιλέξεις από το `.txt` ή να προσθέσεις χειροκίνητα.</p>
+						<div id="aiBatchExclusionsList" class="aiBatchExclusionsList"></div>
+						<label class="aiBatchField grow">Χειροκίνητα (Brand ή Brand|Touchpoint)
+							<span class="aiBatchFieldRow">
+								<input id="aiBatchExclusionManual" type="text" placeholder="π.χ. ANZ ή ANZ|LED Sign" autocomplete="off">
+								<button type="button" id="aiBatchExclusionAdd">Προσθήκη</button>
+							</span>
+						</label>
+						<div id="aiBatchExclusionTags" class="aiBatchExclusionTags"></div>
+					</div>
+				</details>
 				<div class="btnRow aiBatchActions">
 					<button type="button" id="aiBatchRun" class="btnPrimary">Εκτέλεση</button>
 					<button type="button" id="aiBatchCancel" class="danger" disabled>Ακύρωση</button>
@@ -421,8 +442,8 @@
 		<div id="cropModalMeta" class="cropModalMeta"></div>
 	</div>
 </div>
-<script src="js/ai-batch-api.js?v=1"></script>
+<script src="js/ai-batch-api.js?v=2"></script>
 <script src="js/admin.js?v=17"></script>
-<script src="js/admin-ai-batch.js?v=3"></script>
+<script src="js/admin-ai-batch.js?v=4"></script>
 </body>
 </html>
