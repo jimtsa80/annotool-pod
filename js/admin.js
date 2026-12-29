@@ -749,12 +749,25 @@
 		} catch (e) { return String(iso).slice(0, 10); }
 	}
 	var lastDiskInfo = null;
+	// Server versions before 0.7.31 do not return these fields.
+	// quota_known may legitimately be false on a new server, so test for presence.
+	function hasStorageQuota(d) {
+		return !!(d && d.disk && typeof d.disk.quota_known === "boolean");
+	}
+	function hasStorageSuggestions(d) {
+		return !!(hasStorageQuota(d) && d.suggestions && Array.isArray(d.suggestions.projects));
+	}
 	function updateLowSpaceBanner(d) {
 		var banner = $("#lowSpaceBanner");
 		if (!banner) return;
+		lastDiskInfo = d || null;
+		if (!hasStorageQuota(d)) {
+			banner.hidden = true;
+			banner.className = "lowSpaceBanner";
+			return;
+		}
 		var disk = (d && d.disk) || {};
 		var level = (d && d.low_space) || disk.low_space || "ok";
-		lastDiskInfo = d || lastDiskInfo;
 		if (level !== "warn" && level !== "critical") {
 			banner.hidden = true;
 			banner.className = "lowSpaceBanner";
@@ -792,6 +805,8 @@
 	function renderStorSuggestions() {
 		var card = $("#storSuggestCard");
 		if (!card) return;
+		card.hidden = !hasStorageSuggestions(storData);
+		if (card.hidden) return;
 		var info = currentSuggestedProjects();
 		var list = info.list, minDays = info.minDays, sug = info.sug;
 		var totalBytes = list.reduce(function (acc, p) { return acc + (p.est_reclaimable_bytes || 0); }, 0);
@@ -858,7 +873,15 @@
 			storData = d;
 			updateLowSpaceBanner(d);
 			var disk = d.disk || {}, used = disk.used || 0, total = disk.total || 1;
-			var pct = typeof disk.pct === "number" ? Math.min(100, Math.max(0, disk.pct)) : Math.min(100, Math.max(0, used / total * 100));
+			var pct;
+			if (!hasStorageQuota(d)) {
+				pct = Math.min(100, Math.max(0, used / total * 100));
+				$("#storDisk").innerHTML = "<p>Χρησιμοποιούνται <b>" + esc(fmtBytes(used)) + "</b> από " +
+					esc(fmtBytes(total)) + " · ελεύθερα " + esc(fmtBytes(disk.free)) +
+					" (" + esc(pct.toFixed(1)) + "%)</p>" +
+					'<div class="bar"><span' + (pct >= 80 ? ' class="warn legacy"' : "") + ' style="width:' + pct.toFixed(1) + '%"></span></div>';
+			} else {
+			pct = typeof disk.pct === "number" ? Math.min(100, Math.max(0, disk.pct)) : Math.min(100, Math.max(0, used / total * 100));
 			var level = d.low_space || disk.low_space || "ok";
 			var barCls = level === "critical" ? ' class="critical"' : (level === "warn" || pct >= 80 ? ' class="warn"' : "");
 			var metaParts = [quotaSourceLabel(disk.quota_source, disk.quota_known)];
@@ -869,6 +892,7 @@
 				" (" + esc(pct.toFixed(1)) + "%)</p>" +
 				'<div class="bar"><span' + barCls + ' style="width:' + pct.toFixed(1) + '%"></span></div>' +
 				'<p class="storMeta">' + esc(metaParts.join(" · ")) + "</p>";
+			}
 			var br = d.breakdown || {}, scanned = storScanned(), fast = "— (γρήγορη προβολή)";
 			var rows = [
 				{ k: "Εικόνες (blobs)", v: br.blobs, fast: !scanned },
@@ -1576,10 +1600,36 @@
 		storage: loadStorage
 	};
 	var tab = "users", jobsTimer = null, storagePollTimer = null;
-	function checkLowSpace() {
-		return api("GET", "/admin/storage").then(function (d) {
-			updateLowSpaceBanner(d);
-		}, function () {});
+	var storageBackgroundBusy = false;
+	function checkLowSpace(refreshStorageTab) {
+		// The current production server can take a long time to answer /admin/storage.
+		// Use the lightweight health endpoint so background checks do not load older servers.
+		if (storageBackgroundBusy) return Promise.resolve();
+		storageBackgroundBusy = true;
+		return fetch(base() + "/health", { cache: "no-store" }).then(function (r) {
+			if (!r.ok) throw new Error("health");
+			return r.json();
+		}).then(function (h) {
+			var v = String((h && h.version) || "").match(/^(\d+)\.(\d+)\.(\d+)/);
+			var n = v ? [Number(v[1]), Number(v[2]), Number(v[3])] : [0, 0, 0];
+			var supported = n[0] > 0 || n[1] > 7 || (n[1] === 7 && n[2] >= 31);
+			if (!supported) {
+				updateLowSpaceBanner(null);
+				var card = $("#storSuggestCard");
+				if (card) card.hidden = true;
+				return;
+			}
+			if (refreshStorageTab && tab === "storage") return loadStorage();
+			return api("GET", "/admin/storage").then(function (d) {
+				updateLowSpaceBanner(d);
+				if (tab !== "storage") {
+					var card = $("#storSuggestCard");
+					if (card && !hasStorageSuggestions(d)) card.hidden = true;
+				}
+			});
+		}).catch(function () {}).then(function () {
+			storageBackgroundBusy = false;
+		});
 	}
 	var IDLE_MS = 10 * 60 * 1000, lastActivity = Date.now(), quietOn = false;
 	function tabHidden() { return typeof document.hidden === "boolean" ? document.hidden : document.visibilityState === "hidden"; }
@@ -1660,8 +1710,7 @@
 			clearInterval(storagePollTimer);
 			storagePollTimer = setInterval(function () {
 				if (quiet()) return;
-				if (tab === "storage") loadStorage().catch(function () {});
-				else checkLowSpace();
+				checkLowSpace(true);
 			}, 5 * 60 * 1000);
 		}, function (e) { if (e.message !== "login") { $("#srv").textContent = "server μη διαθέσιμος: " + base(); showLogin(); } });
 	}

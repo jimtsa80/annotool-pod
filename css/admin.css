@@ -814,6 +814,8 @@ td .hint { font-size: 11px; }
 .storSuggestCard {
 	margin-bottom: 12px;
 }
+.storSuggestCard[hidden] { display: none; }
+.bar > span.warn.legacy { background: #b42318; }
 .storSuggestHead {
 	display: flex;
 	align-items: center;
