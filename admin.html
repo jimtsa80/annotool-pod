@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>annotool · admin</title>
-<link rel="stylesheet" href="css/admin.css?v=16">
+<link rel="stylesheet" href="css/admin.css?v=17">
 </head>
 <body>
 <div class="admin-shell">
@@ -43,6 +43,10 @@
 	</nav>
 
 	<main class="admin-main">
+		<div id="lowSpaceBanner" class="lowSpaceBanner" hidden role="alert">
+			<span id="lowSpaceText"></span>
+			<button type="button" id="lowSpaceGo" class="lowSpaceBtn">Προτάσεις καθαρισμού →</button>
+		</div>
 		<section data-pane="users" class="pane">
 			<div class="paneHead">
 				<div>
@@ -324,6 +328,27 @@
 				<button type="button" id="storReload">Ανανέωση</button>
 			</div>
 			<div id="storDisk" class="storDisk"></div>
+			<div id="storSuggestCard" class="panelBlock storSuggestCard">
+				<div class="storSuggestHead">
+					<h3>Προτάσεις καθαρισμού</h3>
+					<div class="storSuggestControls">
+						<label>Αδράνεια:
+							<select id="storIdleDays">
+								<option value="30" selected>&gt; 30 ημέρες</option>
+								<option value="60">&gt; 60 ημέρες</option>
+								<option value="90">&gt; 90 ημέρες</option>
+								<option value="0">Όλα με ανακτήσιμα</option>
+							</select>
+						</label>
+						<button type="button" id="storSelSuggested" class="btnPrimary">Επιλογή προτεινόμενων</button>
+					</div>
+				</div>
+				<p id="storSuggestSummary" class="storSuggestSummary"></p>
+				<div class="tableScroll shortScroll" data-scroll="storSuggest">
+					<table id="storSuggestTbl"></table>
+				</div>
+				<div id="storIdleFams" class="storIdleFams" hidden></div>
+			</div>
 			<div class="splitPanels storSplit">
 				<div class="panelBlock">
 					<h3>Κατανομή</h3>
@@ -453,7 +478,7 @@
 	</div>
 </div>
 <script src="js/ai-batch-api.js?v=4"></script>
-<script src="js/admin.js?v=17"></script>
+<script src="js/admin.js?v=18"></script>
 <script src="js/admin-ai-batch.js?v=6"></script>
 </body>
 </html>

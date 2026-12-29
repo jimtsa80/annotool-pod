@@ -769,7 +769,79 @@ td .hint { font-size: 11px; }
 	margin: 6px 0 10px;
 }
 .bar > span { display: block; height: 100%; background: #2f6f93; }
-.bar > span.warn { background: #b42318; }
+.bar > span.warn { background: var(--warn); }
+.bar > span.critical { background: #e03131; }
+.storMeta {
+	font-size: 12px;
+	color: var(--text-muted);
+	margin-top: 4px;
+}
+.lowSpaceBanner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 10px 14px;
+	margin-bottom: 14px;
+	border-radius: var(--radius);
+	font-size: 13.5px;
+	font-weight: 600;
+}
+.lowSpaceBanner[hidden] { display: none; }
+.lowSpaceBanner.warn {
+	background: rgba(240, 180, 41, 0.16);
+	border: 1px solid var(--warn);
+	color: #f5d48a;
+}
+.lowSpaceBanner.critical {
+	background: rgba(224, 49, 49, 0.18);
+	border: 1px solid #e03131;
+	color: #ff8787;
+}
+.lowSpaceBtn {
+	flex-shrink: 0;
+	padding: 5px 11px;
+	font-size: 12.5px;
+	font-weight: 600;
+	border-radius: 6px;
+	cursor: pointer;
+	background: rgba(255, 255, 255, 0.1);
+	color: inherit;
+	border: 1px solid currentColor;
+}
+.lowSpaceBtn:hover { background: rgba(255, 255, 255, 0.18); }
+.storSuggestCard {
+	margin-bottom: 12px;
+}
+.storSuggestHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+	margin-bottom: 6px;
+}
+.storSuggestHead h3 { margin: 0; }
+.storSuggestControls {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.storSuggestSummary {
+	margin: 4px 0 8px;
+	font-size: 13px;
+	color: var(--text-muted);
+}
+.storIdleFams {
+	margin-top: 8px;
+	padding-top: 8px;
+	border-top: 1px solid var(--border-soft);
+	font-size: 12.5px;
+	color: var(--text-muted);
+	line-height: 1.5;
+}
 .storDisk {
 	background: var(--bg-panel);
 	border: 1px solid var(--border-soft);
