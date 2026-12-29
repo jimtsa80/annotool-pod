@@ -1162,23 +1162,47 @@
 			(hasSessions ? ' Οι ενεργές ώρες χωρίς session heartbeats εκτιμώνται από τα timestamps.' : ' Τα metrics αποδοχής/ταχύτητας αφορούν μόνο τις νέες αποφάσεις.');
 	}
 
-	function ensureFamilyAndUserLists() {
-		var p1 = families.length ? Promise.resolve(families) : api("GET", "/admin/families").then(function (l) { families = l; return l; });
-		var p2 = users.length ? Promise.resolve(users) : api("GET", "/admin/users").then(function (l) { users = l; return l; });
+	function ensureFamilyAndUserLists(force) {
+		var p1 = (!force && families.length) ? Promise.resolve(families) : api("GET", "/admin/families").then(function (l) { families = l; return l; });
+		var p2 = (!force && users.length) ? Promise.resolve(users) : api("GET", "/admin/users").then(function (l) { users = l; return l; });
 		return Promise.all([p1, p2]);
+	}
+
+	function syncSelectOptions(sel, items, prev, fallback) {
+		var want = items.map(function (it) { return String(it.value); });
+		var have = [];
+		for (var i = 0; i < sel.options.length; i++) have.push(sel.options[i].value);
+		var same = want.length === have.length;
+		if (same) {
+			for (var j = 0; j < want.length; j++) {
+				if (want[j] !== have[j]) { same = false; break; }
+			}
+		}
+		if (!same) {
+			sel.innerHTML = items.map(function (it) {
+				return '<option value="' + esc(it.value) + '">' + esc(it.label) + '</option>';
+			}).join("");
+		}
+		var keep = false;
+		for (var k = 0; k < sel.options.length; k++) {
+			if (sel.options[k].value === prev) { keep = true; break; }
+		}
+		sel.value = keep ? prev : fallback;
 	}
 
 	function fmtPct(v) { return v == null ? "—" : (Number(v) * 100).toFixed(1) + "%"; }
 	function fmtNum1(v) { return v == null ? "—" : Number(v).toFixed(1); }
 
-	function loadCsi(forceRefresh) {
-		return ensureFamilyAndUserLists().then(function () {
+	function loadCsi(forceRefresh, refreshLists) {
+		return ensureFamilyAndUserLists(!!(forceRefresh || refreshLists)).then(function () {
 			var famSel = $("#csiFamily");
 			var prevFam = famSel.value;
-			if (!famSel.options.length || famSel.options.length !== families.length) {
-				famSel.innerHTML = families.map(function (f) { return '<option value="' + esc(f.name) + '">' + esc(f.name) + '</option>'; }).join("");
-				if (prevFam && families.some(function (f) { return f.name === prevFam; })) famSel.value = prevFam;
-			}
+			syncSelectOptions(
+				famSel,
+				families.map(function (f) { return { value: f.name, label: f.name }; }),
+				prevFam,
+				families.length ? families[0].name : ""
+			);
 			var fam = famSel.value;
 			if (!fam) {
 				$("#csiMsg").textContent = "Δεν υπάρχουν families.";
@@ -1305,20 +1329,26 @@
 		if (!rows.length) $("#auditDailyTbl").innerHTML += '<tr><td colspan="14" class="hint">Δεν υπάρχουν ημερήσιες εγγραφές.</td></tr>';
 	}
 
-	function loadAudit(forceRefresh) {
-		return ensureFamilyAndUserLists().then(function () {
+	function loadAudit(forceRefresh, refreshLists) {
+		return ensureFamilyAndUserLists(!!(forceRefresh || refreshLists)).then(function () {
 			var famSel = $("#auditFamily"), prevFam = famSel.value || "all";
-			if (famSel.options.length !== families.length + 1) {
-				famSel.innerHTML = '<option value="all">Όλα τα families</option>' +
-					families.map(function (f) { return '<option value="' + esc(f.name) + '">' + esc(f.name) + '</option>'; }).join("");
-				famSel.value = prevFam;
-			}
+			syncSelectOptions(
+				famSel,
+				[{ value: "all", label: "Όλα τα families" }].concat(
+					families.map(function (f) { return { value: f.name, label: f.name }; })
+				),
+				prevFam,
+				"all"
+			);
 			var uSel = $("#auditUser"), prevU = uSel.value || "";
-			if (uSel.options.length !== users.length + 1) {
-				uSel.innerHTML = '<option value="">Όλοι</option>' +
-					users.map(function (u) { return '<option value="' + esc(u.username) + '">' + esc(u.username) + '</option>'; }).join("");
-				uSel.value = prevU;
-			}
+			syncSelectOptions(
+				uSel,
+				[{ value: "", label: "Όλοι" }].concat(
+					users.map(function (u) { return { value: u.username, label: u.username }; })
+				),
+				prevU,
+				""
+			);
 			var fam = famSel.value || "all";
 			var proj = $("#auditProject").value || "";
 			var days = $("#auditDays").value || "30";
@@ -1418,8 +1448,8 @@
 		users: loadUsers,
 		families: function () { return loadUsers().then(loadFamilies); },
 		health: function () { return loadHealth(false); },
-		csi: function () { return loadCsi(false); },
-		audit: function () { return loadAudit(false); },
+		csi: function () { return loadCsi(false, true); },
+		audit: function () { return loadAudit(false, true); },
 		activity: loadActivity,
 		jobs: loadJobs,
 		"ai-batch": function () {
