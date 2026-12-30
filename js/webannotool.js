@@ -1272,10 +1272,12 @@ function annoAiChangeCount() {
 	return n;
 }
 
-function annoAiCollectChanges() {
+function annoAiCollectChanges(opts) {
 	var seen = {}, name, stem, i, j, anns, deleted, ann, from, to, key, label, keys, size, accepted;
 	var relabelMap = {}, deleteMap = {}, addedMap = {}, relabels = [], deletes = [], addeds = [], total = 0;
-	var addedPending = 0, acceptedSkipped = 0;
+	var addedPending = 0, acceptedSkipped = 0, includeAccepted;
+	opts = opts || {};
+	includeAccepted = !!opts.includeAccepted;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
 	if (!keys.length && typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
 		for (name in allAnnotations.images) {
@@ -1340,7 +1342,7 @@ function annoAiCollectChanges() {
 				if (!from || !to) continue;
 				addRelabel(name, from, to);
 			} else if (annoAiIsAddedAnn(ann)) {
-				if (accepted) {
+				if (accepted && !includeAccepted) {
 					acceptedSkipped++;
 					continue;
 				}
@@ -1838,8 +1840,17 @@ function annoAiRestoreDeletedOnFrame(name, labelFilter) {
 	return n;
 }
 
+function annoAiLabelAllowed(label, labelFilter, labelAllowList) {
+	if (labelAllowList) {
+		if (!labelAllowList.length) return false;
+		if (labelAllowList.indexOf(label) < 0) return false;
+	}
+	if (labelFilter != null && labelFilter !== "" && label !== labelFilter) return false;
+	return true;
+}
+
 function annoAiRemoveAddedOnFrame(name, labelFilter, opts) {
-	var entry, anns, keep, i, ann, label, n = 0, size, maxSize, outLabels, outAnns, skipAccepted;
+	var entry, anns, keep, i, ann, label, n = 0, size, maxSize, outLabels, outAnns, skipAccepted, labelAllowList;
 	entry = annoAiFrameEntry(name);
 	if (!entry || !entry.annotations) return 0;
 	opts = opts || {};
@@ -1847,6 +1858,7 @@ function annoAiRemoveAddedOnFrame(name, labelFilter, opts) {
 	if (!(maxSize > 0)) maxSize = null;
 	outLabels = opts.outRemovedLabels || null;
 	outAnns = opts.outRemovedAnns || null;
+	labelAllowList = opts.labelAllowList || null;
 	skipAccepted = !!opts.skipAccepted;
 	if (skipAccepted && annoAiIsFrameAccepted(name)) return 0;
 	anns = entry.annotations;
@@ -1858,7 +1870,7 @@ function annoAiRemoveAddedOnFrame(name, labelFilter, opts) {
 			continue;
 		}
 		label = annoAiLabelOf(ann) || "(χωρίς ετικέτα)";
-		if (labelFilter != null && label !== labelFilter) {
+		if (!annoAiLabelAllowed(label, labelFilter, labelAllowList)) {
 			keep.push(ann);
 			continue;
 		}
@@ -1894,10 +1906,11 @@ function annoAiUndoFrame(name) {
 
 function annoAiUndoAddedLabel(label, opts) {
 	var seen = {}, keys, i, name, stem, n = 0, touched = [], c;
-	var removedAnns = [], byFrame = {}, frameLabels, maxSize;
+	var removedAnns = [], byFrame = {}, frameLabels, maxSize, includeAccepted;
 	label = String(label || "").trim();
 	if (!label) return 0;
 	opts = opts || {};
+	includeAccepted = !!opts.includeAccepted;
 	maxSize = (opts.maxSize != null && opts.maxSize !== "") ? Number(opts.maxSize) : null;
 	if (!(maxSize > 0)) maxSize = null;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
@@ -1914,7 +1927,7 @@ function annoAiUndoAddedLabel(label, opts) {
 		frameLabels = {};
 		c = annoAiRemoveAddedOnFrame(name, label, {
 			maxSize: maxSize,
-			skipAccepted: true,
+			skipAccepted: !includeAccepted,
 			outRemovedLabels: frameLabels,
 			outRemovedAnns: removedAnns
 		});
@@ -1925,15 +1938,22 @@ function annoAiUndoAddedLabel(label, opts) {
 		}
 	}
 	if (n) {
-		_annoAiLastBulkRemoval = { items: removedAnns, byFrame: byFrame, kind: "added", label: label, maxSize: maxSize };
+		_annoAiLastBulkRemoval = {
+			items: removedAnns, byFrame: byFrame, kind: "added",
+			label: label, maxSize: maxSize, includeAccepted: includeAccepted
+		};
 		annoAiAfterUndo(touched, { removedAddedByFrame: byFrame });
 	}
 	return n;
 }
 
-/* Count pending (non-accepted) added boxes matching optional label + size filter. */
-function annoAiCountAddedPending(labelFilter, maxSize) {
+/* Count added boxes matching optional label / allow-list + size filter. */
+function annoAiCountAddedPending(labelFilter, maxSize, opts) {
 	var seen = {}, keys, i, j, name, stem, anns, ann, label, n = 0, size;
+	var includeAccepted, labelAllowList;
+	opts = opts || {};
+	includeAccepted = !!opts.includeAccepted;
+	labelAllowList = opts.labelAllowList || null;
 	maxSize = (maxSize != null && maxSize !== "") ? Number(maxSize) : null;
 	if (!(maxSize > 0)) maxSize = null;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
@@ -1947,13 +1967,13 @@ function annoAiCountAddedPending(labelFilter, maxSize) {
 		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
 		if (seen[stem]) continue;
 		seen[stem] = 1;
-		if (annoAiIsFrameAccepted(name)) continue;
+		if (!includeAccepted && annoAiIsFrameAccepted(name)) continue;
 		anns = annoAiFrameAnnotations(name);
 		for (j = 0; j < anns.length; j++) {
 			ann = anns[j];
 			if (!annoAiIsAddedAnn(ann)) continue;
 			label = annoAiLabelOf(ann) || "(χωρίς ετικέτα)";
-			if (labelFilter != null && labelFilter !== "" && label !== labelFilter) continue;
+			if (!annoAiLabelAllowed(label, labelFilter, labelAllowList)) continue;
 			if (maxSize != null) {
 				size = annoAiBoxSizePx(ann);
 				if (!(size > 0) || size >= maxSize) continue;
@@ -2048,8 +2068,9 @@ function annoAiUndoDeletedLabel(label) {
 
 function annoAiUndoAllChanges(opts) {
 	var seen = {}, keys, i, name, stem, n = 0, touched = [], c, cAdd;
-	var removedAnns = [], byFrame = {}, frameLabels, maxSize;
+	var removedAnns = [], byFrame = {}, frameLabels, maxSize, includeAccepted;
 	opts = opts || {};
+	includeAccepted = !!opts.includeAccepted;
 	maxSize = (opts.maxSize != null && opts.maxSize !== "") ? Number(opts.maxSize) : null;
 	if (!(maxSize > 0)) maxSize = null;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
@@ -2067,7 +2088,7 @@ function annoAiUndoAllChanges(opts) {
 		c = annoAiUndoRelabelsOnFrame(name) + annoAiRestoreDeletedOnFrame(name);
 		cAdd = annoAiRemoveAddedOnFrame(name, null, {
 			maxSize: maxSize,
-			skipAccepted: true,
+			skipAccepted: !includeAccepted,
 			outRemovedLabels: frameLabels,
 			outRemovedAnns: removedAnns
 		});
@@ -2080,18 +2101,23 @@ function annoAiUndoAllChanges(opts) {
 	}
 	if (n) {
 		if (removedAnns.length) {
-			_annoAiLastBulkRemoval = { items: removedAnns, byFrame: byFrame, kind: "all", maxSize: maxSize };
+			_annoAiLastBulkRemoval = {
+				items: removedAnns, byFrame: byFrame, kind: "all",
+				maxSize: maxSize, includeAccepted: includeAccepted
+			};
 		}
 		annoAiAfterUndo(touched, { removedAddedByFrame: byFrame });
 	}
 	return n;
 }
 
-/* Bulk-remove only Gemini-added boxes (optionally size-filtered), skipping accepted frames. */
+/* Bulk-remove only Gemini-added boxes (optionally size-filtered / label-scoped). */
 function annoAiUndoAllAdded(opts) {
 	var seen = {}, keys, i, name, stem, n = 0, touched = [], c;
-	var removedAnns = [], byFrame = {}, frameLabels, maxSize;
+	var removedAnns = [], byFrame = {}, frameLabels, maxSize, includeAccepted, labelAllowList;
 	opts = opts || {};
+	includeAccepted = !!opts.includeAccepted;
+	labelAllowList = opts.labelAllowList || null;
 	maxSize = (opts.maxSize != null && opts.maxSize !== "") ? Number(opts.maxSize) : null;
 	if (!(maxSize > 0)) maxSize = null;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
@@ -2108,7 +2134,8 @@ function annoAiUndoAllAdded(opts) {
 		frameLabels = {};
 		c = annoAiRemoveAddedOnFrame(name, null, {
 			maxSize: maxSize,
-			skipAccepted: true,
+			skipAccepted: !includeAccepted,
+			labelAllowList: labelAllowList,
 			outRemovedLabels: frameLabels,
 			outRemovedAnns: removedAnns
 		});
@@ -2119,7 +2146,11 @@ function annoAiUndoAllAdded(opts) {
 		}
 	}
 	if (n) {
-		_annoAiLastBulkRemoval = { items: removedAnns, byFrame: byFrame, kind: "added-all", maxSize: maxSize };
+		_annoAiLastBulkRemoval = {
+			items: removedAnns, byFrame: byFrame, kind: "added-all",
+			maxSize: maxSize, includeAccepted: includeAccepted,
+			labelAllowList: labelAllowList
+		};
 		annoAiAfterUndo(touched, { removedAddedByFrame: byFrame });
 	}
 	return n;
@@ -2129,7 +2160,8 @@ var _aiUndoModalState = {
 	search: "",
 	globalMaxSize: "",
 	pendingConfirm: null,
-	labelMaxSize: {}
+	labelMaxSize: {},
+	includeAccepted: false
 };
 
 function annoAiUndoModalSearchStop(ev) {
@@ -2348,9 +2380,13 @@ function ensureAiUndoModalEls() {
 		}
 	});
 	undoAllBtn.addEventListener("click", function () {
+		var includeAccepted = !!_aiUndoModalState.includeAccepted;
 		annoAiAskBulkConfirm({
 			kind: "all",
-			message: "Αναίρεση όλων των AI αλλαγών (relabel / delete / Gemini added, εκτός αποδεκτών καρέ για added);"
+			includeAccepted: includeAccepted,
+			message: includeAccepted
+				? "Αναίρεση όλων των AI αλλαγών (συμπεριλαμβανομένων αποδεκτών καρέ για Gemini added);"
+				: "Αναίρεση όλων των AI αλλαγών (relabel / delete / Gemini added, εκτός αποδεκτών καρέ για added);"
 		});
 	});
 	confirmNo.addEventListener("click", function () {
@@ -2360,14 +2396,22 @@ function ensureAiUndoModalEls() {
 		annoAiSyncLastBulkBtn();
 	});
 	confirmYes.addEventListener("click", function () {
-		var pend = _aiUndoModalState.pendingConfirm, n = 0, maxSize;
+		var pend = _aiUndoModalState.pendingConfirm, n = 0, maxSize, includeAccepted;
 		_aiUndoModalState.pendingConfirm = null;
 		confirmRow.hidden = true;
 		if (!pend) return;
 		maxSize = pend.maxSize;
-		if (pend.kind === "all") n = annoAiUndoAllChanges({ maxSize: maxSize });
-		else if (pend.kind === "added-all") n = annoAiUndoAllAdded({ maxSize: maxSize });
-		else if (pend.kind === "added-label") n = annoAiUndoAddedLabel(pend.label, { maxSize: maxSize });
+		includeAccepted = !!pend.includeAccepted;
+		if (pend.kind === "all") n = annoAiUndoAllChanges({ maxSize: maxSize, includeAccepted: includeAccepted });
+		else if (pend.kind === "added-all") {
+			n = annoAiUndoAllAdded({
+				maxSize: maxSize,
+				includeAccepted: includeAccepted,
+				labelAllowList: pend.labelAllowList || null
+			});
+		} else if (pend.kind === "added-label") {
+			n = annoAiUndoAddedLabel(pend.label, { maxSize: maxSize, includeAccepted: includeAccepted });
+		}
 		annoAiOpenUndoModal();
 		if (typeof Noty === "function") {
 			new Noty({ type: "success", theme: "mint", layout: "topRight", text: "αφαιρέθηκαν / αναιρέθηκαν: " + n, timeout: 1800 }).show();
@@ -2376,15 +2420,30 @@ function ensureAiUndoModalEls() {
 	return modal;
 }
 
+function annoAiVisibleAddedLabels() {
+	var body = document.getElementById("aiUndoModalBody");
+	var blocks, i, label, out = [];
+	if (!body) return out;
+	blocks = body.querySelectorAll(".ai-undo-added-block");
+	for (i = 0; i < blocks.length; i++) {
+		if (blocks[i].hidden) continue;
+		label = blocks[i].getAttribute("data-ai-search");
+		if (label) out.push(label);
+	}
+	return out;
+}
+
 function annoAiAskBulkConfirm(spec) {
 	var confirmRow = document.getElementById("aiUndoConfirmRow");
 	var undoAllBtn = document.getElementById("aiUndoAllBtn");
 	var msg = document.getElementById("aiUndoConfirmMsg");
-	var count;
+	var count, opts;
 	if (!spec) return;
 	_aiUndoModalState.pendingConfirm = spec;
 	if (spec.kind === "added-label" || spec.kind === "added-all") {
-		count = annoAiCountAddedPending(spec.kind === "added-label" ? spec.label : null, spec.maxSize);
+		opts = { includeAccepted: !!spec.includeAccepted };
+		if (spec.kind === "added-all" && spec.labelAllowList) opts.labelAllowList = spec.labelAllowList;
+		count = annoAiCountAddedPending(spec.kind === "added-label" ? spec.label : null, spec.maxSize, opts);
 		if (msg) {
 			msg.textContent = (spec.message || "Επιβεβαίωση αφαίρεσης") +
 				" Θα αφαιρεθούν " + count + (count === 1 ? " κουτί." : " κουτιά.");
@@ -2405,7 +2464,7 @@ function annoAiSyncLastBulkBtn() {
 function annoAiFilterUndoModalRows() {
 	var q = String(_aiUndoModalState.search || "").toLowerCase().trim();
 	var body = document.getElementById("aiUndoModalBody");
-	var rows, i, hay, show, section, any;
+	var rows, i, hay, show, section, any, el;
 	if (!body) return;
 	rows = body.querySelectorAll(".ai-undo-row, .ai-undo-added-block");
 	for (i = 0; i < rows.length; i++) {
@@ -2417,15 +2476,37 @@ function annoAiFilterUndoModalRows() {
 	section = body.querySelectorAll(".ai-undo-section");
 	for (i = 0; i < section.length; i++) {
 		any = false;
-		var el = section[i].nextElementSibling;
+		el = section[i].nextElementSibling;
 		while (el && !el.classList.contains("ai-undo-section")) {
-			if (!el.hidden && (el.classList.contains("ai-undo-row") || el.classList.contains("ai-undo-added-block") || el.classList.contains("ai-undo-size-global"))) {
+			if (!el.hidden && (el.classList.contains("ai-undo-row") || el.classList.contains("ai-undo-added-block") || el.classList.contains("ai-undo-size-global") || el.classList.contains("ai-undo-include-accepted"))) {
 				any = true;
 				break;
 			}
 			el = el.nextElementSibling;
 		}
 		section[i].hidden = !!(q && !any);
+	}
+	annoAiRefreshGlobalSizeUi();
+}
+
+function annoAiRefreshGlobalSizeUi() {
+	var globalInput = document.getElementById("aiUndoGlobalMaxSize");
+	var globalCount = document.getElementById("aiUndoGlobalSizeCount");
+	var globalBtn = document.getElementById("aiUndoGlobalFilterBtn");
+	var v, count, opts, q, labels;
+	if (!globalInput || !globalCount) return;
+	v = globalInput.value;
+	_aiUndoModalState.globalMaxSize = v;
+	opts = { includeAccepted: !!_aiUndoModalState.includeAccepted };
+	q = String(_aiUndoModalState.search || "").trim();
+	if (q) {
+		labels = annoAiVisibleAddedLabels();
+		opts.labelAllowList = labels;
+	}
+	count = annoAiCountAddedPending(null, v, opts);
+	globalCount.textContent = " → " + count + (count === 1 ? " κουτί" : " κουτιά");
+	if (globalBtn) {
+		globalBtn.disabled = !(v && Number(v) > 0 && count > 0);
 	}
 }
 
@@ -2444,14 +2525,15 @@ function annoAiRenderUndoModal() {
 	var data, i, row, left, btn, item, frameBtn, searchEl, block, meta, sizeRow, sizeInput, sizeCount, thumbs, thumbBtn;
 	var confirmRow = document.getElementById("aiUndoConfirmRow");
 	var undoAllBtn = document.getElementById("aiUndoAllBtn");
-	var globalSizeWrap, globalInput, globalCount, note;
+	var globalSizeWrap, globalInput, globalCount, note, includeWrap, includeCb, includeAccepted;
 	if (!body) return;
 	if (confirmRow) confirmRow.hidden = true;
 	if (undoAllBtn) undoAllBtn.hidden = false;
 	_aiUndoModalState.pendingConfirm = null;
 	searchEl = document.getElementById("aiUndoSearch");
 	if (searchEl && searchEl.value !== _aiUndoModalState.search) searchEl.value = _aiUndoModalState.search;
-	data = annoAiCollectChanges();
+	includeAccepted = !!_aiUndoModalState.includeAccepted;
+	data = annoAiCollectChanges({ includeAccepted: includeAccepted });
 	body.innerHTML = "";
 	if (typeof imName !== "undefined" && imName && annoAiFrameHasUndoable(imName)) {
 		row = document.createElement("div");
@@ -2537,15 +2619,34 @@ function annoAiRenderUndoModal() {
 			body.appendChild(row);
 		}
 	}
-	if (data.addeds && data.addeds.length) {
+	if ((data.addeds && data.addeds.length) || data.acceptedSkipped || includeAccepted) {
 		row = document.createElement("div");
 		row.className = "ai-undo-section";
 		row.textContent = "Gemini added";
 		body.appendChild(row);
-		if (data.acceptedSkipped) {
+		includeWrap = document.createElement("label");
+		includeWrap.className = "ai-undo-include-accepted";
+		includeWrap.setAttribute("data-ai-search", "καρέ ήδη δει αποδεκτά");
+		includeCb = document.createElement("input");
+		includeCb.type = "checkbox";
+		includeCb.id = "aiUndoIncludeAccepted";
+		includeCb.checked = includeAccepted;
+		includeCb.addEventListener("change", function () {
+			_aiUndoModalState.includeAccepted = !!includeCb.checked;
+			annoAiRenderUndoModal();
+		});
+		includeWrap.appendChild(includeCb);
+		includeWrap.appendChild(document.createTextNode(" και στα καρέ που έχω ήδη δει"));
+		body.appendChild(includeWrap);
+		if (!includeAccepted && data.acceptedSkipped) {
 			note = document.createElement("div");
 			note.className = "ai-undo-note";
 			note.textContent = "Παραλείπονται " + data.acceptedSkipped + " κουτιά σε καρέ που ήδη αποδέχτηκες (→ / Next).";
+			body.appendChild(note);
+		} else if (includeAccepted) {
+			note = document.createElement("div");
+			note.className = "ai-undo-note";
+			note.textContent = "Συμπεριλαμβάνονται και τα κουτιά σε καρέ με aiUserAccepted· χειροκίνητα επεξεργασμένα κουτιά μένουν ανέπαφα.";
 			body.appendChild(note);
 		}
 		globalSizeWrap = document.createElement("div");
@@ -2558,15 +2659,27 @@ function annoAiRenderUndoModal() {
 		globalSizeWrap.appendChild(globalCount);
 		btn = document.createElement("button");
 		btn.type = "button";
+		btn.id = "aiUndoGlobalFilterBtn";
 		btn.className = "ai-undo-action";
 		btn.textContent = "Αφαίρεση όλων (φίλτρο)";
+		btn.disabled = true;
 		btn.addEventListener("click", function () {
 			var v = document.getElementById("aiUndoGlobalMaxSize");
 			var maxSize = v && v.value ? Number(v.value) : null;
+			var q = String(_aiUndoModalState.search || "").trim();
+			var labels = q ? annoAiVisibleAddedLabels() : null;
+			var msg;
+			if (!(maxSize > 0)) return;
+			if (q && (!labels || !labels.length)) return;
+			msg = "Αφαίρεση Gemini added μικρότερα από " + maxSize + " px";
+			if (q) msg += " στα ορατά labels της αναζήτησης;";
+			else msg += " σε όλα τα labels;";
 			annoAiAskBulkConfirm({
 				kind: "added-all",
 				maxSize: maxSize,
-				message: maxSize ? ("Αφαίρεση Gemini added μικρότερα από " + maxSize + " px σε όλα τα labels;") : "Αφαίρεση όλων των Gemini added (εκτός αποδεκτών καρέ);"
+				includeAccepted: !!_aiUndoModalState.includeAccepted,
+				labelAllowList: labels,
+				message: msg
 			});
 		});
 		globalSizeWrap.appendChild(btn);
@@ -2576,13 +2689,8 @@ function annoAiRenderUndoModal() {
 			globalInput.value = _aiUndoModalState.globalMaxSize || "";
 			globalInput.addEventListener("keydown", annoAiUndoModalSearchStop, true);
 			globalInput.addEventListener("keyup", annoAiUndoModalSearchStop, true);
-			function refreshGlobalCount() {
-				var v = globalInput.value;
-				_aiUndoModalState.globalMaxSize = v;
-				globalCount.textContent = " → " + annoAiCountAddedPending(null, v) + " κουτιά";
-			}
-			globalInput.addEventListener("input", refreshGlobalCount);
-			refreshGlobalCount();
+			globalInput.addEventListener("input", annoAiRefreshGlobalSizeUi);
+			annoAiRefreshGlobalSizeUi();
 		}
 		for (i = 0; i < data.addeds.length; i++) {
 			item = data.addeds[i];
@@ -2611,6 +2719,7 @@ function annoAiRenderUndoModal() {
 						kind: "added-label",
 						label: label,
 						maxSize: maxSize,
+						includeAccepted: !!_aiUndoModalState.includeAccepted,
 						message: "Αφαίρεση Gemini added για «" + label + "»;"
 					});
 				});
@@ -2633,7 +2742,11 @@ function annoAiRenderUndoModal() {
 			(function (label, input, countEl) {
 				function refresh() {
 					_aiUndoModalState.labelMaxSize[label] = input.value;
-					countEl.textContent = " px → " + annoAiCountAddedPending(label, input.value || _aiUndoModalState.globalMaxSize) + " κουτιά";
+					countEl.textContent = " px → " + annoAiCountAddedPending(
+						label,
+						input.value || _aiUndoModalState.globalMaxSize,
+						{ includeAccepted: !!_aiUndoModalState.includeAccepted }
+					) + " κουτιά";
 				}
 				input.addEventListener("keydown", annoAiUndoModalSearchStop, true);
 				input.addEventListener("keyup", annoAiUndoModalSearchStop, true);
@@ -2686,7 +2799,7 @@ function annoAiRenderUndoModal() {
 			body.appendChild(block);
 		}
 	}
-	if (!data.total) {
+	if (!data.total && !data.acceptedSkipped) {
 		row = document.createElement("div");
 		row.className = "ai-undo-empty";
 		row.textContent = "Δεν υπάρχουν AI αλλαγές για αναίρεση.";
@@ -2701,7 +2814,8 @@ function annoAiRenderUndoModal() {
 
 function annoAiOpenUndoModal() {
 	var modal = ensureAiUndoModalEls();
-	var data = annoAiCollectChanges();
+	/* Probe with includeAccepted so accepted-only Gemini boxes can still open the modal (checkbox). */
+	var data = annoAiCollectChanges({ includeAccepted: true });
 	if (!data.total && !annoAiHasLastBulkRemoval()) {
 		annoAiCloseUndoModal();
 		syncAiReviewUi();

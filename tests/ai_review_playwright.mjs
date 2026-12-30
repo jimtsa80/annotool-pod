@@ -488,16 +488,69 @@ const modalUi = await page.evaluate(() => {
 	const modal = document.getElementById("aiUndoModal");
 	const search = document.getElementById("aiUndoSearch");
 	const size = document.getElementById("aiUndoGlobalMaxSize");
+	const include = document.getElementById("aiUndoIncludeAccepted");
+	const globalBtn = document.getElementById("aiUndoGlobalFilterBtn");
 	return {
 		open: !!(modal && !modal.hidden),
 		hasSearch: !!(search),
 		hasSize: !!(size),
+		hasInclude: !!(include),
+		includeOff: !!(include && !include.checked),
+		globalDisabledEmpty: !!(globalBtn && globalBtn.disabled),
 		hasThumbsToggle: !!document.querySelector(".ai-undo-thumbs-toggle"),
 		addedBlocks: document.querySelectorAll(".ai-undo-added-block").length
 	};
 });
 t("added: undo modal has search+size+samples", modalUi.open && modalUi.hasSearch && modalUi.hasSize && modalUi.hasThumbsToggle && modalUi.addedBlocks >= 1);
+t("added: undo modal include-accepted checkbox off by default", modalUi.hasInclude && modalUi.includeOff);
+t("added: global filter btn disabled when size empty", modalUi.globalDisabledEmpty);
 await page.screenshot({ path: path.join(artifacts, "ai-undo-modal-added.png") });
+
+// Accept one frame, then toggle includeAccepted and verify counts / bulk / undo
+await page.evaluate(() => {
+	document.getElementById("aiUndoModal").hidden = true;
+	window.__harnessLoadAdded();
+	annoAiMarkFrameAccepted("00001");
+});
+const includeFlow = await page.evaluate(() => {
+	const off = annoAiCountAddedPending(null);
+	const on = annoAiCountAddedPending(null, null, { includeAccepted: true });
+	const before = (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length;
+	const removed = annoAiUndoAddedLabel("ANZ|LED Sign", { includeAccepted: true });
+	const mid = (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length;
+	const restored = annoAiUndoLastBulkRemoval();
+	const after = (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length;
+	return { off, on, before, removed, mid, restored, after };
+});
+t("added: includeAccepted count rises for accepted frames",
+	includeFlow.off === 0 && includeFlow.on >= 1);
+t("added: includeAccepted bulk removes then undo restores",
+	includeFlow.before >= 1 && includeFlow.removed === 1
+	&& includeFlow.mid === includeFlow.before - 1
+	&& includeFlow.restored === 1 && includeFlow.after === includeFlow.before);
+
+// Global filter button: empty/zero disabled; with size + search scopes to visible labels
+await page.evaluate(() => {
+	window.__harnessLoadAdded();
+	if (typeof annoAiOpenUndoModal === "function") annoAiOpenUndoModal();
+});
+const globalBtnState = await page.evaluate(() => {
+	const size = document.getElementById("aiUndoGlobalMaxSize");
+	const btn = document.getElementById("aiUndoGlobalFilterBtn");
+	const search = document.getElementById("aiUndoSearch");
+	const emptyDisabled = !!(btn && btn.disabled);
+	size.value = "99999";
+	size.dispatchEvent(new Event("input", { bubbles: true }));
+	const withSizeEnabled = !!(btn && !btn.disabled);
+	const countText = String(document.getElementById("aiUndoGlobalSizeCount").textContent || "");
+	search.value = "___no_such_label___";
+	search.dispatchEvent(new Event("input", { bubbles: true }));
+	const searchZeroDisabled = !!(btn && btn.disabled);
+	return { emptyDisabled, withSizeEnabled, countText, searchZeroDisabled };
+});
+t("added: global filter enables with size and disables on zero/search miss",
+	globalBtnState.emptyDisabled && globalBtnState.withSizeEnabled
+	&& /κουτ/.test(globalBtnState.countText) && globalBtnState.searchZeroDisabled);
 
 await browser.close();
 console.log("\n" + ok + " playwright assertions passed");

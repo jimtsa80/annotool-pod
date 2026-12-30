@@ -39,21 +39,22 @@ t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v60", /webannotool\.js\?v=60/.test(html));
+t("webannotool cache bust v61", /webannotool\.js\?v=61/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v55", /modern\.css\?v=55/.test(html));
+t("modern.css cache bust v56", /modern\.css\?v=56/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
 t("keyboard cache bust v16", /keyboard\.js\?v=16/.test(html));
-t("shortcuts-modal cache bust v5", /shortcuts-modal\.js\?v=5/.test(html));
-t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")));
+t("shortcuts-modal cache bust v6", /shortcuts-modal\.js\?v=6/.test(html));
+t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")) && /και στα καρέ που έχω ήδη δει/.test(read("js/shortcuts-modal.js")));
 t("ai-batch assets cache bust", /ai-batch-api\.js\?v=4/.test(html) && /ai-batch\.js\?v=4/.test(html) && /ai-batch\.css\?v=4/.test(html));
 t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /AI_RELABEL_STROKE/.test(src) && /AI_DELETED_STROKE/.test(src) && /aiReview:\s*"added"|added:\s*1/.test(src));
 t("AI+ badge removed from overlay CSS", !/\.ai-box-added-badge/.test(css) && /\.ai-box-ghost/.test(css) && /\.ai-box-hover-ring/.test(css));
 t("added undo helpers present", /function annoAiRemoveOneAdded\(/.test(src) && /function annoAiFindAddedIndex\(/.test(src) && /function annoAiRemoveAddedOnFrame\(/.test(src));
 t("bulk added size/accept helpers present", /function annoAiBoxSizePx\(/.test(src) && /function annoAiIsFrameAccepted\(/.test(src) && /function annoAiCountAddedPending\(/.test(src) && /function annoAiUndoLastBulkRemoval\(/.test(src));
+t("includeAccepted helpers present", /includeAccepted/.test(src) && /aiUndoIncludeAccepted/.test(src) && /aiUndoGlobalFilterBtn/.test(src) && /annoAiVisibleAddedLabels/.test(src));
 t("missing label helper present", /function annoAiMissingLabel\(/.test(src) && /removedAddedLabels/.test(src));
-t("undo modal search/size/thumbs styles", /\.ai-undo-search/.test(css) && /\.ai-undo-size-input/.test(css) && /\.ai-undo-thumbs/.test(css) && /\.ai-undo-last-bulk/.test(css));
+t("undo modal search/size/thumbs styles", /\.ai-undo-search/.test(css) && /\.ai-undo-size-input/.test(css) && /\.ai-undo-thumbs/.test(css) && /\.ai-undo-last-bulk/.test(css) && /\.ai-undo-include-accepted/.test(css));
 t("aiUserAccepted marker persisted", /aiUserAccepted/.test(src) && /__aiAcceptLeave/.test(src));
 t("hover undo helpers present", /function annoAiHoverUndoTarget\(/.test(src) && /function annoAiUndoHoveredBox\(/.test(src) && /function annoAiPlaceUndoBtnOutside\(/.test(src));
 t("ai frame box list in index.html", /id="aiFrameBoxList"/.test(html));
@@ -893,6 +894,72 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	t("accepted: markFrameAccepted works", (() => {
 		annoAiMarkFrameAccepted("a1");
 		return annoAiIsFrameAccepted("a1") === true && accDoc.a1.aiUserAccepted === true;
+	})());
+
+	/* ---- includeAccepted: also touch aiUserAccepted frames ---- */
+	const incDoc = {
+		"b1": {
+			imageName: "b1",
+			aiStatus: "needs_review",
+			aiReason: "added",
+			annotations: [
+				{ brand: "Alpha", tpoint: "A", hits: 1, startPoint: [0, 0], diagPoint: [20, 20], aiReview: "added", aiSource: "gemini", confidence: null },
+				{ brand: "Beta", tpoint: "B", hits: 1, startPoint: [0, 0], diagPoint: [80, 80], aiReview: "added", aiSource: "gemini", confidence: null }
+			]
+		},
+		"b2": {
+			imageName: "b2",
+			aiStatus: "needs_review",
+			aiReason: "added",
+			aiUserAccepted: true,
+			annotations: [
+				{ brand: "Alpha", tpoint: "A", hits: 1, startPoint: [0, 0], diagPoint: [18, 18], aiReview: "added", aiSource: "gemini", confidence: null },
+				{ brand: "Beta", tpoint: "B", hits: 1, startPoint: [0, 0], diagPoint: [90, 90], aiReview: "added", aiSource: "gemini", confidence: null },
+				/* manually edited: no aiReview → must stay */
+				{ brand: "Gamma", tpoint: "G", hits: 1, startPoint: [5, 5], diagPoint: [25, 25] }
+			]
+		}
+	};
+	sandbox.imIndices = ["b1", "b2"];
+	sandbox.allAnnotations.images = incDoc;
+	annoAiClear();
+	annoAiIngestImages(incDoc);
+	t("includeAccepted: default count skips accepted", annoAiCountAddedPending(null) === 2);
+	t("includeAccepted: count with flag includes accepted", annoAiCountAddedPending(null, null, { includeAccepted: true }) === 4);
+	t("includeAccepted: size filter with flag", annoAiCountAddedPending(null, 50, { includeAccepted: true }) === 2); /* Alpha boxes only */
+	t("includeAccepted: collect with flag", (() => {
+		const c = annoAiCollectChanges({ includeAccepted: true });
+		return c.addedPending === 4 && c.acceptedSkipped === 0 && c.addeds.length === 2;
+	})());
+	t("includeAccepted: labelAllowList scopes count", annoAiCountAddedPending(null, null, {
+		includeAccepted: true, labelAllowList: ["Alpha|A"]
+	}) === 2);
+	t("includeAccepted: bulk label removes accepted too", (() => {
+		const n = annoAiUndoAddedLabel("Alpha|A", { includeAccepted: true });
+		return n === 2
+			&& !incDoc.b1.annotations.some((a) => a.brand === "Alpha" && a.aiReview === "added")
+			&& !incDoc.b2.annotations.some((a) => a.brand === "Alpha" && a.aiReview === "added")
+			&& incDoc.b2.annotations.some((a) => a.brand === "Gamma" && !a.aiReview);
+	})());
+	t("includeAccepted: undo last bulk restores accepted too", (() => {
+		const n = annoAiUndoLastBulkRemoval();
+		return n === 2
+			&& incDoc.b1.annotations.some((a) => a.brand === "Alpha" && a.aiReview === "added")
+			&& incDoc.b2.annotations.some((a) => a.brand === "Alpha" && a.aiReview === "added")
+			&& incDoc.b2.annotations.some((a) => a.brand === "Gamma");
+	})());
+	t("includeAccepted: all-added with allowList + size", (() => {
+		const n = annoAiUndoAllAdded({
+			includeAccepted: true,
+			maxSize: 50,
+			labelAllowList: ["Alpha|A"]
+		});
+		return n === 2
+			&& !incDoc.b1.annotations.some((a) => a.brand === "Alpha" && a.aiReview === "added")
+			&& !incDoc.b2.annotations.some((a) => a.brand === "Alpha" && a.aiReview === "added")
+			&& incDoc.b1.annotations.some((a) => a.brand === "Beta" && a.aiReview === "added")
+			&& incDoc.b2.annotations.some((a) => a.brand === "Beta" && a.aiReview === "added")
+			&& incDoc.b2.annotations.some((a) => a.brand === "Gamma");
 	})());
 }
 

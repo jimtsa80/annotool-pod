@@ -1114,6 +1114,25 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	line-height: 1.35;
 	color: #9bb0bd;
 }
+.ai-undo-include-accepted {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 0 8px;
+	font-size: 12px;
+	line-height: 1.35;
+	color: #c5d5df;
+	cursor: pointer;
+	user-select: none;
+}
+.ai-undo-include-accepted input {
+	margin: 0;
+	accent-color: #3dcdc1;
+}
+.ai-undo-action:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
 .ai-undo-row {
 	display: flex;
 	align-items: center;
