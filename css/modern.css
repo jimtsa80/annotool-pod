@@ -1157,6 +1157,20 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	border-bottom: 0;
 	padding-bottom: 4px;
 }
+.ai-undo-remove-all-added {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 2px 0 8px;
+}
+.ai-undo-remove-all-added .ai-undo-action {
+	white-space: normal;
+	height: auto;
+	min-height: 24px;
+	padding: 4px 10px;
+	line-height: 1.3;
+}
 .ai-undo-size-global,
 .ai-undo-size-row {
 	display: flex;

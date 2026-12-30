@@ -2478,7 +2478,7 @@ function annoAiFilterUndoModalRows() {
 		any = false;
 		el = section[i].nextElementSibling;
 		while (el && !el.classList.contains("ai-undo-section")) {
-			if (!el.hidden && (el.classList.contains("ai-undo-row") || el.classList.contains("ai-undo-added-block") || el.classList.contains("ai-undo-size-global") || el.classList.contains("ai-undo-include-accepted"))) {
+			if (!el.hidden && (el.classList.contains("ai-undo-row") || el.classList.contains("ai-undo-added-block") || el.classList.contains("ai-undo-size-global") || el.classList.contains("ai-undo-include-accepted") || el.classList.contains("ai-undo-remove-all-added"))) {
 				any = true;
 				break;
 			}
@@ -2489,12 +2489,32 @@ function annoAiFilterUndoModalRows() {
 	annoAiRefreshGlobalSizeUi();
 }
 
+function annoAiRefreshRemoveAllAddedUi() {
+	var btn = document.getElementById("aiUndoRemoveAllAddedBtn");
+	var count, opts, q, labels;
+	if (!btn) return;
+	opts = { includeAccepted: !!_aiUndoModalState.includeAccepted };
+	q = String(_aiUndoModalState.search || "").trim();
+	if (q) {
+		labels = annoAiVisibleAddedLabels();
+		opts.labelAllowList = labels;
+	}
+	count = annoAiCountAddedPending(null, null, opts);
+	btn.textContent = q
+		? ("Αφαίρεση όλων των AI added (" + count + ") · ορατά labels")
+		: ("Αφαίρεση όλων των AI added (" + count + ")");
+	btn.disabled = !(count > 0);
+}
+
 function annoAiRefreshGlobalSizeUi() {
 	var globalInput = document.getElementById("aiUndoGlobalMaxSize");
 	var globalCount = document.getElementById("aiUndoGlobalSizeCount");
 	var globalBtn = document.getElementById("aiUndoGlobalFilterBtn");
 	var v, count, opts, q, labels;
-	if (!globalInput || !globalCount) return;
+	if (!globalInput || !globalCount) {
+		annoAiRefreshRemoveAllAddedUi();
+		return;
+	}
 	v = globalInput.value;
 	_aiUndoModalState.globalMaxSize = v;
 	opts = { includeAccepted: !!_aiUndoModalState.includeAccepted };
@@ -2508,6 +2528,7 @@ function annoAiRefreshGlobalSizeUi() {
 	if (globalBtn) {
 		globalBtn.disabled = !(v && Number(v) > 0 && count > 0);
 	}
+	annoAiRefreshRemoveAllAddedUi();
 }
 
 function annoAiCloseUndoModal() {
@@ -2525,7 +2546,7 @@ function annoAiRenderUndoModal() {
 	var data, i, row, left, btn, item, frameBtn, searchEl, block, meta, sizeRow, sizeInput, sizeCount, thumbs, thumbBtn;
 	var confirmRow = document.getElementById("aiUndoConfirmRow");
 	var undoAllBtn = document.getElementById("aiUndoAllBtn");
-	var globalSizeWrap, globalInput, globalCount, note, includeWrap, includeCb, includeAccepted;
+	var globalSizeWrap, globalInput, globalCount, note, includeWrap, includeCb, includeAccepted, removeAllWrap;
 	if (!body) return;
 	if (confirmRow) confirmRow.hidden = true;
 	if (undoAllBtn) undoAllBtn.hidden = false;
@@ -2649,6 +2670,32 @@ function annoAiRenderUndoModal() {
 			note.textContent = "Συμπεριλαμβάνονται και τα κουτιά σε καρέ με aiUserAccepted· χειροκίνητα επεξεργασμένα κουτιά μένουν ανέπαφα.";
 			body.appendChild(note);
 		}
+		removeAllWrap = document.createElement("div");
+		removeAllWrap.className = "ai-undo-remove-all-added";
+		btn = document.createElement("button");
+		btn.type = "button";
+		btn.id = "aiUndoRemoveAllAddedBtn";
+		btn.className = "ai-undo-action";
+		btn.textContent = "Αφαίρεση όλων των AI added (0)";
+		btn.disabled = true;
+		btn.addEventListener("click", function () {
+			var q = String(_aiUndoModalState.search || "").trim();
+			var labels = q ? annoAiVisibleAddedLabels() : null;
+			var msg;
+			if (q && (!labels || !labels.length)) return;
+			msg = "Αφαίρεση όλων των AI added";
+			if (q) msg += " στα ορατά labels της αναζήτησης;";
+			else msg += " (ανεξαρτήτως μεγέθους);";
+			annoAiAskBulkConfirm({
+				kind: "added-all",
+				maxSize: null,
+				includeAccepted: !!_aiUndoModalState.includeAccepted,
+				labelAllowList: labels,
+				message: msg
+			});
+		});
+		removeAllWrap.appendChild(btn);
+		body.appendChild(removeAllWrap);
 		globalSizeWrap = document.createElement("div");
 		globalSizeWrap.className = "ai-undo-size-global";
 		globalSizeWrap.setAttribute("data-ai-search", "μικρότερα px όλα");

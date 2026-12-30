@@ -39,22 +39,23 @@ t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v61", /webannotool\.js\?v=61/.test(html));
+t("webannotool cache bust v62", /webannotool\.js\?v=62/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v56", /modern\.css\?v=56/.test(html));
+t("modern.css cache bust v57", /modern\.css\?v=57/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
 t("keyboard cache bust v16", /keyboard\.js\?v=16/.test(html));
-t("shortcuts-modal cache bust v6", /shortcuts-modal\.js\?v=6/.test(html));
-t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")) && /και στα καρέ που έχω ήδη δει/.test(read("js/shortcuts-modal.js")));
+t("shortcuts-modal cache bust v7", /shortcuts-modal\.js\?v=7/.test(html));
+t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")) && /και στα καρέ που έχω ήδη δει/.test(read("js/shortcuts-modal.js")) && /Αφαίρεση όλων των AI added/.test(read("js/shortcuts-modal.js")));
 t("ai-batch assets cache bust", /ai-batch-api\.js\?v=4/.test(html) && /ai-batch\.js\?v=4/.test(html) && /ai-batch\.css\?v=4/.test(html));
 t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /AI_RELABEL_STROKE/.test(src) && /AI_DELETED_STROKE/.test(src) && /aiReview:\s*"added"|added:\s*1/.test(src));
 t("AI+ badge removed from overlay CSS", !/\.ai-box-added-badge/.test(css) && /\.ai-box-ghost/.test(css) && /\.ai-box-hover-ring/.test(css));
 t("added undo helpers present", /function annoAiRemoveOneAdded\(/.test(src) && /function annoAiFindAddedIndex\(/.test(src) && /function annoAiRemoveAddedOnFrame\(/.test(src));
 t("bulk added size/accept helpers present", /function annoAiBoxSizePx\(/.test(src) && /function annoAiIsFrameAccepted\(/.test(src) && /function annoAiCountAddedPending\(/.test(src) && /function annoAiUndoLastBulkRemoval\(/.test(src));
 t("includeAccepted helpers present", /includeAccepted/.test(src) && /aiUndoIncludeAccepted/.test(src) && /aiUndoGlobalFilterBtn/.test(src) && /annoAiVisibleAddedLabels/.test(src));
+t("remove-all AI added button present", /aiUndoRemoveAllAddedBtn/.test(src) && /annoAiRefreshRemoveAllAddedUi/.test(src) && /Αφαίρεση όλων των AI added/.test(src) && /\.ai-undo-remove-all-added/.test(css));
 t("missing label helper present", /function annoAiMissingLabel\(/.test(src) && /removedAddedLabels/.test(src));
-t("undo modal search/size/thumbs styles", /\.ai-undo-search/.test(css) && /\.ai-undo-size-input/.test(css) && /\.ai-undo-thumbs/.test(css) && /\.ai-undo-last-bulk/.test(css) && /\.ai-undo-include-accepted/.test(css));
+t("undo modal search/size/thumbs styles", /\.ai-undo-search/.test(css) && /\.ai-undo-size-input/.test(css) && /\.ai-undo-thumbs/.test(css) && /\.ai-undo-last-bulk/.test(css) && /\.ai-undo-include-accepted/.test(css) && /\.ai-undo-remove-all-added/.test(css));
 t("aiUserAccepted marker persisted", /aiUserAccepted/.test(src) && /__aiAcceptLeave/.test(src));
 t("hover undo helpers present", /function annoAiHoverUndoTarget\(/.test(src) && /function annoAiUndoHoveredBox\(/.test(src) && /function annoAiPlaceUndoBtnOutside\(/.test(src));
 t("ai frame box list in index.html", /id="aiFrameBoxList"/.test(html));
@@ -960,6 +961,77 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 			&& incDoc.b1.annotations.some((a) => a.brand === "Beta" && a.aiReview === "added")
 			&& incDoc.b2.annotations.some((a) => a.brand === "Beta" && a.aiReview === "added")
 			&& incDoc.b2.annotations.some((a) => a.brand === "Gamma");
+	})());
+
+	/* ---- remove ALL AI added (no size filter), leave relabel/delete/manual alone ---- */
+	const allAddedDoc = {
+		"c1": {
+			imageName: "c1",
+			aiStatus: "needs_review",
+			aiReason: "missing: Alpha|A; missing: Beta|B; relabel #1 Old|Loc -> Keep|Loc; delete #1 (Gone|X)",
+			annotations: [
+				{ brand: "Alpha", tpoint: "A", hits: 1, startPoint: [0, 0], diagPoint: [20, 20], aiReview: "added", aiSource: "gemini", confidence: null },
+				{ brand: "Beta", tpoint: "B", hits: 1, startPoint: [0, 0], diagPoint: [200, 200], aiReview: "added", aiSource: "gemini", confidence: null },
+				{ brand: "Keep", tpoint: "Loc", hits: 1, startPoint: [1, 1], diagPoint: [5, 5], aiReview: "relabel", aiOriginalLabel: "Old|Loc" },
+				{ brand: "Yolo", tpoint: "Box", hits: 1, startPoint: [2, 2], diagPoint: [8, 8], aiReview: "ok" },
+				{ brand: "Manual", tpoint: "Edit", hits: 1, startPoint: [3, 3], diagPoint: [9, 9] }
+			],
+			aiDeleted: [
+				{ brand: "Gone", tpoint: "X", hits: 1, startPoint: [4, 4], diagPoint: [10, 10], aiReview: "deleted" }
+			]
+		},
+		"c2": {
+			imageName: "c2",
+			aiStatus: "needs_review",
+			aiReason: "missing: Alpha|A",
+			aiUserAccepted: true,
+			annotations: [
+				{ brand: "Alpha", tpoint: "A", hits: 1, startPoint: [0, 0], diagPoint: [30, 30], aiReview: "added", aiSource: "gemini", confidence: null }
+			]
+		}
+	};
+	sandbox.imIndices = ["c1", "c2"];
+	sandbox.allAnnotations.images = allAddedDoc;
+	annoAiClear();
+	annoAiIngestImages(allAddedDoc);
+	t("remove-all-added: default skips accepted", annoAiCountAddedPending(null) === 2);
+	t("remove-all-added: no size filter removes large+small", (() => {
+		const n = annoAiUndoAllAdded({ includeAccepted: false });
+		return n === 2
+			&& !allAddedDoc.c1.annotations.some((a) => a.aiReview === "added")
+			&& allAddedDoc.c2.annotations.some((a) => a.aiReview === "added")
+			&& allAddedDoc.c1.annotations.some((a) => a.aiReview === "relabel" && a.brand === "Keep")
+			&& allAddedDoc.c1.annotations.some((a) => a.aiReview === "ok" && a.brand === "Yolo")
+			&& allAddedDoc.c1.annotations.some((a) => a.brand === "Manual" && !a.aiReview)
+			&& Array.isArray(allAddedDoc.c1.aiDeleted) && allAddedDoc.c1.aiDeleted.length === 1;
+	})());
+	t("remove-all-added: missing cleanup + session undo", (() => {
+		const r = String(allAddedDoc.c1.aiReason || "");
+		const cleaned = !/missing:\s*Alpha\|A/.test(r) && !/missing:\s*Beta\|B/.test(r)
+			&& /relabel/.test(r) && /delete/.test(r)
+			&& allAddedDoc.c1.aiStatus === "needs_review";
+		const restored = annoAiUndoLastBulkRemoval();
+		return cleaned && restored === 2
+			&& allAddedDoc.c1.annotations.filter((a) => a.aiReview === "added").length === 2;
+	})());
+	t("remove-all-added: includeAccepted clears accepted too", (() => {
+		const n = annoAiUndoAllAdded({ includeAccepted: true });
+		return n === 3
+			&& !allAddedDoc.c1.annotations.some((a) => a.aiReview === "added")
+			&& !allAddedDoc.c2.annotations.some((a) => a.aiReview === "added")
+			&& allAddedDoc.c1.annotations.some((a) => a.brand === "Manual")
+			&& allAddedDoc.c1.annotations.some((a) => a.aiReview === "relabel");
+	})());
+	t("remove-all-added: labelAllowList scopes like search", (() => {
+		annoAiUndoLastBulkRemoval();
+		const n = annoAiUndoAllAdded({
+			includeAccepted: true,
+			labelAllowList: ["Alpha|A"]
+		});
+		return n === 2
+			&& !allAddedDoc.c1.annotations.some((a) => a.brand === "Alpha" && a.aiReview === "added")
+			&& !allAddedDoc.c2.annotations.some((a) => a.brand === "Alpha" && a.aiReview === "added")
+			&& allAddedDoc.c1.annotations.some((a) => a.brand === "Beta" && a.aiReview === "added");
 	})());
 }
 
