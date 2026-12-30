@@ -39,7 +39,7 @@ t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v63", /webannotool\.js\?v=63/.test(html));
+t("webannotool cache bust v64", /webannotool\.js\?v=64/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
 t("modern.css cache bust v58", /modern\.css\?v=58/.test(html));
@@ -76,10 +76,13 @@ t("storeAnnotationImg preserves aiStatus", /prevAi/.test(src) && /a\.aiStatus = 
 t("storeAnnotationImg preserves aiReview", /d\.aiReview\s*=\s*_ar/.test(src) && /annoAiNormalizeReview/.test(src));
 t("storeAnnotationImg preserves aiOriginalLabel", /d\.aiOriginalLabel\s*=/.test(src));
 t("storeAnnotationImg preserves aiDeleted", /prevDeleted/.test(src) && /a\.aiDeleted = prevDeleted/.test(src));
+t("storeAnnotationImg scales aiDeleted on resize", /annoAiScaleDeletedList\(prevDeleted/.test(src));
 t("loadAnnotationImg restores aiReview", /poly\.annotation\.aiReview\s*=\s*_rev/.test(src) && /applyAiReviewStyle\(poly\)/.test(src));
 t("loadAnnotationImg restores aiOriginalLabel", /poly\.annotation\.aiOriginalLabel\s*=/.test(src));
+t("loadAnnotationImg stamps aiStoreIndex", /aiStoreIndex:\s*b/.test(src));
+t("loadAnnotationImg rebuilds undo UI after boxes", /paintAiFrameBoxList\(\)/.test(src) && /function loadAnnotationImg\(/.test(src));
 t("mergeAnnotationPayload ingests ai", /annoAiIngestImages\(data\.images\)/.test(src));
-t("mergeAnnotationPayload keeps aiDeleted", /incomingDeleted/.test(src) && /aiDeleted = incomingDeleted/.test(src));
+t("mergeAnnotationPayload keeps aiDeleted", /incomingDeleted/.test(src) && /aiDeleted/.test(src) && /annoAiScaleDeletedIntoFrame|aiDeleted = incomingDeleted/.test(src));
 t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFilterEnabled/.test(src));
 t("hint localStorage key", /annotool\.aiReasonHint/.test(src));
 t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
@@ -88,8 +91,10 @@ t("bucket helper present", /function annoAiBucket\(/.test(src));
 t("undo helpers present", /function annoAiUndoFrame\(/.test(src) && /function annoAiUndoRelabelPair\(/.test(src) && /function annoAiUndoDeletedLabel\(/.test(src) && /function annoAiUndoAllChanges\(/.test(src));
 t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src) && /function annoAiRestoreOneDeleted\(/.test(src) && /function paintAiFrameBoxList\(/.test(src));
 t("per-box undo geometry helpers present", /function annoAiFindDeletedIndex\(/.test(src) && /function annoAiPlaceUndoBtnPos\(/.test(src) && /function annoAiPolyLiveGeom\(/.test(src) && /function annoAiPlaceUndoBtnOutside\(/.test(src));
+t("coord scale helpers present", /function annoAiScaleDeletedList\(/.test(src) && /function annoAiFrameDimScale\(/.test(src) && /function annoAiNeedleToStoredSpace\(/.test(src) && /function annoAiResolveStoreIndex\(/.test(src));
 t("canvas undo layer caches hover targets", /annoAiPushUndoTarget\(/.test(src) && /usedRelabel/.test(src) && /_aiUndoHover\.targets/.test(src));
 t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.startPoint\[0\]\s*\*\s*sx/.test(src));
+t("pan/zoom repaint hooks moveOrigin", /wrap\("moveOrigin"\)/.test(src));
 
 /* ---- AnnoAi helpers via vm ---- */
 {
@@ -308,7 +313,9 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 		annoAiMissingLabel, annoAiRebuildFrameMeta, annoAiReasonKind, annoAiUndoAllAdded,
 		annoAiRemember,
 		paintAiFrameBoxList, paintAiBoxUndoLayer, annoAiPlaceUndoBtnPos, annoAiPlaceUndoBtnOutside,
-		annoAiPolyLiveGeom, annoAiHoverUndoTarget, annoAiUndoHoveredBox, annoAiFrameDeleted, imageStem
+		annoAiPolyLiveGeom, annoAiHoverUndoTarget, annoAiUndoHoveredBox, annoAiFrameDeleted, imageStem,
+		annoAiScaleDeletedList, annoAiFrameDimScale, annoAiNeedleToStoredSpace, annoAiResolveStoreIndex,
+		annoAiDeletedBoardGeom
 	} = sandbox;
 	const aiUndoHover = sandbox._aiUndoHover;
 
@@ -668,6 +675,82 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	annoAiHoverUndoTarget("relabel", 0, false);
 	const hoverBtn = (documentStub._undoLayer && documentStub._undoLayer.children || []).find((b) => String(b.className || "").indexOf("ai-box-undo-btn") >= 0);
 	t("hover shows one canvas ↩", !!hoverBtn && hoverBtn.getAttribute("data-ai-undo") === "relabel" && /Shift\+Z/.test(hoverBtn.title));
+
+	/* ---- Coord-space mismatch: stored 1920×1080, board ~868×496, same-label added ---- */
+	const sxBoard = 868 / 1920, syBoard = 496 / 1080;
+	const mismatch = {
+		"mm1": {
+			imageName: "mm1",
+			width: 1920,
+			height: 1080,
+			aiStatus: "needs_review",
+			aiReason: "added #1 (Castore|Socks); added #2 (Castore|Socks); delete #1 (Hero|Board)",
+			annotations: [
+				{ brand: "Castore", tpoint: "Socks", hits: 1, startPoint: [700, 300], diagPoint: [800, 380], aiReview: "added", aiSource: "gemini" },
+				{ brand: "Castore", tpoint: "Socks", hits: 1, startPoint: [1500, 600], diagPoint: [1600, 680], aiReview: "added", aiSource: "gemini" }
+			],
+			aiDeleted: [
+				{ brand: "Hero", tpoint: "Board", hits: 1, startPoint: [1200, 700], diagPoint: [1300, 800], aiReview: "deleted" }
+			]
+		}
+	};
+	sandbox.imIndices = ["mm1"];
+	sandbox.allAnnotations.images = mismatch;
+	annoAiClear();
+	annoAiIngestImages(mismatch);
+	sandbox.imName = "mm1";
+	sandbox.imWidth = 868;
+	sandbox.imHeight = 496;
+	t("scale helpers board→stored", (() => {
+		const sc = annoAiFrameDimScale("mm1", false);
+		return Math.abs(sc.sx - 1920 / 868) < 1e-6 && Math.abs(sc.sy - 1080 / 496) < 1e-6;
+	})());
+	t("scale helpers stored→board", (() => {
+		const sc = annoAiFrameDimScale("mm1", true);
+		return Math.abs(sc.sx - sxBoard) < 1e-6 && Math.abs(sc.sy - syBoard) < 1e-6;
+	})());
+	t("scale deleted list into board space", (() => {
+		const scaled = annoAiScaleDeletedList(mismatch.mm1.aiDeleted, sxBoard, syBoard);
+		return scaled.length === 1
+			&& Math.abs(scaled[0].startPoint[0] - 1200 * sxBoard) < 1e-6
+			&& Math.abs(scaled[0].diagPoint[1] - 800 * syBoard) < 1e-6;
+	})());
+	t("needle to stored space converts board coords", (() => {
+		const boardNeedle = {
+			brand: "Castore", tpoint: "Socks",
+			startPoint: [700 * sxBoard, 300 * syBoard],
+			diagPoint: [800 * sxBoard, 380 * syBoard]
+		};
+		const stored = annoAiNeedleToStoredSpace(boardNeedle, "mm1");
+		return Math.abs(stored.startPoint[0] - 700) < 0.75 && Math.abs(stored.diagPoint[0] - 800) < 0.75;
+	})());
+	sandbox.brd = { objects: {}, objectsList: [], renderer: true };
+	sandbox.getPolyStartDiag = function (poly) {
+		const parents = poly.getParents();
+		const a = sandbox.brd.objects[parents[0]];
+		const c = sandbox.brd.objects[parents[2]];
+		return { start: [a.X(), a.Y()], diag: [c.X(), c.Y()] };
+	};
+	const boardAnns = mismatch.mm1.annotations.map((a, i) => ({
+		...a,
+		startPoint: [a.startPoint[0] * sxBoard, a.startPoint[1] * syBoard],
+		diagPoint: [a.diagPoint[0] * sxBoard, a.diagPoint[1] * syBoard],
+		aiStoreIndex: i
+	}));
+	sandbox.brd.objectsList = boardAnns.map((a) => mockPolyForUndo(a, a.startPoint, a.diagPoint));
+	documentStub._undoLayer = null;
+	paintAiBoxUndoLayer();
+	t("mismatch: two same-label added targets (not collapsed)", aiUndoHover.targets.filter((t) => t.kind === "added").map((t) => t.index).sort().join(",") === "0,1");
+	t("mismatch: deleted ghost present and on-board", (() => {
+		const del = aiUndoHover.targets.filter((t) => t.kind === "deleted");
+		if (del.length !== 1) return false;
+		return del[0].x >= 0 && del[0].y >= 0 && del[0].x + del[0].w <= 900 && del[0].y + del[0].h <= 700;
+	})());
+	t("resolveStoreIndex prefers stamped index", annoAiResolveStoreIndex("mm1", boardAnns[1], "added") === 1);
+	t("deleted board geom scales", (() => {
+		const g = annoAiDeletedBoardGeom(mismatch.mm1.aiDeleted[0], "mm1");
+		return g && Math.abs(g.startPoint[0] - 1200 * sxBoard) < 1e-6;
+	})());
 
 	/* ---- Undo AI: relabels + aiDeleted ---- */
 	const undoData = {
