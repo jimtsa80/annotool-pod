@@ -162,7 +162,8 @@ function paintMockBoxes(anns) {
 			aiReview: a.aiReview,
 			aiOriginalLabel: a.aiOriginalLabel,
 			startPoint: a.startPoint ? a.startPoint.slice() : undefined,
-			diagPoint: a.diagPoint ? a.diagPoint.slice() : undefined
+			diagPoint: a.diagPoint ? a.diagPoint.slice() : undefined,
+			aiStoreIndex: i
 		}, a.startPoint, a.diagPoint);
 		if (a.aiSource) poly.annotation.aiSource = a.aiSource;
 		if (a.aiReason) poly.annotation.aiReason = a.aiReason;

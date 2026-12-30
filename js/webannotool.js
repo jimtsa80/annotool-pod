@@ -1241,6 +1241,98 @@ function annoAiCloneDeletedList(list) {
 	return out;
 }
 
+/* Scale a deleted-box list between frame coordinate spaces (e.g. 1920→board). */
+function annoAiScaleDeletedList(list, sx, sy) {
+	var out = [], i, n, item;
+	sx = Number(sx);
+	sy = Number(sy);
+	if (!(isFinite(sx) && isFinite(sy)) || (sx === 1 && sy === 1)) {
+		return annoAiCloneDeletedList(list);
+	}
+	if (!list || !list.length) return out;
+	for (i = 0; i < list.length; i++) {
+		item = list[i];
+		n = annoAiNormalizeDeleted(item);
+		if (!n) continue;
+		n.startPoint = [n.startPoint[0] * sx, n.startPoint[1] * sy];
+		n.diagPoint = [n.diagPoint[0] * sx, n.diagPoint[1] * sy];
+		out.push(n);
+	}
+	return out;
+}
+
+function annoAiScalePoint(pt, sx, sy) {
+	if (!pt || pt.length < 2) return null;
+	return [Number(pt[0]) * sx, Number(pt[1]) * sy];
+}
+
+/* Convert between stored frame coords and current board (imWidth/imHeight) space.
+   toBoard=true → stored→board; false → board→stored. */
+function annoAiFrameDimScale(name, toBoard) {
+	var entry, sw, sh, bw, bh;
+	entry = annoAiFrameEntry(name);
+	sw = entry && entry.width > 0 ? Number(entry.width) : 0;
+	sh = entry && entry.height > 0 ? Number(entry.height) : 0;
+	bw = (typeof imWidth === "number" && imWidth > 0) ? imWidth : 0;
+	bh = (typeof imHeight === "number" && imHeight > 0) ? imHeight : 0;
+	if (!(sw > 0 && sh > 0 && bw > 0 && bh > 0)) return { sx: 1, sy: 1 };
+	if (Math.abs(sw - bw) < 1e-6 && Math.abs(sh - bh) < 1e-6) return { sx: 1, sy: 1 };
+	if (toBoard) return { sx: bw / sw, sy: bh / sh };
+	return { sx: sw / bw, sy: sh / bh };
+}
+
+function annoAiNeedleToStoredSpace(needle, name) {
+	var sc, out;
+	if (!needle) return needle;
+	sc = annoAiFrameDimScale(name, false);
+	if (sc.sx === 1 && sc.sy === 1) return needle;
+	out = {
+		brand: needle.brand,
+		tpoint: needle.tpoint,
+		aiOriginalLabel: needle.aiOriginalLabel,
+		aiReview: needle.aiReview
+	};
+	if (needle.startPoint) out.startPoint = annoAiScalePoint(needle.startPoint, sc.sx, sc.sy);
+	if (needle.diagPoint) out.diagPoint = annoAiScalePoint(needle.diagPoint, sc.sx, sc.sy);
+	return out;
+}
+
+function annoAiDeletedBoardGeom(item, name) {
+	var sc, sp, dp;
+	if (!item) return null;
+	sc = annoAiFrameDimScale(name, true);
+	sp = item.startPoint;
+	dp = item.diagPoint;
+	if (sc.sx !== 1 || sc.sy !== 1) {
+		sp = annoAiScalePoint(sp, sc.sx, sc.sy);
+		dp = annoAiScalePoint(dp, sc.sx, sc.sy);
+	}
+	if (!sp || !dp) return null;
+	return { startPoint: sp, diagPoint: dp };
+}
+
+/* Prefer the index stamped at load/store when it still points at a matching ann. */
+function annoAiResolveStoreIndex(name, ann, kind) {
+	var idx, anns, stored;
+	if (!ann || typeof ann.aiStoreIndex !== "number") return -1;
+	idx = ann.aiStoreIndex;
+	anns = annoAiFrameAnnotations(name);
+	if (!(idx >= 0) || idx >= anns.length) return -1;
+	stored = anns[idx];
+	if (!stored) return -1;
+	if (kind === "relabel") {
+		if (!annoAiIsRelabelAnn(stored)) return -1;
+		if (annoAiLabelOf(stored) !== annoAiLabelOf(ann)) return -1;
+		if (String(stored.aiOriginalLabel || "").trim() !== String(ann.aiOriginalLabel || "").trim()) return -1;
+	} else if (kind === "added") {
+		if (!annoAiIsAddedAnn(stored)) return -1;
+		if (annoAiLabelOf(stored) !== annoAiLabelOf(ann)) return -1;
+	} else {
+		return -1;
+	}
+	return idx;
+}
+
 function annoAiFrameEntry(name) {
 	var images, entry;
 	if (!name) return null;
@@ -1662,22 +1754,25 @@ function annoAiUndoBoardAdded(polyOrAnn) {
 	if (!annoAiIsAddedAnn(ann)) return 0;
 	name = (typeof imName !== "undefined") ? imName : "";
 	if (!name) return 0;
-	geom = {
-		brand: ann.brand,
-		tpoint: ann.tpoint
-	};
-	if (polyOrAnn && typeof getPolyStartDiag === "function" && polyOrAnn.getParents) {
-		try {
-			var sd = getPolyStartDiag(polyOrAnn);
-			if (sd && sd.start && sd.diag) {
-				geom.startPoint = sd.start.slice();
-				geom.diagPoint = sd.diag.slice();
-			}
-		} catch (e) {}
+	idx = annoAiResolveStoreIndex(name, ann, "added");
+	if (idx < 0) {
+		geom = {
+			brand: ann.brand,
+			tpoint: ann.tpoint
+		};
+		if (polyOrAnn && typeof getPolyStartDiag === "function" && polyOrAnn.getParents) {
+			try {
+				var sd = getPolyStartDiag(polyOrAnn);
+				if (sd && sd.start && sd.diag) {
+					geom.startPoint = sd.start.slice();
+					geom.diagPoint = sd.diag.slice();
+				}
+			} catch (e) {}
+		}
+		if (!geom.startPoint && ann.startPoint) geom.startPoint = ann.startPoint;
+		if (!geom.diagPoint && ann.diagPoint) geom.diagPoint = ann.diagPoint;
+		idx = annoAiFindAddedIndex(name, annoAiNeedleToStoredSpace(geom, name));
 	}
-	if (!geom.startPoint && ann.startPoint) geom.startPoint = ann.startPoint;
-	if (!geom.diagPoint && ann.diagPoint) geom.diagPoint = ann.diagPoint;
-	idx = annoAiFindAddedIndex(name, geom);
 	if (idx < 0) return 0;
 	return annoAiRemoveOneAdded(name, idx);
 }
@@ -1711,23 +1806,26 @@ function annoAiUndoBoardRelabel(polyOrAnn) {
 	if (!annoAiIsRelabelAnn(ann)) return 0;
 	name = (typeof imName !== "undefined") ? imName : "";
 	if (!name) return 0;
-	geom = {
-		aiOriginalLabel: ann.aiOriginalLabel,
-		brand: ann.brand,
-		tpoint: ann.tpoint
-	};
-	if (polyOrAnn && typeof getPolyStartDiag === "function" && polyOrAnn.getParents) {
-		try {
-			var sd = getPolyStartDiag(polyOrAnn);
-			if (sd && sd.start && sd.diag) {
-				geom.startPoint = sd.start.slice();
-				geom.diagPoint = sd.diag.slice();
-			}
-		} catch (e) {}
+	idx = annoAiResolveStoreIndex(name, ann, "relabel");
+	if (idx < 0) {
+		geom = {
+			aiOriginalLabel: ann.aiOriginalLabel,
+			brand: ann.brand,
+			tpoint: ann.tpoint
+		};
+		if (polyOrAnn && typeof getPolyStartDiag === "function" && polyOrAnn.getParents) {
+			try {
+				var sd = getPolyStartDiag(polyOrAnn);
+				if (sd && sd.start && sd.diag) {
+					geom.startPoint = sd.start.slice();
+					geom.diagPoint = sd.diag.slice();
+				}
+			} catch (e) {}
+		}
+		if (!geom.startPoint && ann.startPoint) geom.startPoint = ann.startPoint;
+		if (!geom.diagPoint && ann.diagPoint) geom.diagPoint = ann.diagPoint;
+		idx = annoAiFindRelabelIndex(name, annoAiNeedleToStoredSpace(geom, name));
 	}
-	if (!geom.startPoint && ann.startPoint) geom.startPoint = ann.startPoint;
-	if (!geom.diagPoint && ann.diagPoint) geom.diagPoint = ann.diagPoint;
-	idx = annoAiFindRelabelIndex(name, geom);
 	if (idx < 0) return 0;
 	return annoAiUndoOneBoxRelabel(name, idx);
 }
@@ -2957,9 +3055,10 @@ function ensureAiBoxUndoLayerRepaintHook() {
 			return r;
 		};
 	};
-	/* Keep ↩ badges aligned after zoom / pan (bounding-box changes). */
+	/* Keep ↩ badges aligned after zoom / pan (bounding-box / origin changes). */
 	wrap("applyZoom");
 	wrap("setBoundingBox");
+	wrap("moveOrigin");
 }
 
 function annoAiUserRectToPixels(startPoint, diagPoint) {
@@ -3198,17 +3297,64 @@ function annoAiUpdateHoverRing(target) {
 	ring.style.height = Math.max(1, Math.round(target.h)) + "px";
 }
 
+function annoAiSnapshotUndoNeedle(kind, index, name) {
+	var ann, item, sc, needle;
+	index = Number(index);
+	if (!(index >= 0) || !name) return null;
+	sc = annoAiFrameDimScale(name, true);
+	if (kind === "deleted") {
+		item = annoAiFrameDeleted(name)[index];
+		if (!item) return null;
+		needle = {
+			brand: item.brand,
+			tpoint: item.tpoint
+		};
+		if (item.startPoint && item.diagPoint) {
+			needle.startPoint = annoAiScalePoint(item.startPoint, sc.sx, sc.sy) || item.startPoint.slice();
+			needle.diagPoint = annoAiScalePoint(item.diagPoint, sc.sx, sc.sy) || item.diagPoint.slice();
+		}
+		return needle;
+	}
+	ann = annoAiFrameAnnotations(name)[index];
+	if (!ann) return null;
+	needle = {
+		brand: ann.brand,
+		tpoint: ann.tpoint,
+		aiOriginalLabel: ann.aiOriginalLabel,
+		aiReview: ann.aiReview
+	};
+	if (ann.startPoint && ann.diagPoint) {
+		needle.startPoint = annoAiScalePoint(ann.startPoint, sc.sx, sc.sy) || ann.startPoint.slice();
+		needle.diagPoint = annoAiScalePoint(ann.diagPoint, sc.sx, sc.sy) || ann.diagPoint.slice();
+	}
+	return needle;
+}
+
 function annoAiRunUndoForTarget(target) {
-	var n = 0, msg = "δεν αναιρέθηκε";
+	var n = 0, msg = "δεν αναιρέθηκε", name, needle, idx;
 	if (!target || typeof imName === "undefined" || !imName) return 0;
+	name = imName;
+	/* Snapshot identity in board space, then flush unsaved manual edits so
+	   annoAiReloadCurrentFrameIf does not discard them. Re-resolve index after store. */
+	needle = annoAiSnapshotUndoNeedle(target.kind, target.index, name);
+	if (typeof storeAnnotationImg === "function") {
+		try { storeAnnotationImg(); } catch (e) {}
+	}
+	idx = Number(target.index);
+	if (needle) {
+		if (target.kind === "relabel") idx = annoAiFindRelabelIndex(name, needle);
+		else if (target.kind === "added") idx = annoAiFindAddedIndex(name, needle);
+		else if (target.kind === "deleted") idx = annoAiFindDeletedIndex(name, needle);
+	}
+	if (!(idx >= 0)) return 0;
 	if (target.kind === "relabel") {
-		n = annoAiUndoOneBoxRelabel(imName, target.index);
+		n = annoAiUndoOneBoxRelabel(name, idx);
 		msg = n ? "αναιρέθηκε 1 relabel" : "δεν αναιρέθηκε";
 	} else if (target.kind === "added") {
-		n = annoAiRemoveOneAdded(imName, target.index);
+		n = annoAiRemoveOneAdded(name, idx);
 		msg = n ? "αφαιρέθηκε 1 Gemini box" : "δεν αφαιρέθηκε";
 	} else if (target.kind === "deleted") {
-		n = annoAiRestoreOneDeleted(imName, target.index);
+		n = annoAiRestoreOneDeleted(name, idx);
 		msg = n ? "επαναφέρθηκε 1 κουτί" : "δεν επαναφέρθηκε";
 	}
 	if (typeof Noty === "function") {
@@ -3444,7 +3590,8 @@ function paintAiBoxUndoLayer() {
 			liveNeedle.startPoint = ann.startPoint;
 			liveNeedle.diagPoint = ann.diagPoint;
 		}
-		idx = annoAiFindRelabelIndex(name, liveNeedle);
+		idx = annoAiResolveStoreIndex(name, ann, "relabel");
+		if (idx < 0) idx = annoAiFindRelabelIndex(name, annoAiNeedleToStoredSpace(liveNeedle, name));
 		if (idx < 0 || usedRelabel[idx]) continue;
 		usedRelabel[idx] = 1;
 		b = annoAiPolyPixelBounds(poly);
@@ -3474,7 +3621,8 @@ function paintAiBoxUndoLayer() {
 			liveNeedle.startPoint = ann.startPoint;
 			liveNeedle.diagPoint = ann.diagPoint;
 		}
-		idx = annoAiFindAddedIndex(name, liveNeedle);
+		idx = annoAiResolveStoreIndex(name, ann, "added");
+		if (idx < 0) idx = annoAiFindAddedIndex(name, annoAiNeedleToStoredSpace(liveNeedle, name));
 		if (idx < 0 || usedAdded[idx]) continue;
 		usedAdded[idx] = 1;
 		b = annoAiPolyPixelBounds(poly);
@@ -3486,11 +3634,13 @@ function paintAiBoxUndoLayer() {
 			: ("Αφαίρεση Gemini box: " + (annoAiLabelOf(ann) || ""));
 		annoAiPushUndoTarget(_aiUndoHover.targets, "added", idx, b, title);
 	}
-	/* Deleted ghosts: faint outline only (no pointer capture). Hover shows ↩. */
+	/* Deleted ghosts: faint outline only (no pointer capture). Hover shows ↩.
+	   Scale stored aiDeleted into current board space before pixel mapping. */
 	deleted = annoAiFrameDeleted(name);
 	for (i = 0; i < deleted.length; i++) {
 		item = deleted[i];
-		b = annoAiUserRectToPixels(item.startPoint, item.diagPoint);
+		geom = annoAiDeletedBoardGeom(item, name);
+		b = geom ? annoAiUserRectToPixels(geom.startPoint, geom.diagPoint) : null;
 		if (!b) continue;
 		ghost = document.createElement("div");
 		ghost.className = "ai-box-ghost";
@@ -5065,6 +5215,19 @@ function annotationIdentity(ann) {
     return [ann.group || "", ann.brand || "", ann.tpoint || "", ann.hits || 0, start.join(","), diag.join(",")].join("|")
 }
 
+function annoAiScaleDeletedIntoFrame(dest, incomingDeleted, srcFrame) {
+	var dw, dh, sw, sh;
+	if (!dest || !incomingDeleted || !incomingDeleted.length) return incomingDeleted || [];
+	dw = dest.width > 0 ? Number(dest.width) : 0;
+	dh = dest.height > 0 ? Number(dest.height) : 0;
+	sw = srcFrame && srcFrame.width > 0 ? Number(srcFrame.width) : 0;
+	sh = srcFrame && srcFrame.height > 0 ? Number(srcFrame.height) : 0;
+	if (sw > 0 && sh > 0 && dw > 0 && dh > 0 && (Math.abs(sw - dw) > 1e-6 || Math.abs(sh - dh) > 1e-6)) {
+		return annoAiScaleDeletedList(incomingDeleted, dw / sw, dh / sh);
+	}
+	return incomingDeleted;
+}
+
 function mergeAnnotationPayload(data) {
     if (!data || !data.images) return;
     annoAiIngestImages(data.images);
@@ -5083,8 +5246,12 @@ function mergeAnnotationPayload(data) {
                         annotations: [],
                         aiDeleted: incomingDeleted
                     };
+                    if (frame.width > 0) allAnnotations.images[name].width = frame.width;
+                    if (frame.height > 0) allAnnotations.images[name].height = frame.height;
                 } else {
-                    allAnnotations.images[name].aiDeleted = incomingDeleted;
+                    allAnnotations.images[name].aiDeleted = annoAiScaleDeletedIntoFrame(
+                        allAnnotations.images[name], incomingDeleted, frame
+                    );
                 }
                 if (st) annoAiApplyToEntry(allAnnotations.images[name], name);
             }
@@ -5104,7 +5271,11 @@ function mergeAnnotationPayload(data) {
             existing.push(incoming[i]);
             seen[id] = 1
         }
-        if (incomingDeleted.length) allAnnotations.images[name].aiDeleted = incomingDeleted;
+        if (incomingDeleted.length) {
+            allAnnotations.images[name].aiDeleted = annoAiScaleDeletedIntoFrame(
+                allAnnotations.images[name], incomingDeleted, frame
+            );
+        }
         if (st) {
             allAnnotations.images[name].aiStatus = st;
             if (frame.aiReason) allAnnotations.images[name].aiReason = frame.aiReason;
@@ -5146,14 +5317,17 @@ function AnnoAiApplyReviewDoc(doc, opts) {
 	if (window.AnnoLive && AnnoLive.clearExposurePlan) AnnoLive.clearExposurePlan();
 	if (window.AnnoLive) AnnoLive.refresh();
 	if (annoAiHasAny()) annoAiSetFilter(ANNO_AI_FILTER_NEEDS);
-	syncAiReviewUi();
 	if (opts.silent !== true && typeof Noty === "function") {
 		new Noty({ type: "success", theme: "mint", layout: "topRight", text: "φορτώθηκε AI review JSON", timeout: 1600 }).show();
 	}
-	if (!(brd && brd.renderer)) return true;
+	if (!(brd && brd.renderer)) {
+		syncAiReviewUi();
+		return true;
+	}
 	idx = typeof imIndices !== "undefined" ? imIndices.indexOf(lastCurrent) : -1;
 	removeAllObj();
 	loadAnnotationImg();
+	syncAiReviewUi();
 	if (idx !== -1 && idx !== imIndex && !imReadFlag) {
 		imReadFlag = !0;
 		loadImg(idx);
@@ -5207,12 +5381,15 @@ function loadAnnotations() {
         if (window.AnnoLive && AnnoLive.clearExposurePlan) AnnoLive.clearExposurePlan();
         if (window.AnnoLive) AnnoLive.refresh();
         if (annoAiHasAny()) annoAiSetFilter(ANNO_AI_FILTER_NEEDS);
-        syncAiReviewUi();
         new Noty({ type: "success", theme: "mint", layout: "topRight", text: "μπήκαν " + ok + " json", timeout: 1600 }).show();
-        if (!(brd && brd.renderer)) return;
+        if (!(brd && brd.renderer)) {
+            syncAiReviewUi();
+            return;
+        }
         idx = typeof imIndices !== "undefined" ? imIndices.indexOf(lastCurrent) : -1;
         removeAllObj();
         loadAnnotationImg();
+        syncAiReviewUi();
         if (idx !== -1 && idx !== imIndex && !imReadFlag) {
             imReadFlag = !0;
             loadImg(idx)
@@ -5298,6 +5475,8 @@ function storeAnnotationImg() {
     var prev = allAnnotations.images[imName];
     var prevAi = annoAiOf(imName) || (prev && prev.aiStatus ? { status: annoAiNormalizeStatus(prev.aiStatus), reason: prev.aiReason || "" } : null);
     var prevDeleted = (prev && prev.aiDeleted) ? annoAiCloneDeletedList(prev.aiDeleted) : [];
+    var prevW = prev && prev.width > 0 ? Number(prev.width) : 0;
+    var prevH = prev && prev.height > 0 ? Number(prev.height) : 0;
     var prevAccepted = !!(prev && prev.aiUserAccepted);
     var a = {};
     a.imageName = imName;
@@ -5305,6 +5484,12 @@ function storeAnnotationImg() {
     a.width = imWidth;
     a.height = imHeight;
     a.annotations = [];
+	/* Keep aiDeleted in the same coordinate space as width/height whenever the
+	   board size changes (fit/refit/autosave), otherwise restores land off-frame. */
+	if (prevDeleted.length && prevW > 0 && prevH > 0 && imWidth > 0 && imHeight > 0 &&
+		(Math.abs(prevW - imWidth) > 1e-6 || Math.abs(prevH - imHeight) > 1e-6)) {
+		prevDeleted = annoAiScaleDeletedList(prevDeleted, imWidth / prevW, imHeight / prevH);
+	}
 	
 	for (var b = 0; b < brd.objectsList.length; b++){
 		var obj = brd.objectsList[b];
@@ -5351,6 +5536,10 @@ function storeAnnotationImg() {
 			if (obj.annotation.aiReason) d.aiReason = String(obj.annotation.aiReason);
 			if (obj.annotation.confidence === null) d.confidence = null;
 			else if (typeof obj.annotation.confidence === "number") d.confidence = obj.annotation.confidence;
+			/* Stamp board↔store index so hover undo does not re-match by geometry. */
+			obj.annotation.aiStoreIndex = a.annotations.length;
+			obj.annotation.startPoint = d.startPoint.slice ? d.startPoint.slice() : d.startPoint;
+			obj.annotation.diagPoint = d.diagPoint.slice ? d.diagPoint.slice() : d.diagPoint;
 			a.annotations.push(d);
 		}
 	}
@@ -5413,9 +5602,10 @@ function loadAnnotationImg() {
                 hits: a[b].hits,
                 timestamp: a[b].timestamp || "",
                 locked: !!a[b].locked,
-                /* Keep board-space corners so per-box AI undo can match by geometry. */
+                /* Board-space corners + stable store index for per-box AI undo. */
                 startPoint: [a[b].startPoint[0] * sx, a[b].startPoint[1] * sy],
-                diagPoint: [a[b].diagPoint[0] * sx, a[b].diagPoint[1] * sy]
+                diagPoint: [a[b].diagPoint[0] * sx, a[b].diagPoint[1] * sy],
+                aiStoreIndex: b
             };
             if (a[b].fromSuggest) {
                 poly.annotation.fromSuggest = true;
@@ -5440,6 +5630,12 @@ function loadAnnotationImg() {
         }
         brd.unsuspendUpdate()
     }
+	/* Rebuild hover targets after boxes exist (syncAiReviewUi may have run while empty). */
+	if (typeof paintAiFrameBoxList === "function") {
+		try { paintAiFrameBoxList(); } catch (ePaint) {}
+	} else if (typeof paintAiBoxUndoLayer === "function") {
+		try { paintAiBoxUndoLayer(); } catch (ePaint2) {}
+	}
 }
 
 function navCombo() {
