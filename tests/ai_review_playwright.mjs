@@ -490,6 +490,7 @@ const modalUi = await page.evaluate(() => {
 	const size = document.getElementById("aiUndoGlobalMaxSize");
 	const include = document.getElementById("aiUndoIncludeAccepted");
 	const globalBtn = document.getElementById("aiUndoGlobalFilterBtn");
+	const removeAllBtn = document.getElementById("aiUndoRemoveAllAddedBtn");
 	return {
 		open: !!(modal && !modal.hidden),
 		hasSearch: !!(search),
@@ -497,6 +498,9 @@ const modalUi = await page.evaluate(() => {
 		hasInclude: !!(include),
 		includeOff: !!(include && !include.checked),
 		globalDisabledEmpty: !!(globalBtn && globalBtn.disabled),
+		hasRemoveAll: !!(removeAllBtn),
+		removeAllLabel: removeAllBtn ? String(removeAllBtn.textContent || "") : "",
+		removeAllEnabled: !!(removeAllBtn && !removeAllBtn.disabled),
 		hasThumbsToggle: !!document.querySelector(".ai-undo-thumbs-toggle"),
 		addedBlocks: document.querySelectorAll(".ai-undo-added-block").length
 	};
@@ -504,6 +508,10 @@ const modalUi = await page.evaluate(() => {
 t("added: undo modal has search+size+samples", modalUi.open && modalUi.hasSearch && modalUi.hasSize && modalUi.hasThumbsToggle && modalUi.addedBlocks >= 1);
 t("added: undo modal include-accepted checkbox off by default", modalUi.hasInclude && modalUi.includeOff);
 t("added: global filter btn disabled when size empty", modalUi.globalDisabledEmpty);
+t("added: remove-all AI added button present with count",
+	modalUi.hasRemoveAll && modalUi.removeAllEnabled
+	&& /Αφαίρεση όλων των AI added \(\d+\)/.test(modalUi.removeAllLabel)
+	&& !/ορατά labels/.test(modalUi.removeAllLabel));
 await page.screenshot({ path: path.join(artifacts, "ai-undo-modal-added.png") });
 
 // Accept one frame, then toggle includeAccepted and verify counts / bulk / undo
@@ -551,6 +559,57 @@ const globalBtnState = await page.evaluate(() => {
 t("added: global filter enables with size and disables on zero/search miss",
 	globalBtnState.emptyDisabled && globalBtnState.withSizeEnabled
 	&& /κουτ/.test(globalBtnState.countText) && globalBtnState.searchZeroDisabled);
+
+// Remove-all AI added: confirm path, leaves non-added boxes, search scopes label
+await page.evaluate(() => {
+	window.__harnessLoadAdded();
+	if (typeof annoAiOpenUndoModal === "function") annoAiOpenUndoModal();
+	const search = document.getElementById("aiUndoSearch");
+	if (search) {
+		search.value = "";
+		search.dispatchEvent(new Event("input", { bubbles: true }));
+	}
+});
+const removeAllFlow = await page.evaluate(() => {
+	const btn = document.getElementById("aiUndoRemoveAllAddedBtn");
+	const search = document.getElementById("aiUndoSearch");
+	const before = (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length;
+	const nikeBefore = (allAnnotations.images["00001"].annotations || []).some((a) => a.brand === "Nike");
+	btn.click();
+	const confirmVisible = !document.getElementById("aiUndoConfirmRow").hidden;
+	const confirmMsg = String(document.getElementById("aiUndoConfirmMsg").textContent || "");
+	document.getElementById("aiUndoConfirmYes").click();
+	const mid = (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length;
+	const nikeAfter = (allAnnotations.images["00001"].annotations || []).some((a) => a.brand === "Nike");
+	const restored = annoAiUndoLastBulkRemoval();
+	window.__harnessLoadAdded();
+	annoAiOpenUndoModal();
+	search.value = "";
+	search.dispatchEvent(new Event("input", { bubbles: true }));
+	search.value = "LED";
+	search.dispatchEvent(new Event("input", { bubbles: true }));
+	const scopedBtn = document.getElementById("aiUndoRemoveAllAddedBtn");
+	const scopedLabel = scopedBtn ? String(scopedBtn.textContent || "") : "";
+	scopedBtn.click();
+	document.getElementById("aiUndoConfirmYes").click();
+	const afterScoped = (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added");
+	return {
+		before, nikeBefore, confirmVisible, confirmMsg, mid, nikeAfter, restored,
+		scopedLabel,
+		ledGone: !afterScoped.some((a) => String(a.tpoint || "").indexOf("LED") >= 0),
+		ropeKept: afterScoped.some((a) => a.brand === "ANZ" && String(a.tpoint || "").indexOf("Rope") >= 0),
+		nikeStill: (allAnnotations.images["00001"].annotations || []).some((a) => a.brand === "Nike")
+	};
+});
+t("added: remove-all confirms then clears all Gemini added",
+	removeAllFlow.before >= 1 && removeAllFlow.confirmVisible
+	&& /Αφαίρεση όλων των AI added/.test(removeAllFlow.confirmMsg)
+	&& removeAllFlow.mid === 0 && removeAllFlow.nikeBefore && removeAllFlow.nikeAfter
+	&& removeAllFlow.restored === removeAllFlow.before);
+t("added: remove-all with search scopes to visible labels",
+	/ορατά labels/.test(removeAllFlow.scopedLabel)
+	&& removeAllFlow.ledGone && removeAllFlow.ropeKept && removeAllFlow.nikeStill);
+await page.screenshot({ path: path.join(artifacts, "ai-undo-remove-all-added.png") });
 
 await browser.close();
 console.log("\n" + ok + " playwright assertions passed");
