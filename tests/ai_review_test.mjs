@@ -39,14 +39,19 @@ t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v58", /webannotool\.js\?v=58/.test(html));
+t("webannotool cache bust v59", /webannotool\.js\?v=59/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v52", /modern\.css\?v=52/.test(html));
+t("modern.css cache bust v54", /modern\.css\?v=54/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
+t("keyboard cache bust v16", /keyboard\.js\?v=16/.test(html));
+t("shortcuts-modal cache bust v4", /shortcuts-modal\.js\?v=4/.test(html));
+t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")));
 t("ai-batch assets cache bust", /ai-batch-api\.js\?v=4/.test(html) && /ai-batch\.js\?v=4/.test(html) && /ai-batch\.css\?v=4/.test(html));
-t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /\.ai-box-added-badge/.test(css) && /aiReview:\s*"added"|added:\s*1/.test(src));
+t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /AI_RELABEL_STROKE/.test(src) && /AI_DELETED_STROKE/.test(src) && /aiReview:\s*"added"|added:\s*1/.test(src));
+t("AI+ badge removed from overlay CSS", !/\.ai-box-added-badge/.test(css) && /\.ai-box-ghost/.test(css) && /\.ai-box-hover-ring/.test(css));
 t("added undo helpers present", /function annoAiRemoveOneAdded\(/.test(src) && /function annoAiFindAddedIndex\(/.test(src) && /function annoAiRemoveAddedOnFrame\(/.test(src));
+t("hover undo helpers present", /function annoAiHoverUndoTarget\(/.test(src) && /function annoAiUndoHoveredBox\(/.test(src) && /function annoAiPlaceUndoBtnOutside\(/.test(src));
 t("ai frame box list in index.html", /id="aiFrameBoxList"/.test(html));
 t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css) && !/\.ai-relabel/.test(css));
 t("aiReasonHint styles above canvas", /#aiReasonBar/.test(css) && /#aiReasonHint/.test(css) && /#aiReasonHintToggle/.test(css) && /text-overflow:\s*ellipsis/.test(css));
@@ -54,7 +59,8 @@ t("hint strip is single-line", /#aiReasonHint[\s\S]*white-space:\s*nowrap/.test(
 t("hint bar is not absolute overlay", !/#aiReasonHint\s*\{[^}]*position:\s*absolute/.test(css));
 t("filter segment styles", /\.ai-filter-seg/.test(css) && /\.ai-filter-btn/.test(css));
 t("undo modal styles", /#aiUndoModal/.test(css) && /\.ai-undo-panel/.test(css) && /\.ai-undo-btn/.test(css));
-t("per-box undo styles", /#aiFrameBoxList/.test(css) && /\.ai-box-undo-btn/.test(css) && /\.ai-frame-box-deleted/.test(css) && /#aiBoxUndoLayer/.test(css));
+t("per-box undo styles", /#aiFrameBoxList/.test(css) && /\.ai-box-undo-btn/.test(css) && /\.ai-frame-box-deleted/.test(css) && /#aiBoxUndoLayer/.test(css) && /\.ai-frame-box-reason/.test(css));
+t("Shift+Z shortcut bound", /shift\+z/.test(read("js/keyboard.js")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")));
 
 /* ---- livesync / exports wiring ---- */
 t("livesync blocks predictions on AI frames", /frameHasAiStatus\(imName\)/.test(livesync));
@@ -71,11 +77,12 @@ t("mergeAnnotationPayload keeps aiDeleted", /incomingDeleted/.test(src) && /aiDe
 t("seekCombo respects AI filter", /framePassesNavFilters/.test(src) && /annoAiFilterEnabled/.test(src));
 t("hint localStorage key", /annotool\.aiReasonHint/.test(src));
 t("dashed AI stroke constant", /AI_REVIEW_STROKE\s*=\s*"#e6a100"/.test(src));
+t("relabel stroke distinct", /AI_RELABEL_STROKE\s*=\s*"#ff9f43"/.test(src));
 t("bucket helper present", /function annoAiBucket\(/.test(src));
 t("undo helpers present", /function annoAiUndoFrame\(/.test(src) && /function annoAiUndoRelabelPair\(/.test(src) && /function annoAiUndoDeletedLabel\(/.test(src) && /function annoAiUndoAllChanges\(/.test(src));
 t("per-box undo helpers present", /function annoAiUndoOneBoxRelabel\(/.test(src) && /function annoAiRestoreOneDeleted\(/.test(src) && /function paintAiFrameBoxList\(/.test(src));
-t("per-box undo geometry helpers present", /function annoAiFindDeletedIndex\(/.test(src) && /function annoAiPlaceUndoBtnPos\(/.test(src) && /function annoAiPolyLiveGeom\(/.test(src));
-t("canvas undo layer deconflicts badges", /annoAiPlaceUndoBtnPos\(/.test(src) && /usedRelabel/.test(src));
+t("per-box undo geometry helpers present", /function annoAiFindDeletedIndex\(/.test(src) && /function annoAiPlaceUndoBtnPos\(/.test(src) && /function annoAiPolyLiveGeom\(/.test(src) && /function annoAiPlaceUndoBtnOutside\(/.test(src));
+t("canvas undo layer caches hover targets", /annoAiPushUndoTarget\(/.test(src) && /usedRelabel/.test(src) && /_aiUndoHover\.targets/.test(src));
 t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.startPoint\[0\]\s*\*\s*sx/.test(src));
 
 /* ---- AnnoAi helpers via vm ---- */
@@ -123,6 +130,13 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 					if (child && child.id === "aiBoxUndoLayer") documentStub._undoLayer = child;
 					return child;
 				},
+				removeChild(child) {
+					const i = this.children.indexOf(child);
+					if (i >= 0) this.children.splice(i, 1);
+					if (child) child.parentNode = null;
+					return child;
+				},
+				contains() { return false; },
 				insertBefore(child, ref) {
 					const i = this.children.indexOf(ref);
 					if (i >= 0) this.children.splice(i, 0, child);
@@ -178,6 +192,8 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 			clientWidth: 640,
 			clientHeight: 360,
 			parentNode: null,
+			addEventListener() {},
+			contains() { return false; },
 			appendChild(child) {
 				if (child && child.id === "frameAiStatus") documentStub._badge = child;
 				if (child && child.id === "aiBoxUndoLayer") documentStub._undoLayer = child;
@@ -278,9 +294,10 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 		annoAiUndoFrame, annoAiUndoRelabelPair, annoAiUndoDeletedLabel, annoAiUndoAllChanges,
 		annoAiUndoOneBoxRelabel, annoAiRestoreOneDeleted, annoAiFindRelabelIndex, annoAiFindDeletedIndex,
 		annoAiFindAddedIndex, annoAiRemoveOneAdded, annoAiRemoveAddedOnFrame, annoAiIsAddedAnn,
-		paintAiFrameBoxList, paintAiBoxUndoLayer, annoAiPlaceUndoBtnPos, annoAiPolyLiveGeom,
-		annoAiFrameDeleted, imageStem
+		paintAiFrameBoxList, paintAiBoxUndoLayer, annoAiPlaceUndoBtnPos, annoAiPlaceUndoBtnOutside,
+		annoAiPolyLiveGeom, annoAiHoverUndoTarget, annoAiUndoHoveredBox, annoAiFrameDeleted, imageStem
 	} = sandbox;
+	const aiUndoHover = sandbox._aiUndoHover;
 
 	t("imageStem helper present", imageStem("cam/00012") === "00012");
 
@@ -411,7 +428,7 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	t("dashed amber on uncertain", flagged.borders[0].attrs.dash === 2 && flagged.borders[0].attrs.strokeColor === "#e6a100");
 	const relabelBox = mockPoly("relabel");
 	applyAiReviewStyle(relabelBox);
-	t("dashed amber on relabel", relabelBox.borders[0].attrs.dash === 2 && relabelBox.borders[0].attrs.strokeColor === "#e6a100");
+	t("solid orange on relabel", relabelBox.borders[0].attrs.dash === 0 && relabelBox.borders[0].attrs.strokeColor === "#ff9f43");
 	const okBox = mockPoly("ok");
 	applyAiReviewStyle(okBox);
 	t("solid default on ok", okBox.borders[0].attrs.dash === 0 && okBox.borders[0].attrs.strokeColor === "#4fe2ff");
@@ -550,9 +567,9 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	const placed = [];
 	const p1 = annoAiPlaceUndoBtnPos(80, 80, 640, 360, placed);
 	const p2 = annoAiPlaceUndoBtnPos(80, 80, 640, 360, placed);
-	t("badge place first at preferred", p1.left === 80 && p1.top === 80);
+	t("badge place first returns coords", typeof p1.left === "number" && typeof p1.top === "number");
 	t("badge place second deconflicts", !(p2.left === p1.left && p2.top === p1.top));
-	t("badge place no overlap", Math.abs(p2.left - p1.left) >= 22 || Math.abs(p2.top - p1.top) >= 22);
+	t("badge place no overlap", Math.abs(p2.left - p1.left) >= 16 || Math.abs(p2.top - p1.top) >= 16);
 
 	/* Canvas layer: adjacent same-label + deleted get distinct indices / non-overlapping badges */
 	const adj = {
@@ -627,26 +644,17 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 		return el;
 	};
 	paintAiBoxUndoLayer();
-	const layerBtns = (documentStub._undoLayer && documentStub._undoLayer.children) || [];
-	t("canvas layer paints 2 relabel + 2 deleted", layerBtns.length === 4);
-	const relabelBtns = layerBtns.filter((b) => b.getAttribute("data-ai-undo") === "relabel");
-	const deletedBtns = layerBtns.filter((b) => b.getAttribute("data-ai-undo") === "deleted");
-	t("canvas layer relabel indices distinct", relabelBtns.length === 2 && relabelBtns[0].getAttribute("data-ai-index") !== relabelBtns[1].getAttribute("data-ai-index"));
-	t("canvas layer covers both relabel indices", ["0", "1"].every((i) => relabelBtns.some((b) => b.getAttribute("data-ai-index") === i)));
-	t("canvas layer deleted indices distinct", deletedBtns.length === 2 && deletedBtns[0].getAttribute("data-ai-index") !== deletedBtns[1].getAttribute("data-ai-index"));
-	const btnSlots = layerBtns.map((b) => ({
-		l: parseFloat(b.style.left) || 0,
-		t: parseFloat(b.style.top) || 0
-	}));
-	let overlapCount = 0;
-	for (let i = 0; i < btnSlots.length; i++) {
-		for (let j = i + 1; j < btnSlots.length; j++) {
-			const a = btnSlots[i], b = btnSlots[j];
-			const overlap = !(a.l + 22 <= b.l || b.l + 22 <= a.l || a.t + 22 <= b.t || b.t + 22 <= a.t);
-			if (overlap) overlapCount++;
-		}
-	}
-	t("canvas layer badges do not overlap", overlapCount === 0);
+	const layerKids = (documentStub._undoLayer && documentStub._undoLayer.children) || [];
+	const ghosts = layerKids.filter((b) => String(b.className || "").indexOf("ai-box-ghost") >= 0);
+	t("canvas layer paints deleted ghosts only (no always-on ↩)", ghosts.length === 2 && !layerKids.some((b) => String(b.className || "").indexOf("ai-box-undo-btn") >= 0));
+	t("canvas layer caches 2 relabel + 2 deleted targets", aiUndoHover.targets.length === 4);
+	t("canvas layer relabel indices distinct", aiUndoHover.targets.filter((t) => t.kind === "relabel").map((t) => t.index).sort().join(",") === "0,1");
+	t("canvas layer deleted indices distinct", aiUndoHover.targets.filter((t) => t.kind === "deleted").map((t) => t.index).sort().join(",") === "0,1");
+	const outside = annoAiPlaceUndoBtnOutside({ x: 10, y: 10, w: 40, h: 30 }, 640, 360, 16);
+	t("undo button placed outside box", outside.top < 10 || outside.top >= 40);
+	annoAiHoverUndoTarget("relabel", 0, false);
+	const hoverBtn = (documentStub._undoLayer && documentStub._undoLayer.children || []).find((b) => String(b.className || "").indexOf("ai-box-undo-btn") >= 0);
+	t("hover shows one canvas ↩", !!hoverBtn && hoverBtn.getAttribute("data-ai-undo") === "relabel" && /Shift\+Z/.test(hoverBtn.title));
 
 	/* ---- Undo AI: relabels + aiDeleted ---- */
 	const undoData = {

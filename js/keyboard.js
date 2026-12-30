@@ -13,6 +13,11 @@ Mousetrap.bind(['shift+d'], function(a) { a.preventDefault ? a.preventDefault() 
 
 /* Mousetrap.bind(['shift+a'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; goBackImg() }); */
 Mousetrap.bind(['z'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; window.__liveUserDelete = true; try { removeHighlightedObj() } finally { window.__liveUserDelete = false } });
+/* Shift+Z: undo AI change of the hovered box (relabel / Gemini-added / deleted ghost). Free of preset & nav bindings. */
+Mousetrap.bind(['shift+z'], function(a) {
+	a.preventDefault ? a.preventDefault() : a.returnValue = !1;
+	if (typeof annoAiUndoHoveredBox === "function") annoAiUndoHoveredBox();
+});
 Mousetrap.bind(['x'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; window.__liveUserDelete = true; try { removeAllObj() } finally { window.__liveUserDelete = false } });
 Mousetrap.bind(['c'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; storeD('end') });
 Mousetrap.bind(['v'], function(a) { a.preventDefault ? a.preventDefault() : a.returnValue = !1; highlightAllObj() });

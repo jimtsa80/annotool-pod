@@ -418,20 +418,43 @@ window.__harnessState = function () {
 			kind: row.getAttribute("data-ai-undo") || "",
 			index: row.getAttribute("data-ai-index") || "",
 			label: (row.querySelector(".ai-frame-box-label") || {}).textContent || "",
-			hasUndo: !!row.querySelector(".ai-box-undo-btn")
+			reason: (row.querySelector(".ai-frame-box-reason") || {}).textContent || "",
+			hasUndo: !!row.querySelector(".ai-box-undo-btn"),
+			hover: row.className.indexOf("is-hover") >= 0
 		};
 	}) : [];
 	var canvasUndoBtns = Array.prototype.slice.call(document.querySelectorAll("#aiBoxUndoLayer .ai-box-undo-btn")).map(function (btn) {
 		var left = parseFloat(btn.style.left) || 0;
 		var top = parseFloat(btn.style.top) || 0;
+		var size = 16;
 		return {
 			index: btn.getAttribute("data-ai-index") || "",
 			kind: btn.getAttribute("data-ai-undo") || "",
 			title: btn.title || "",
 			left: left,
 			top: top,
-			right: left + 22,
-			bottom: top + 22
+			right: left + size,
+			bottom: top + size
+		};
+	});
+	var canvasUndoTargets = (typeof AnnoAi !== "undefined" && AnnoAi.undoTargets)
+		? AnnoAi.undoTargets().map(function (t) {
+			return {
+				index: String(t.index),
+				kind: t.kind,
+				title: t.title || "",
+				left: t.x,
+				top: t.y,
+				right: t.x + t.w,
+				bottom: t.y + t.h,
+				hitPad: t.hitPad || 0
+			};
+		})
+		: [];
+	var deletedGhosts = Array.prototype.slice.call(document.querySelectorAll("#aiBoxUndoLayer .ai-box-ghost")).map(function (el) {
+		return {
+			index: el.getAttribute("data-ai-index") || "",
+			kind: el.getAttribute("data-ai-undo") || "deleted"
 		};
 	});
 	var addedBadges = Array.prototype.slice.call(document.querySelectorAll("#aiBoxUndoLayer .ai-box-added-badge")).map(function (el) {
@@ -472,10 +495,18 @@ window.__harnessState = function () {
 		boxListHidden: boxList ? !!boxList.hidden : true,
 		boxListRows: boxListRows,
 		canvasUndoBtns: canvasUndoBtns,
+		canvasUndoTargets: canvasUndoTargets,
+		deletedGhosts: deletedGhosts,
 		addedBadges: addedBadges,
 		reviewed: AnnoSync.status().reviewed.slice(),
 		autoOk: annoAiAutoOkNames()
 	};
+};
+
+window.__harnessHoverAiUndo = function (kind, index) {
+	if (typeof annoAiHoverUndoTarget === "function") return !!annoAiHoverUndoTarget(kind, index, false);
+	if (typeof AnnoAi !== "undefined" && AnnoAi.hoverUndoTarget) return !!AnnoAi.hoverUndoTarget(kind, index, false);
+	return false;
 };
 
 window.__harnessLoadAdded = function () {
