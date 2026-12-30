@@ -4,7 +4,7 @@
 		{
 			title: "Πλοήγηση & Frames",
 			items: [
-				[["A", "D"], "Προηγούμενο / επόμενο frame"],
+				[["A", "S"], "Προηγούμενο / επόμενο frame"],
 				[["Shift", "D"], "Απόρριψη προτάσεων (ως negatives) + επόμενο frame"],
 				[["←", "→"], "Γρήγορη μετακίνηση ανά frame"]
 			]
@@ -14,10 +14,10 @@
 			items: [
 				[["Διπλό κλικ", "σε πρόβλεψη"], "Αποδοχή & επιλογή κουτιού για γρήγορη αλλαγή location/brand"],
 				[["R"], "Κλείδωμα κουτιού (αντιγράφεται στην ίδια θέση με D)"],
-				[["Del"], "Διαγραφή επιλεγμένου κουτιού"],
+				[["Z"], "Διαγραφή επιλεγμένου κουτιού"],
+				[["Del"], "Διαγραφή επιλεγμένων (multi-select)"],
 				[["Ctrl", "C / V"], "Αντιγραφή / επικόλληση κουτιού (ή δεξί κλικ στο canvas)"],
 				[["Ctrl", "Z"], "Αναίρεση τελευταίας ενέργειας"],
-				[["Shift", "Z"], "Αναίρεση AI αλλαγής του hovered κουτιού (relabel / Gemini+ / διαγραφή)"],
 				[["🔗"], "Κουμπί πάνω από το κουτί: σύνδεση 2 κομματιών (hits=1 στο JSON)"]
 			]
 		},
@@ -30,6 +30,36 @@
 			]
 		}
 	];
+
+	var AI_BATCH_SECTION_HTML =
+		'<div class="annoScGroup annoScAiBatch" id="annoScAiBatch">' +
+			'<h4>AI Batch — έλεγχος καρέ</h4>' +
+			'<p class="annoScLead">Όταν το JSON έχει AI review (<code>aiStatus</code>), εμφανίζεται φίλτρο καρέ και λίστα αλλαγών πάνω από την εικόνα. Τα χρώματα των περιγραμμάτων δείχνουν τον τύπο αλλαγής:</p>' +
+			'<ul class="annoScSwatches" aria-label="Χρώματα περιγραμμάτων AI">' +
+				'<li><span class="annoScSwatch annoScSwatch-added" aria-hidden="true"></span><span><strong>Διακεκομμένο τιρκουάζ</strong> — κουτί που πρόσθεσε το Gemini (<code>added</code>)</span></li>' +
+				'<li><span class="annoScSwatch annoScSwatch-relabel" aria-hidden="true"></span><span><strong>Πορτοκαλί (συνεχές)</strong> — relabel (αλλαγή brand/location από το AI)</span></li>' +
+				'<li><span class="annoScSwatch annoScSwatch-deleted" aria-hidden="true"></span><span><strong>Απαλό ροζ «φάντασμα»</strong> — κουτί που διέγραψε το AI· δεν πιάνει το ποντίκι και δεν εμποδίζει σχεδίαση/επιλογή</span></li>' +
+				'<li><span class="annoScSwatch annoScSwatch-uncertain" aria-hidden="true"></span><span><strong>Διακεκομμένο κεχριμπαρί</strong> — αβέβαιο κουτί (<code>uncertain</code>)</span></li>' +
+			'</ul>' +
+			'<p class="annoScNote">Το κανονικό κείμενο ετικέτας (brand | location) παραμένει ορατό· δεν υπάρχει πλέον σήμα <code>AI +</code> πάνω στην εικόνα.</p>' +
+			'<h5 class="annoScSub">Κουμπί ↩ πάνω στην εικόνα</h5>' +
+			'<p class="annoScNote">Εμφανίζεται <em>μόνο</em> όταν το ποντίκι είναι πάνω στο σχετικό κουτί (ή στη γραμμή της λίστας). Τοποθετείται <strong>έξω</strong> από το κουτί, δίπλα σε γωνία (γυρνάει πλευρά κοντά στα άκρα της εικόνας).</p>' +
+			'<ul class="annoScBullets">' +
+				'<li><strong>Relabel:</strong> επαναφέρει το προηγούμενο brand|location</li>' +
+				'<li><strong>Gemini added:</strong> αφαιρεί μόνο αυτό το προτεινόμενο κουτί</li>' +
+				'<li><strong>Deleted (φάντασμα):</strong> επαναφέρει το διαγραμμένο κουτί</li>' +
+			'</ul>' +
+			'<div class="annoScRow"><span>Αναίρεση AI αλλαγής του hovered κουτιού (όχι το απλό Z)</span><span class="annoScKeys"><kbd>Shift</kbd> <kbd>Z</kbd></span></div>' +
+			'<div class="annoScRow"><span>Διαγραφή επιλεγμένου κουτιού (όπως πριν)</span><span class="annoScKeys"><kbd>Z</kbd></span></div>' +
+			'<h5 class="annoScSub">Λίστα αλλαγών &amp; αποδοχή</h5>' +
+			'<ul class="annoScBullets">' +
+				'<li>Hover σε γραμμή της λίστας τονίζει το αντίστοιχο κουτί στην εικόνα· hover στο κουτί τονίζει τη γραμμή</li>' +
+				'<li>Η αιτία Gemini (<code>aiReason</code>) εμφανίζεται στη λίστα κάτω από την ετικέτα</li>' +
+				'<li><kbd>→</kbd> / Next δέχεται τις τρέχουσες AI προτάσεις του καρέ (όπως πριν)</li>' +
+				'<li><strong>Αναίρεση αλλαγών frame</strong> — όλες οι AI αλλαγές του ανοιχτού καρέ</li>' +
+				'<li><strong>Αναίρεση AI (N)</strong> — bulk: ζεύγη relabel, διαγραφές, Gemini added, ή όλα μαζί</li>' +
+			'</ul>' +
+		'</div>';
 
 	function buildModal() {
 		if (document.getElementById("annoShortcutsOverlay")) return;
@@ -45,6 +75,7 @@
 			});
 			html += '</div>';
 		});
+		html += AI_BATCH_SECTION_HTML;
 		html += '</div>';
 		ov.innerHTML = html;
 		ov.addEventListener("click", function (e) { if (e.target === ov) toggle(false); });

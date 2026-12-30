@@ -42,10 +42,11 @@ t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρε�
 t("webannotool cache bust v59", /webannotool\.js\?v=59/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v53", /modern\.css\?v=53/.test(html));
+t("modern.css cache bust v54", /modern\.css\?v=54/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
 t("keyboard cache bust v16", /keyboard\.js\?v=16/.test(html));
-t("shortcuts-modal cache bust v3", /shortcuts-modal\.js\?v=3/.test(html));
+t("shortcuts-modal cache bust v4", /shortcuts-modal\.js\?v=4/.test(html));
+t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")));
 t("ai-batch assets cache bust", /ai-batch-api\.js\?v=4/.test(html) && /ai-batch\.js\?v=4/.test(html) && /ai-batch\.css\?v=4/.test(html));
 t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /AI_RELABEL_STROKE/.test(src) && /AI_DELETED_STROKE/.test(src) && /aiReview:\s*"added"|added:\s*1/.test(src));
 t("AI+ badge removed from overlay CSS", !/\.ai-box-added-badge/.test(css) && /\.ai-box-ghost/.test(css) && /\.ai-box-hover-ring/.test(css));
