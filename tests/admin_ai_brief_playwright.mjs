@@ -101,7 +101,7 @@ await page.route("**/pod.test/**", async (route) => {
 					family: "SerieA",
 					cluster_name: "c2",
 					status: "running",
-					stage: "polling",
+					stage: "gemini",
 					progress: 55,
 					auto_ok: 0,
 					needs_review: 0,
@@ -113,11 +113,33 @@ await page.route("**/pod.test/**", async (route) => {
 					owner: "cara",
 					family: "RLWC",
 					cluster_name: "c3",
-					status: "uploading",
+					status: "running",
 					stage: "uploading",
 					progress: 10,
 					brief_chars: 0,
 					updated_at: "2026-12-26T15:30:00Z"
+				},
+				{
+					job_id: "admin-job-q",
+					owner: "dan",
+					family: "RLWC",
+					cluster_name: "c4",
+					status: "running",
+					stage: "queued",
+					progress: 0,
+					brief_chars: 0,
+					updated_at: "2026-12-26T15:40:00Z"
+				},
+				{
+					job_id: "admin-job-x",
+					owner: "eve",
+					family: "SerieA",
+					cluster_name: "c5",
+					status: "canceled",
+					stage: "canceled",
+					progress: 20,
+					brief_chars: 0,
+					updated_at: "2026-12-26T15:50:00Z"
 				}
 			]
 		});
@@ -396,13 +418,22 @@ const jobsTxt = await page.locator("#aiBatchJobsTbl").textContent();
 t("admin jobs table lists all users", /admin-job-1/.test(jobsTxt) && /anna/.test(jobsTxt) && /bob/.test(jobsTxt));
 t("admin jobs show auto_ok / needs_review", /5 \/ 2/.test(jobsTxt));
 t("admin jobs brief column applied", /Brief/.test(jobsTxt) && /Χωρίς brief/.test(jobsTxt));
-t("admin uploading job brief shows em dash not χωρίς",
+t("admin uploading/queued/canceled brief shows em dash",
 	await page.evaluate(() => {
 		const rows = [...document.querySelectorAll("#aiBatchJobsTbl tr")];
-		const up = rows.find((r) => /admin-job-up/.test(r.textContent || ""));
-		if (!up) return false;
-		const badge = up.querySelector(".aiBatchBriefBadge");
-		return badge && badge.textContent === "—" && badge.classList.contains("aiBatchBriefBadge-unknown");
+		const check = (id) => {
+			const row = rows.find((r) => (r.textContent || "").includes(id));
+			const badge = row && row.querySelector(".aiBatchBriefBadge");
+			return !!(badge && badge.textContent === "—" && badge.classList.contains("aiBatchBriefBadge-unknown"));
+		};
+		return check("admin-job-up") && check("admin-job-q") && check("admin-job-x");
+	}));
+t("admin running-past-queue job shows χωρίς brief",
+	await page.evaluate(() => {
+		const rows = [...document.querySelectorAll("#aiBatchJobsTbl tr")];
+		const row = rows.find((r) => /admin-job-2/.test(r.textContent || ""));
+		const badge = row && row.querySelector(".aiBatchBriefBadge-none");
+		return !!(badge && badge.textContent === "Χωρίς brief");
 	}));
 t("admin done job brief applied badge",
 	await page.evaluate(() => {

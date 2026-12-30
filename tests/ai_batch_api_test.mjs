@@ -399,8 +399,8 @@ t("batch JS wires continue + feature gates",
 	&& /continueJob|data-ai-act="continue"|precheck_failed/.test(adminJs)
 	&& /hasFeature|FEATURE_TRIAGE_ONLY|FEATURE_PRECHECK/.test(batchJs)
 	&& /hasFeature|FEATURE_TRIAGE_ONLY|FEATURE_PRECHECK/.test(adminJs));
-t("ai-batch assets cache bust v8",
-	/ai-batch-api\.js\?v=8/.test(indexHtml)
+t("ai-batch assets cache bust v9",
+	/ai-batch-api\.js\?v=9/.test(indexHtml)
 	&& /ai-batch\.js\?v=7/.test(indexHtml)
 	&& /admin-ai-batch\.js\?v=10/.test(adminHtml)
 	&& /admin\.css\?v=21/.test(adminHtml)
@@ -419,9 +419,15 @@ t("formatRunBriefHint applied/missing",
 	&& w.AnnoAiBatchApi.formatRunBriefHint({ exists: false }).text === "Χωρίς Auto-Brief");
 t("formatJobBriefBadge uses brief_chars not pipeline",
 	w.AnnoAiBatchApi.formatJobBriefBadge({ status: "done", brief_chars: 120 }).kind === "applied"
-	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "uploading", brief_chars: 0 }).kind === "unknown"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "running", stage: "queued", brief_chars: 0 }).kind === "unknown"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "running", stage: "uploading", brief_chars: 0 }).kind === "unknown"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "uploading", stage: "uploading", brief_chars: 0 }).kind === "unknown"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "canceled", stage: "canceled", brief_chars: 0 }).kind === "unknown"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "error", stage: "error", brief_chars: 0 }).kind === "unknown"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "canceled", stage: "gemini", brief_chars: 0 }).kind === "unknown"
 	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "done", brief_chars: 0 }).kind === "none"
-	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "canceled", stage: "uploading", brief_chars: 0 }).kind === "unknown");
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "running", stage: "gemini", brief_chars: 0 }).kind === "none"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "precheck_failed", stage: "precheck", brief_chars: 0 }).kind === "none");
 t("normalizeBriefsIndex maps list",
 	!!w.AnnoAiBatchApi.normalizeBriefsIndex({ briefs: [{ family: "RLWC", exists: true }] }).RLWC);
 

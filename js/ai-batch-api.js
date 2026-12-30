@@ -457,15 +457,18 @@
 
 	/**
 	 * Compact job brief badge from job.brief_chars.
-	 * Server sets brief_chars=0 at creation and fills it when preparation starts —
-	 * so uploading/queued (and error/canceled before prep) show «—», not «Χωρίς brief».
+	 * Server sets brief_chars=0 at creation and fills it when preparation starts.
+	 * Real pod values: queued jobs are status=running + stage=queued; canceled/error
+	 * jobs use status (and usually stage) canceled/error. When brief_chars is 0/missing:
+	 * show «—» for stage queued/uploading (any status) and for any canceled/error job;
+	 * show «Χωρίς brief» only once past the queue (running), precheck_failed, or done.
 	 * Do not use aiPipeline.brief (always null).
 	 */
 	function formatJobBriefBadge(job) {
 		var chars = finiteOrNull(job && job.brief_chars);
 		var st = String(job && job.status || "").toLowerCase();
 		var stage = String(job && job.stage || "").toLowerCase();
-		var beforePrep;
+		var unknown;
 		if (chars != null && chars > 0) {
 			return {
 				kind: "applied",
@@ -474,12 +477,13 @@
 				chars: Math.round(chars)
 			};
 		}
-		beforePrep = st === "uploading" || st === "queued" || st === ""
-			|| ((st === "error" || st === "canceled")
-				&& (stage === "uploading" || stage === "queued" || stage === "" || stage === "created"));
-		if (beforePrep) {
+		unknown = stage === "queued" || stage === "uploading"
+			|| st === "canceled" || st === "error"
+			|| st === "uploading" || st === "queued" || st === "";
+		if (unknown) {
 			return { kind: "unknown", text: "—", title: "", chars: 0 };
 		}
+		/* running (past queue), precheck_failed, done — brief known empty */
 		return { kind: "none", text: "Χωρίς brief", title: "", chars: 0 };
 	}
 
