@@ -208,12 +208,25 @@ function loadAnnotationImg() {
 window.loadNextImg = function () {
 	var a = seekCombo(imIndex, 1);
 	if (a < 0) { logLine("next blocked"); return; }
+	/* Mirror production: Next accepts the leaving AI frame for bulk Gemini skip. */
+	window.__aiAcceptLeave = true;
+	if (typeof annoAiHasAny === "function" && annoAiHasAny() && typeof annoAiMarkFrameAccepted === "function") {
+		annoAiMarkFrameAccepted(imName);
+	}
+	window.__aiAcceptLeave = false;
+	if (typeof storeAnnotationImg === "function") storeAnnotationImg();
 	imReadFlag = true;
 	loadImg(a);
 };
 window.loadPrevImg = function () {
 	var a = seekCombo(imIndex, -1);
 	if (a < 0) { logLine("prev blocked"); return; }
+	window.__aiAcceptLeave = true;
+	if (typeof annoAiHasAny === "function" && annoAiHasAny() && typeof annoAiMarkFrameAccepted === "function") {
+		annoAiMarkFrameAccepted(imName);
+	}
+	window.__aiAcceptLeave = false;
+	if (typeof storeAnnotationImg === "function") storeAnnotationImg();
 	imReadFlag = true;
 	loadImg(a);
 };
