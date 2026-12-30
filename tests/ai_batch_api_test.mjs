@@ -399,12 +399,157 @@ t("batch JS wires continue + feature gates",
 	&& /continueJob|data-ai-act="continue"|precheck_failed/.test(adminJs)
 	&& /hasFeature|FEATURE_TRIAGE_ONLY|FEATURE_PRECHECK/.test(batchJs)
 	&& /hasFeature|FEATURE_TRIAGE_ONLY|FEATURE_PRECHECK/.test(adminJs));
-t("ai-batch assets cache bust v6",
-	/ai-batch-api\.js\?v=6/.test(indexHtml)
-	&& /ai-batch\.js\?v=6/.test(indexHtml)
-	&& /admin-ai-batch\.js\?v=8/.test(adminHtml));
+t("ai-batch assets cache bust v8",
+	/ai-batch-api\.js\?v=8/.test(indexHtml)
+	&& /ai-batch\.js\?v=7/.test(indexHtml)
+	&& /admin-ai-batch\.js\?v=10/.test(adminHtml)
+	&& /admin\.css\?v=21/.test(adminHtml)
+	&& /ai-batch\.css\?v=7/.test(indexHtml));
 t("threshold inputs are 1–99",
 	/id="onlineAiBatchPrecheckMinOk"[^>]*min="1"[^>]*max="99"/.test(indexHtml)
 	&& /id="aiBatchPrecheckMinOk"[^>]*min="1"[^>]*max="99"/.test(adminHtml));
+t("admin has independent brief family + collapse markup",
+	/id="aiBriefFamily"/.test(adminHtml)
+	&& /id="aiBatchRunPanel"/.test(adminHtml)
+	&& /id="aiBriefPanel"/.test(adminHtml)
+	&& /id="aiBatchRunBriefHint"/.test(adminHtml)
+	&& /id="aiBatchProgressBrief"/.test(adminHtml));
+t("formatRunBriefHint applied/missing",
+	w.AnnoAiBatchApi.formatRunBriefHint({ exists: true, lines: 3 }).text.indexOf("Θα εφαρμοστεί Auto-Brief (3 γραμμές)") === 0
+	&& w.AnnoAiBatchApi.formatRunBriefHint({ exists: false }).text === "Χωρίς Auto-Brief");
+t("formatJobBriefBadge uses brief_chars not pipeline",
+	w.AnnoAiBatchApi.formatJobBriefBadge({ status: "done", brief_chars: 120 }).kind === "applied"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "uploading", brief_chars: 0 }).kind === "unknown"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "done", brief_chars: 0 }).kind === "none"
+	&& w.AnnoAiBatchApi.formatJobBriefBadge({ status: "canceled", stage: "uploading", brief_chars: 0 }).kind === "unknown");
+t("normalizeBriefsIndex maps list",
+	!!w.AnnoAiBatchApi.normalizeBriefsIndex({ briefs: [{ family: "RLWC", exists: true }] }).RLWC);
+
+function fakeFiles(n, prefix) {
+	prefix = prefix || "frame_";
+	const out = [];
+	for (let i = 1; i <= n; i++) {
+		const num = String(i).padStart(4, "0");
+		out.push({ name: prefix + num + ".jpg" });
+	}
+	return out;
+}
+function boxAnn(brand, tpoint, corr) {
+	const a = {
+		brand,
+		tpoint,
+		startPoint: [0, 0],
+		diagPoint: [10, 10]
+	};
+	if (corr === "relabel") {
+		a.aiReview = "relabel";
+		a.aiOriginalLabel = brand + "|Other";
+	} else if (corr === "added") {
+		a.aiReview = "added";
+	} else if (corr === "ok") {
+		a.aiReview = "ok";
+	}
+	return a;
+}
+
+{
+	const files = fakeFiles(50);
+	const all = w.AnnoAiBatchApi.selectBriefSampleFrames(files, null, { max: 200 });
+	t("brief sample: <=max sends all", all.mode === "all" && all.selected === 50 && !all.truncated);
+}
+
+{
+	const files = fakeFiles(500);
+	const fb = w.AnnoAiBatchApi.selectBriefSampleFrames(files, "{not-json", { max: 200 });
+	t("brief sample: bad JSON falls back to even spread",
+		fb.mode === "fallback" && fb.selected === 200 && fb.truncated
+		&& /αυτόματη επιλογή/.test(fb.note)
+		&& fb.files[0].name === "frame_0001.jpg"
+		&& fb.files[fb.files.length - 1].name === "frame_0500.jpg");
+}
+
+{
+	const files = fakeFiles(250);
+	const images = {};
+	for (let i = 1; i <= 10; i++) {
+		const stem = "frame_" + String(i).padStart(4, "0");
+		images[stem] = {
+			imageName: stem + ".jpg",
+			annotations: [boxAnn("BrandA", "LED", i === 1 ? "relabel" : "ok")]
+		};
+	}
+	const sample = w.AnnoAiBatchApi.selectBriefSampleFrames(files, { images }, { max: 200 });
+	t("brief sample: usable<=max sends all matched",
+		sample.mode === "usable_all" && sample.selected === 10 && sample.usable === 10
+		&& sample.truncated && /10 από 250/.test(sample.note));
+}
+
+{
+	const files = fakeFiles(400);
+	const images = {};
+	/* Common label on many frames */
+	for (let i = 1; i <= 300; i++) {
+		const stem = "frame_" + String(i).padStart(4, "0");
+		images[stem] = {
+			imageName: stem + ".jpg",
+			annotations: [boxAnn("Common", "Board", "ok")]
+		};
+	}
+	/* Rare corrected label on a few frames */
+	for (let i of [10, 20, 30, 40, 50, 60]) {
+		const stem = "frame_" + String(i).padStart(4, "0");
+		images[stem].annotations.push(boxAnn("Rare", "Corner", "relabel"));
+	}
+	/* Deleted-only frame */
+	images["frame_0070"] = {
+		imageName: "frame_0070.jpg",
+		annotations: [],
+		aiDeleted: [boxAnn("Gone", "Sign")]
+	};
+	const sample = w.AnnoAiBatchApi.selectBriefSampleFrames(files, { images }, { max: 200, perLabel: 5 });
+	const names = new Set(sample.files.map((f) => f.name));
+	t("brief sample: caps at 200 with greek note",
+		sample.selected === 200 && sample.truncated && sample.mode === "sampled"
+		&& sample.note === "Θα σταλούν 200 από 400 καρέ (αυτόματη επιλογή)");
+	t("brief sample: includes rare correction frames",
+		names.has("frame_0010.jpg") && names.has("frame_0020.jpg") && names.has("frame_0070.jpg"));
+	t("brief sample: fill may include non-JSON folder frames",
+		sample.files.length === 200);
+}
+
+{
+	const files = fakeFiles(250);
+	const images = {};
+	/* No matching stems with boxes */
+	images["other_001"] = {
+		imageName: "other_001.jpg",
+		annotations: [boxAnn("X", "Y", "ok")]
+	};
+	const sample = w.AnnoAiBatchApi.selectBriefSampleFrames(files, { images }, { max: 200 });
+	t("brief sample: no stem match → fallback",
+		sample.mode === "fallback" && sample.selected === 200 && sample.usable === 0);
+}
+
+{
+	const files = fakeFiles(10);
+	const images = {
+		frame_0003: {
+			imageName: "frame_0003.png",
+			annotations: [{ brand: "A", tpoint: "B" }] /* no box */
+		}
+	};
+	const sample = w.AnnoAiBatchApi.selectBriefSampleFrames(files, { images }, { max: 5 });
+	t("brief sample: no-box annotations skipped → fallback when none usable",
+		sample.mode === "fallback" && sample.selected === 5);
+}
+
+t("evenSpreadPick unique count",
+	w.AnnoAiBatchApi.evenSpreadPick([1, 2, 3, 4, 5, 6, 7, 8], 4).length === 4);
+t("fileStem strips extension",
+	w.AnnoAiBatchApi.fileStem("path/to/frame_01.JPG") === "frame_01");
+t("admin brief frames hint markup",
+	/id="aiBriefFramesHint"/.test(adminHtml));
+t("admin startBriefUpdate uses selectBriefSampleFrames",
+	/selectBriefSampleFrames/.test(adminJs));
 
 console.log("\n" + ok + " assertions passed");

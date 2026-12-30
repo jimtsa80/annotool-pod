@@ -372,7 +372,7 @@ function extract(src, startRe, endRe) {
 	const html = read("admin.html");
 	t("admin.html has Υγεία Χρηστών tab", /data-tab="health"/.test(html) && /Υγεία Χρηστών/.test(html));
 	t("admin.html has best-practices tips", /Οδηγίες για annotators/.test(html) && /Hardware Acceleration/.test(html));
-	t("admin cache bust bumped", /admin\.js\?v=18/.test(html) && /admin\.css\?v=18/.test(html));
+	t("admin cache bust bumped", /admin\.js\?v=18/.test(html) && /admin\.css\?v=21/.test(html));
 
 	const localStore = {
 		"annotool.server.url": "https://example-pod.proxy.runpod.net",
@@ -586,7 +586,7 @@ function extract(src, startRe, endRe) {
 	t("suggest cache bust bumped", /suggest\.js\?v=24/.test(html));
 	const admin = read("admin.html");
 	t("admin.js cache bust bumped", /js\/admin\.js\?v=18/.test(admin));
-	t("admin.css cache bust bumped", /css\/admin\.css\?v=18/.test(admin));
+	t("admin.css cache bust bumped", /css\/admin\.css\?v=21/.test(admin));
 }
 
 console.log("\n" + ok + " assertions passed");

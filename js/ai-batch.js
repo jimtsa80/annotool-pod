@@ -120,6 +120,42 @@
 			return '<option value="' + esc(f) + '">' + esc(f) + "</option>";
 		}).join("");
 		if (prev && fams.indexOf(prev) >= 0) sel.value = prev;
+		refreshRunBriefHint();
+	}
+	var runBriefFetchGen = 0;
+	function selectedOnlineFamily() {
+		return ($("onlineAiBatchFamily") && $("onlineAiBatchFamily").value) || "";
+	}
+	function refreshRunBriefHint() {
+		var el = $("onlineAiBatchRunBriefHint");
+		var family = selectedOnlineFamily();
+		var gen;
+		var api;
+		if (!el) return Promise.resolve(null);
+		el.classList.remove("is-ok", "is-warn");
+		if (!family || !loggedIn()) {
+			el.textContent = "—";
+			return Promise.resolve(null);
+		}
+		try { api = ensureClient(); } catch (e) {
+			el.textContent = "—";
+			return Promise.resolve(null);
+		}
+		gen = ++runBriefFetchGen;
+		el.textContent = "Έλεγχος Auto-Brief…";
+		return api.brief(family).then(function (d) {
+			var hint;
+			if (gen !== runBriefFetchGen || selectedOnlineFamily() !== family) return null;
+			hint = helpers().formatRunBriefHint ? helpers().formatRunBriefHint(d) : { text: "—", kind: "idle" };
+			el.textContent = hint.text;
+			if (hint.kind === "ok") el.classList.add("is-ok");
+			if (hint.kind === "warn") el.classList.add("is-warn");
+			return d;
+		}, function () {
+			if (gen !== runBriefFetchGen || selectedOnlineFamily() !== family) return null;
+			el.textContent = "—";
+			return null;
+		});
 	}
 	function helpers() { return window.AnnoAiBatchApi || {}; }
 	function readRangeInputs() {
@@ -506,13 +542,14 @@
 			tbl.innerHTML = '<tr><td class="hint">Καμία εργασία ακόμα.</td></tr>';
 			return;
 		}
-		var html = "<tr><th>Job</th><th>Cluster</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>OK / Έλεγχος</th><th>Προέλεγχος</th><th></th></tr>";
+		var html = "<tr><th>Job</th><th>Cluster</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>Brief</th><th>OK / Έλεγχος</th><th>Προέλεγχος</th><th></th></tr>";
 		jobs.forEach(function (j) {
 			var id = j.job_id || j.id || "";
 			var st = j.status || "—";
 			var pct = j.progress != null ? Math.round(Number(j.progress) || 0) + "%" : "—";
 			var ok = j.auto_ok != null ? j.auto_ok : "—";
 			var needs = j.needs_review != null ? j.needs_review : "—";
+			var briefHtml = helpers().jobBriefBadgeHtml ? helpers().jobBriefBadgeHtml(j, esc) : "—";
 			var actions = [];
 			if (isActive(st)) {
 				actions.push('<button type="button" data-oai-act="cancel" data-id="' + esc(id) + '">Ακύρωση</button>');
@@ -534,6 +571,7 @@
 				'<td><span class="jobStatus ' + esc(String(st).toLowerCase()) + '">' + esc(st) + "</span></td>" +
 				"<td>" + esc(stageLabel(j)) + "</td>" +
 				"<td>" + esc(pct) + "</td>" +
+				"<td>" + briefHtml + "</td>" +
 				"<td>" + esc(ok) + " / " + esc(needs) + "</td>" +
 				"<td>" + precheckCell(j) + "</td>" +
 				'<td class="onlineAiBatchActs">' + actions.join(" ") + "</td>" +
@@ -777,12 +815,16 @@
 				setExcluded(b.getAttribute("data-excl-remove"), false);
 			});
 		}
+		var famSel = $("onlineAiBatchFamily");
+		if (famSel) famSel.addEventListener("change", function () { refreshRunBriefHint(); });
 		var run = $("onlineAiBatchRun");
 		if (run) run.addEventListener("click", function () { startBatch(); });
 		var refresh = $("onlineAiBatchJobsRefresh");
 		if (refresh) refresh.addEventListener("click", function () { loadJobs(); });
 		var statusBtn = $("onlineAiBatchStatusBtn");
-		if (statusBtn) statusBtn.addEventListener("click", function () { checkStatus(); });
+		if (statusBtn) statusBtn.addEventListener("click", function () {
+			checkStatus().then(function () { return refreshRunBriefHint(); });
+		});
 		var triageEl = $("onlineAiBatchTriageOnly");
 		if (triageEl) triageEl.addEventListener("change", persistOptionPrefs);
 		var preEl = $("onlineAiBatchPrecheck");

@@ -337,6 +337,46 @@
 	color: #f2b978;
 	font-weight: 650;
 }
+.onlineAiBatchRunBriefHint {
+	display: block;
+	margin-top: 4px;
+	font-size: 12px;
+	font-weight: 600;
+	color: #9eb0bc;
+}
+.onlineAiBatchRunBriefHint.is-ok { color: #7de3a8; }
+.onlineAiBatchRunBriefHint.is-warn { color: #f2d978; }
+.aiBatchBriefBadge,
+.onlineAiBatchBriefBadge {
+	display: inline-block;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 1.35;
+	border: 1px solid rgba(255, 255, 255, 0.12);
+	color: #9eb0bc;
+	background: rgba(90, 110, 122, 0.28);
+	white-space: nowrap;
+}
+.aiBatchBriefBadge-applied {
+	color: #7de3a8;
+	background: rgba(12, 107, 92, 0.28);
+	border-color: rgba(125, 227, 168, 0.35);
+}
+.aiBatchBriefBadge-none {
+	color: #f2d978;
+	background: rgba(240, 180, 41, 0.16);
+	border-color: rgba(242, 217, 120, 0.35);
+}
+.aiBatchBriefBadge-unknown {
+	color: #9eb0bc;
+	background: transparent;
+	border-color: transparent;
+	padding-left: 0;
+	padding-right: 0;
+	font-weight: 600;
+}
 .onlineAiBatchActs {
 	display: flex;
 	flex-wrap: wrap;

@@ -26,8 +26,12 @@ body { margin: 0; background: #0f1419; color: #e8eef2; font-family: system-ui, s
 			<span id="aiBatchHealthHint" class="hint"></span>
 		</div>
 
-		<div class="panelBlock aiBatchForm">
-			<h3>Νέα Online εκτέλεση</h3>
+		<div class="panelBlock aiBatchForm aiPanelCollapse" id="aiBatchRunPanel" data-collapse-key="run">
+			<button type="button" class="aiPanelCollapseToggle" id="aiBatchRunPanelToggle" aria-expanded="true" aria-controls="aiBatchRunPanelBody">
+				<span class="aiPanelCollapseArrow" aria-hidden="true"></span>
+				<span class="aiPanelCollapseTitle">Νέα Online εκτέλεση</span>
+			</button>
+			<div class="aiPanelCollapseBody" id="aiBatchRunPanelBody" role="region" aria-labelledby="aiBatchRunPanelToggle">
 			<div class="filterBar aiBatchFields">
 				<label class="aiBatchField grow">Family (μοντέλο)
 					<span class="aiBatchFieldRow">
@@ -37,6 +41,7 @@ body { margin: 0; background: #0f1419; color: #e8eef2; font-family: system-ui, s
 						</select>
 						<button type="button" id="aiBatchFamRefresh" title="Ανανέωση families">↻</button>
 					</span>
+					<span id="aiBatchRunBriefHint" class="aiBatchRunBriefHint hint" role="status">—</span>
 				</label>
 				<label class="aiBatchField grow">Φάκελος καρέ (από browser)
 					<span class="aiBatchFieldRow">
@@ -67,17 +72,29 @@ body { margin: 0; background: #0f1419; color: #e8eef2; font-family: system-ui, s
 				<span id="aiBatchUploadMsg" class="hint"></span>
 				<span id="aiBatchFormMsg" class="hint"></span>
 			</div>
+			</div>
 		</div>
 
-		<div class="panelBlock aiBriefBlock">
-			<div class="aiBriefHead">
-				<div>
-					<h3>Auto-Brief (στο pod)</h3>
-					<p class="paneSub aiBriefSub">Οδηγίες για το επιλεγμένο family από διορθωμένο .json</p>
-				</div>
+		<div class="panelBlock aiBriefBlock aiPanelCollapse is-collapsed" id="aiBriefPanel" data-collapse-key="brief">
+			<div class="aiBriefHead aiPanelCollapseHead">
+				<button type="button" class="aiPanelCollapseToggle" id="aiBriefPanelToggle" aria-expanded="false" aria-controls="aiBriefPanelBody">
+					<span class="aiPanelCollapseArrow" aria-hidden="true"></span>
+					<span class="aiPanelCollapseTitle">Auto-Brief (στο pod)</span>
+				</button>
 				<span id="aiBriefStatusPill" class="aiBatchPill badge-idle" role="status">Brief: —</span>
 			</div>
+			<div class="aiPanelCollapseBody" id="aiBriefPanelBody" role="region" aria-labelledby="aiBriefPanelToggle" hidden>
+			<p class="paneSub aiBriefSub">Οδηγίες για το επιλεγμένο family από διορθωμένο .json</p>
 			<div class="filterBar aiBatchFields aiBriefFields">
+				<label class="aiBatchField grow">Family (για Auto-Brief)
+					<span class="aiBatchFieldRow">
+						<select id="aiBriefFamily">
+							<option value="">— επίλεξε family —</option>
+							<option value="RLWC">RLWC · v1</option>
+							<option value="SerieA">SerieA · v2</option>
+						</select>
+					</span>
+				</label>
 				<label class="aiBatchField grow">Διορθωμένο .json (ανθρώπινη επιμέλεια)
 					<input id="aiBriefJsonFile" type="file" accept=".json,application/json">
 				</label>
@@ -88,10 +105,11 @@ body { margin: 0; background: #0f1419; color: #e8eef2; font-family: system-ui, s
 				</label>
 				<label class="aiBatchField grow">Καρέ (προαιρετικό)
 					<input id="aiBriefFrames" type="file" multiple accept="image/*">
+					<span id="aiBriefFramesHint" class="aiBriefFramesHint hint" role="status"></span>
 				</label>
 			</div>
 			<div class="btnRow aiBriefActions">
-				<button type="button" id="aiBriefUpdate" class="btnPrimary">Ενημέρωση Brief</button>
+				<button type="button" id="aiBriefUpdate" class="btnPrimary" disabled>Ενημέρωση Brief</button>
 				<span id="aiBriefMsg" class="hint"></span>
 			</div>
 			<div class="aiBriefProgress" id="aiBriefProgressWrap" hidden>
@@ -106,11 +124,12 @@ body { margin: 0; background: #0f1419; color: #e8eef2; font-family: system-ui, s
 				<summary>Προβολή / Επεξεργασία Brief</summary>
 				<textarea id="aiBriefEditor" class="aiBriefTextarea" rows="12" spellcheck="false" placeholder="Το brief του επιλεγμένου family εμφανίζεται εδώ…"></textarea>
 				<div class="btnRow aiBriefEditorActions">
-					<button type="button" id="aiBriefSave" class="btnPrimary">Αποθήκευση Brief</button>
-					<button type="button" id="aiBriefReload">Ανανέωση από pod</button>
+					<button type="button" id="aiBriefSave" class="btnPrimary" disabled>Αποθήκευση Brief</button>
+					<button type="button" id="aiBriefReload" disabled>Ανανέωση από pod</button>
 					<span id="aiBriefSaveMsg" class="hint"></span>
 				</div>
 			</details>
+			</div>
 		</div>
 
 		<div class="panelBlock aiBatchProgressBlock">
@@ -120,6 +139,7 @@ body { margin: 0; background: #0f1419; color: #e8eef2; font-family: system-ui, s
 				<span id="aiBatchPct" class="aiBatchPct">0%</span>
 			</div>
 			<div class="aiBatchBar" aria-hidden="true"><span id="aiBatchBarFill"></span></div>
+			<p id="aiBatchProgressBrief" class="aiBatchProgressBrief hint" role="status">Brief: —</p>
 			<div id="aiBatchSuccess" class="aiBatchSuccess" hidden></div>
 			<div id="aiBatchError" class="aiBatchError" hidden></div>
 		</div>
