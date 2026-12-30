@@ -63,7 +63,8 @@ t("ai: hint title full reason", /Mirra/.test(st.hintTitle));
 t("ai: hint does not overlap box", st.hintOverlapsBox === false && st.barBottom != null && st.boxTop != null && st.barBottom <= st.boxTop + 1);
 t("ai: toggle visible", st.toggleHidden === false && st.toggleText === "×");
 t("ai: mixed mock flags", st.mocks.length === 3 && st.mocks.filter((m) => m.flagged).length === 2);
-t("ai: dashed uncertain+relabel styles", st.styles.filter((s) => s.dash === 2 && s.strokeColor === "#e6a100").length === 2);
+t("ai: dashed uncertain style", st.styles.filter((s) => s.aiReview === "uncertain" && s.dash === 2 && s.strokeColor === "#e6a100").length === 1);
+t("ai: solid relabel style", st.styles.filter((s) => s.aiReview === "relabel" && s.dash === 0 && s.strokeColor === "#ff9f43").length === 1);
 t("ai: ok box stays solid", st.styles.some((s) => s.aiReview === "ok" && s.dash === 0));
 await page.screenshot({ path: path.join(artifacts, "ai-review-needs-review.png") });
 
@@ -86,7 +87,7 @@ await page.evaluate(() => window.loadNextImg());
 st = await page.evaluate(() => window.__harnessState());
 t("ai: next needs -> 00004 relabel", st.frame === "00004");
 t("ai: badge Έλεγχος on relabel frame", st.badgeText === "Έλεγχος" && st.badgeClass === "ai-review");
-t("ai: dashed relabel outline", st.styles.some((s) => s.aiReview === "relabel" && s.dash === 2 && s.strokeColor === "#e6a100"));
+t("ai: solid relabel outline", st.styles.some((s) => s.aiReview === "relabel" && s.dash === 0 && s.strokeColor === "#ff9f43"));
 t("ai: hint shows relabel reason", /relabel #1/.test(st.hintText));
 await page.screenshot({ path: path.join(artifacts, "ai-review-relabel-under-needs.png") });
 
@@ -141,8 +142,11 @@ await page.evaluate(() => {
 });
 st = await page.evaluate(() => window.__harnessState());
 t("per-box: list shows 2 relabels", st.boxListHidden === false && st.boxListRows.filter((r) => r.kind === "relabel").length === 2);
-t("per-box: canvas undo buttons present", st.canvasUndoBtns.length === 2);
+t("per-box: canvas targets cached, no always-on ↩", st.canvasUndoTargets.filter((t) => t.kind === "relabel").length === 2 && st.canvasUndoBtns.length === 0);
 t("per-box: relabel tooltip Greek", st.boxListRows.some((r) => r.kind === "relabel" && r.hasUndo));
+await page.hover('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="relabel"][data-ai-index="0"]');
+st = await page.evaluate(() => window.__harnessState());
+t("per-box: list hover highlights row+canvas ↩", st.boxListRows.some((r) => r.kind === "relabel" && r.index === "0" && r.hover) && st.canvasUndoBtns.some((b) => b.kind === "relabel" && b.index === "0"));
 await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="relabel"][data-ai-index="0"] .ai-box-undo-btn');
 let snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 st = await page.evaluate(() => window.__harnessState());
@@ -167,6 +171,8 @@ await page.evaluate(() => {
 });
 st = await page.evaluate(() => window.__harnessState());
 t("per-box: deleted rows shown", st.boxListRows.filter((r) => r.kind === "deleted").length === 2);
+t("per-box: deleted ghosts on canvas", st.deletedGhosts.length === 2);
+t("per-box: deleted reason visible in list", st.boxListRows.some((r) => r.kind === "deleted" && /false positive/.test(r.reason)));
 t("per-box: deleted row muted/strikethrough class", await page.evaluate(() => {
 	const row = document.querySelector('#aiFrameBoxList .ai-frame-box-deleted');
 	return !!(row && row.className.indexOf("ai-frame-box-deleted") >= 0);
@@ -268,26 +274,20 @@ await page.evaluate(() => {
 	loadImg(0);
 });
 st = await page.evaluate(() => window.__harnessState());
-t("adj: canvas has 2 relabel + 2 deleted undos", st.canvasUndoBtns.filter((b) => b.kind === "relabel").length === 2 && st.canvasUndoBtns.filter((b) => b.kind === "deleted").length === 2);
+t("adj: canvas has 2 relabel + 2 deleted targets", st.canvasUndoTargets.filter((b) => b.kind === "relabel").length === 2 && st.canvasUndoTargets.filter((b) => b.kind === "deleted").length === 2);
+t("adj: no always-on canvas ↩", st.canvasUndoBtns.length === 0);
+t("adj: deleted ghosts present", st.deletedGhosts.length === 2);
 t("adj: relabel canvas indices distinct", (() => {
-	const idxs = st.canvasUndoBtns.filter((b) => b.kind === "relabel").map((b) => b.index).sort();
+	const idxs = st.canvasUndoTargets.filter((b) => b.kind === "relabel").map((b) => b.index).sort();
 	return idxs[0] === "0" && idxs[1] === "1";
 })());
 t("adj: deleted canvas indices distinct", (() => {
-	const idxs = st.canvasUndoBtns.filter((b) => b.kind === "deleted").map((b) => b.index).sort();
+	const idxs = st.canvasUndoTargets.filter((b) => b.kind === "deleted").map((b) => b.index).sort();
 	return idxs[0] === "0" && idxs[1] === "1";
 })());
-t("adj: canvas badges do not overlap", (() => {
-	const btns = st.canvasUndoBtns;
-	for (let i = 0; i < btns.length; i++) {
-		for (let j = i + 1; j < btns.length; j++) {
-			const a = btns[i], b = btns[j];
-			const overlap = !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
-			if (overlap) return false;
-		}
-	}
-	return true;
-})());
+await page.evaluate(() => window.__harnessHoverAiUndo("relabel", 1));
+st = await page.evaluate(() => window.__harnessState());
+t("adj: hover shows one ↩ outside box", st.canvasUndoBtns.length === 1 && st.canvasUndoBtns[0].kind === "relabel" && st.canvasUndoBtns[0].index === "1");
 await page.screenshot({ path: path.join(artifacts, "ai-adj-undo-arrows.png") });
 
 // Click second relabel ↩ on canvas — only that box must undo
@@ -296,27 +296,30 @@ snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 st = await page.evaluate(() => window.__harnessState());
 t("adj: clicked index-1 undoes only second Nike", snap.frames.adj01.annotations.some((a) => a.brand === "Nike" && a.tpoint === "Shirt" && a.aiReview === "ok" && !a.aiOriginalLabel));
 t("adj: first Adidas relabel intact after neighbor click", snap.frames.adj01.annotations.some((a) => a.brand === "Adidas" && a.aiOriginalLabel === "Nike|Shirt"));
-t("adj: one canvas relabel arrow remains", st.canvasUndoBtns.filter((b) => b.kind === "relabel").length === 1);
-t("adj: remaining relabel arrow is index 0", st.canvasUndoBtns.some((b) => b.kind === "relabel" && b.index === "0"));
+t("adj: one canvas relabel target remains", st.canvasUndoTargets.filter((b) => b.kind === "relabel").length === 1);
+t("adj: remaining relabel target is index 0", st.canvasUndoTargets.some((b) => b.kind === "relabel" && b.index === "0"));
 
 // Click remaining relabel, then deleted in reverse order
+await page.evaluate(() => window.__harnessHoverAiUndo("relabel", 0));
 await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="relabel"][data-ai-index="0"]');
 snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 t("adj: first relabel undone independently", snap.frames.adj01.annotations.filter((a) => a.brand === "Nike" && a.tpoint === "Shirt" && a.aiReview === "ok").length === 2);
-t("adj: no relabel arrows left", (await page.evaluate(() => window.__harnessState())).canvasUndoBtns.filter((b) => b.kind === "relabel").length === 0);
+t("adj: no relabel targets left", (await page.evaluate(() => window.__harnessState())).canvasUndoTargets.filter((b) => b.kind === "relabel").length === 0);
 
+await page.evaluate(() => window.__harnessHoverAiUndo("deleted", 1));
 await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="deleted"][data-ai-index="1"]');
 snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 st = await page.evaluate(() => window.__harnessState());
 t("adj: deleted index-1 restored only", snap.frames.adj01.aiDeleted.length === 1 && snap.frames.adj01.annotations.some((a) => a.brand === "Hero" && a.tpoint === "Board"));
-t("adj: one deleted arrow remains", st.canvasUndoBtns.filter((b) => b.kind === "deleted").length === 1);
-t("adj: remaining deleted arrow remapped to 0", st.canvasUndoBtns.some((b) => b.kind === "deleted" && b.index === "0"));
+t("adj: one deleted target remains", st.canvasUndoTargets.filter((b) => b.kind === "deleted").length === 1);
+t("adj: remaining deleted target remapped to 0", st.canvasUndoTargets.some((b) => b.kind === "deleted" && b.index === "0"));
 
+await page.evaluate(() => window.__harnessHoverAiUndo("deleted", 0));
 await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="deleted"][data-ai-index="0"]');
 snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 st = await page.evaluate(() => window.__harnessState());
 t("adj: both deleted restored", snap.frames.adj01.aiDeleted.length === 0 && snap.frames.adj01.annotations.filter((a) => a.brand === "Hero").length === 2);
-t("adj: no undo arrows left", st.canvasUndoBtns.length === 0);
+t("adj: no undo targets left", st.canvasUndoTargets.length === 0);
 t("adj: changeCount cleared", snap.changes === 0);
 await page.screenshot({ path: path.join(artifacts, "ai-adj-undo-done.png") });
 
@@ -344,18 +347,22 @@ await page.evaluate(() => {
 	loadImg(0);
 });
 st = await page.evaluate(() => window.__harnessState());
-t("overlap: two distinct canvas indices", st.canvasUndoBtns.filter((b) => b.kind === "relabel").length === 2 &&
-	st.canvasUndoBtns[0].index !== st.canvasUndoBtns[1].index);
-t("overlap: badges deconflicted", (() => {
-	const a = st.canvasUndoBtns[0], b = st.canvasUndoBtns[1];
-	return !(!(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
-})());
+t("overlap: two distinct canvas targets", st.canvasUndoTargets.filter((b) => b.kind === "relabel").length === 2 &&
+	st.canvasUndoTargets[0].index !== st.canvasUndoTargets[1].index);
+t("overlap: smallest-area hover picks one", await page.evaluate(() => {
+	const t = AnnoAi.undoTargets().find((x) => x.kind === "relabel" && x.index === 1);
+	if (!t) return false;
+	annoAiHoverUndoTarget("relabel", 1, false);
+	const btns = document.querySelectorAll("#aiBoxUndoLayer .ai-box-undo-btn");
+	return btns.length === 1 && btns[0].getAttribute("data-ai-index") === "1";
+}));
 // Undo index 0 first via list, then canvas index 0 (was 1) — neighbor must not vanish early
 await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="relabel"][data-ai-index="0"] .ai-box-undo-btn');
 snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 st = await page.evaluate(() => window.__harnessState());
 t("overlap: undid only first overlapping", snap.frames.ov1.annotations.filter((a) => a.aiOriginalLabel === "Old|Y").length === 1);
-t("overlap: one list + one canvas arrow remain", st.boxListRows.filter((r) => r.kind === "relabel").length === 1 && st.canvasUndoBtns.filter((b) => b.kind === "relabel").length === 1);
+t("overlap: one list + one canvas target remain", st.boxListRows.filter((r) => r.kind === "relabel").length === 1 && st.canvasUndoTargets.filter((b) => b.kind === "relabel").length === 1);
+await page.evaluate(() => window.__harnessHoverAiUndo("relabel", 0));
 await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="relabel"]');
 snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 t("overlap: second undone without phantom clear", snap.frames.ov1.annotations.every((a) => a.brand === "Old" && a.aiReview === "ok" && !a.aiOriginalLabel));
@@ -369,18 +376,23 @@ t("added: lands on needs_review frame", st.frame === "00001" && st.filterMode ==
 t("added: changeCount includes 2 Gemini boxes", st.changeCount === 2);
 t("added: mock boxes marked ai-added", st.mocks.filter((m) => m.added).length === 2);
 t("added: teal dashed stroke", st.styles.filter((s) => s.aiReview === "added" && s.dash === 3 && s.strokeColor === "#3dcdc1").length === 2);
-t("added: AI+ badges on canvas", st.addedBadges.length === 2 && st.addedBadges.every((b) => b.text === "AI +"));
-t("added: badge tooltip shows aiReason", st.addedBadges.some((b) => /top-left LED/.test(b.title)));
-t("added: list rows + canvas ↩ for each",
+t("added: no AI+ badges on canvas", st.addedBadges.length === 0);
+t("added: list shows aiReason", st.boxListRows.filter((r) => r.kind === "added" && /top-left LED|sideline rope/.test(r.reason)).length === 2);
+t("added: list rows + canvas targets for each",
 	st.boxListRows.filter((r) => r.kind === "added").length === 2
-	&& st.canvasUndoBtns.filter((b) => b.kind === "added").length === 2);
+	&& st.canvasUndoTargets.filter((b) => b.kind === "added").length === 2
+	&& st.canvasUndoBtns.length === 0);
 t("added: canvas undo indices distinct", (() => {
-	const idxs = st.canvasUndoBtns.filter((b) => b.kind === "added").map((b) => b.index);
+	const idxs = st.canvasUndoTargets.filter((b) => b.kind === "added").map((b) => b.index);
 	return idxs.length === 2 && idxs[0] !== idxs[1];
 })());
+await page.hover('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"][data-ai-index="1"]');
+st = await page.evaluate(() => window.__harnessState());
+t("added: list↔canvas hover link", st.boxListRows.some((r) => r.kind === "added" && r.index === "1" && r.hover) && st.canvasUndoBtns.some((b) => b.kind === "added"));
 await page.screenshot({ path: path.join(artifacts, "ai-added-boxes.png") });
 
 // Per-box ↩ removes ONLY the clicked Gemini-added neighbor
+await page.evaluate(() => window.__harnessHoverAiUndo("added", 2));
 await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="added"][data-ai-index="2"]');
 snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 st = await page.evaluate(() => window.__harnessState());
@@ -389,8 +401,24 @@ t("added: removed only Boundary Rope neighbor",
 	&& snap.frames["00001"].annotations.some((a) => a.brand === "ANZ" && a.tpoint === "LED Sign" && a.aiReview === "added")
 	&& !snap.frames["00001"].annotations.some((a) => a.tpoint === "Boundary Rope"));
 t("added: Nike ok box untouched", snap.frames["00001"].annotations.some((a) => a.brand === "Nike" && a.aiReview === "ok"));
-t("added: one AI+ + one ↩ remain", st.addedBadges.length === 1 && st.canvasUndoBtns.filter((b) => b.kind === "added").length === 1);
+t("added: one canvas target remains", st.addedBadges.length === 0 && st.canvasUndoTargets.filter((b) => b.kind === "added").length === 1);
 await page.screenshot({ path: path.join(artifacts, "ai-added-one-undone.png") });
+
+// Shift+Z undoes the remaining hovered Gemini-added box
+await page.evaluate(() => {
+	window.__harnessHoverAiUndo("added", 1);
+	if (typeof annoAiUndoHoveredBox === "function") annoAiUndoHoveredBox();
+});
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("added: Shift+Z undid hovered Gemini box",
+	!(snap.frames["00001"].annotations || []).some((a) => a.aiReview === "added")
+	&& (snap.frames["00001"].annotations || []).some((a) => a.brand === "Nike"));
+// reload added fixtures for acceptance / bulk tests below
+await page.evaluate(() => window.__harnessLoadAdded());
+st = await page.evaluate(() => window.__harnessState());
+t("added: reloaded for accept/bulk path", st.changeCount === 2);
+await page.evaluate(() => window.__harnessHoverAiUndo("added", 2));
+await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="added"][data-ai-index="2"]');
 
 // Right Arrow / Next accepts remaining Gemini-added box (leaves it in annotations)
 await page.evaluate(() => {

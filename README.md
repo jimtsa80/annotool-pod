@@ -123,17 +123,17 @@ An upstream AI pipeline may add optional fields on each `images[imageName]` entr
 | Field | Values | Meaning |
 | --- | --- | --- |
 | `aiStatus` | `auto_ok` or `needs_review` | Whether the frame still needs a human look |
-| `aiReason` | short string (optional) | Why it needs review (hint bar + badge tooltip); semicolon-separated reasons |
-| `annotations[].aiReview` | `ok`, `relabel` (alias `relabeled`), `relabel_suggested`, `relabel_invalid`, `delete_suggested`, `uncertain`, `no_verdict`, `not_checked`, `unknown` | Per-box AI verdict; `uncertain` / `relabel` / `relabel_suggested` get a dashed amber outline |
+| `aiReason` | short string (optional) | Why it needs review (hint bar + per-box list); semicolon-separated reasons |
+| `annotations[].aiReview` | `ok`, `relabel` (alias `relabeled`), `relabel_suggested`, `relabel_invalid`, `delete_suggested`, `uncertain`, `no_verdict`, `not_checked`, `unknown`, `added` | Per-box AI verdict; `uncertain` gets a dashed amber outline, `relabel` a solid orange outline, Gemini `added` a dashed teal outline |
 | `annotations[].aiOriginalLabel` | string (optional) | Previous brand\|location before an AI relabel; kept through import/rebuild/export |
-| `aiDeleted` | array (optional) | Boxes Gemini removed from `annotations`; same geometry schema (`startPoint`/`diagPoint`/`brand`/`tpoint`, or `x`/`y`/`width`/`height`/`label`); kept through import/rebuild/export for undo |
+| `aiDeleted` | array (optional) | Boxes Gemini removed from `annotations`; same geometry schema (`startPoint`/`diagPoint`/`brand`/`tpoint`, or `x`/`y`/`width`/`height`/`label`); kept through import/rebuild/export for undo; shown as faint ghost outlines |
 
 Normal JSONs without these fields behave exactly as before. After import:
 
 - A 4-way filter appears next to Next/Prev (default **Προς έλεγχο**): **Όλα**, **Προς έλεγχο**, **Relabel**, **AI OK**, each with a live count. The three AI buckets partition every AI-checked frame: pure valid relabels → Relabel; other `needs_review` issues → Προς έλεγχο; `auto_ok` → AI OK. Next/Prev and A/S respect the active filter.
 - The open frame shows a compact **AI OK**, **Relabel**, or **Έλεγχος** badge when it has `aiStatus`.
 - On `needs_review` frames with a non-empty `aiReason`, a single-line **AI:** hint sits in a slim bar **above** the image (never over the canvas). Ellipsis + full tooltip. A tiny **×** / **◉** hides or shows the text; the choice is remembered in this browser (`annotool.aiReasonHint`). The bar height stays reserved on AI datasets so stepping between `auto_ok` and `needs_review` does not jump the layout.
-- Boxes with `aiReview` of `uncertain`, `relabel` / `relabeled`, or `relabel_suggested` keep a dashed amber outline until the annotator edits them. `aiReview`, `aiOriginalLabel`, and `aiDeleted` survive import, canvas rebuilds, and JSON export.
+- Boxes with `aiReview` of `uncertain` keep a dashed amber outline; `relabel` / `relabeled` / `relabel_suggested` use a solid orange outline; Gemini `added` uses a dashed teal outline (no on-image `AI +` badge). Deleted boxes show a faint non-interactive ghost. Hover a changed box (or its row in `#aiFrameBoxList`) to reveal a small outside ↩; **Shift+Z** undoes the hovered AI change. List rows show per-box `aiReason` when present. `aiReview`, `aiOriginalLabel`, and `aiDeleted` survive import, canvas rebuilds, and JSON export.
 - **Αναίρεση AI (N)** (next to the filter, only when the JSON has relabels or `aiDeleted`) opens a dark modal: undo a specific `Old → New` relabel pair, restore a specific deleted label, undo the current frame, or undo every AI change (with confirmation). **Αναίρεση αλλαγών frame** undoes relabels + restores deletes on the open frame only.
 - **Όλα AI OK → reviewed** (Export row) marks every `auto_ok` frame as `reviewed` and flushes the live file so the trainer receives them without stepping through each one. Disabled under **Χωρίς εκπαίδευση**.
 - JSON / json+csv exports still include every annotated frame (`auto_ok` and `needs_review`); the filter only affects navigation.
