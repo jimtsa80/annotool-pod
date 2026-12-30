@@ -162,6 +162,7 @@
 		if (job.status === "done") return "Ολοκληρώθηκε";
 		if (job.status === "error") return "Σφάλμα";
 		if (job.status === "canceled") return "Ακυρώθηκε";
+		if (job.status === "precheck_failed") return "Προέλεγχος — σταμάτησε";
 		if (job.status === "uploading") return "Ανέβασμα…";
 		if (job.status === "running") return "Εκτέλεση…";
 		return String(job.status || "—");
@@ -169,6 +170,97 @@
 	function isActiveStatus(st) {
 		st = String(st || "").toLowerCase();
 		return st === "uploading" || st === "running" || st === "queued";
+	}
+	function helpers() { return window.AnnoAiBatchApi || {}; }
+	function applyOptionPrefs() {
+		var h = helpers();
+		var prefs = h.loadOptionPrefs ? h.loadOptionPrefs() : { triageOnly: false, precheck: false, precheckMinOk: 0.4 };
+		var triage = $("aiBatchTriageOnly");
+		var pre = $("aiBatchPrecheck");
+		var minEl = $("aiBatchPrecheckMinOk");
+		if (triage) triage.checked = !!prefs.triageOnly;
+		if (pre) pre.checked = !!prefs.precheck;
+		if (minEl) minEl.value = String(h.minOkToPercent ? h.minOkToPercent(prefs.precheckMinOk) : 40);
+		syncPrecheckThreshEnabled();
+	}
+	function persistOptionPrefs() {
+		var h = helpers();
+		if (!h.saveOptionPrefs) return;
+		var triage = $("aiBatchTriageOnly");
+		var pre = $("aiBatchPrecheck");
+		var minEl = $("aiBatchPrecheckMinOk");
+		var pct = minEl ? Number(minEl.value) : 40;
+		h.saveOptionPrefs({
+			triageOnly: !!(triage && triage.checked),
+			precheck: !!(pre && pre.checked),
+			precheckMinOk: h.percentToMinOk ? h.percentToMinOk(pct) : (pct / 100)
+		});
+	}
+	function syncPrecheckThreshEnabled() {
+		var pre = $("aiBatchPrecheck");
+		var minEl = $("aiBatchPrecheckMinOk");
+		var label = $("aiBatchPrecheckThreshLabel");
+		var on = !!(pre && pre.checked);
+		if (minEl) minEl.disabled = !on;
+		if (label) label.classList.toggle("is-disabled", !on);
+	}
+	function syncFeatureOptions() {
+		var h = helpers();
+		var wrap = $("aiBatchOptions");
+		var triageWrap = $("aiBatchTriageWrap");
+		var preWrap = $("aiBatchPrecheckWrap");
+		var hasTriage = h.hasFeature ? h.hasFeature(statusCache, h.FEATURE_TRIAGE_ONLY || "triage_only") : false;
+		var hasPre = h.hasFeature ? h.hasFeature(statusCache, h.FEATURE_PRECHECK || "precheck") : false;
+		var prefs;
+		if (triageWrap) triageWrap.hidden = !hasTriage;
+		if (preWrap) preWrap.hidden = !hasPre;
+		if (wrap) wrap.hidden = !(hasTriage || hasPre);
+		if (hasTriage || hasPre) {
+			prefs = h.loadOptionPrefs ? h.loadOptionPrefs() : null;
+			if (prefs) {
+				var triage = $("aiBatchTriageOnly");
+				var pre = $("aiBatchPrecheck");
+				var minEl = $("aiBatchPrecheckMinOk");
+				if (hasTriage && triage) triage.checked = !!prefs.triageOnly;
+				if (hasPre && pre) pre.checked = !!prefs.precheck;
+				if (hasPre && minEl && h.minOkToPercent) minEl.value = String(h.minOkToPercent(prefs.precheckMinOk));
+			}
+		} else {
+			var triageOff = $("aiBatchTriageOnly");
+			var preOff = $("aiBatchPrecheck");
+			if (triageOff) triageOff.checked = false;
+			if (preOff) preOff.checked = false;
+		}
+		syncPrecheckThreshEnabled();
+	}
+	function readJobOptions() {
+		var h = helpers();
+		var hasTriage = h.hasFeature ? h.hasFeature(statusCache, h.FEATURE_TRIAGE_ONLY || "triage_only") : false;
+		var hasPre = h.hasFeature ? h.hasFeature(statusCache, h.FEATURE_PRECHECK || "precheck") : false;
+		var triage = $("aiBatchTriageOnly");
+		var pre = $("aiBatchPrecheck");
+		var minEl = $("aiBatchPrecheckMinOk");
+		var pct = minEl ? Number(minEl.value) : 40;
+		var minOk = h.percentToMinOk ? h.percentToMinOk(pct) : (isFinite(pct) ? Math.max(0, Math.min(1, pct / 100)) : 0.4);
+		return {
+			triage_only: !!(hasTriage && triage && triage.checked),
+			precheck: !!(hasPre && pre && pre.checked),
+			precheck_min_ok: minOk
+		};
+	}
+	function precheckCell(job) {
+		var h = helpers();
+		var est = h.formatPrecheckEstimate ? h.formatPrecheckEstimate(job && job.precheck) : "";
+		var st = String(job && job.status || "").toLowerCase();
+		var bits = [];
+		if (job && job.triage_only) bits.push('<span class="aiBatchFlag">μόνο διαχωρισμός</span>');
+		if (est) bits.push('<span class="aiBatchPreEst">' + esc(est) + "</span>");
+		if (st === "precheck_failed") {
+			bits.push('<div class="aiBatchPreFail">' +
+				esc(h.precheckFailedMessage ? h.precheckFailedMessage(job) : "Ο προέλεγχος δείχνει ότι δεν αξίζει να τρέξει πλήρως.") +
+				"</div>");
+		}
+		return bits.length ? bits.join(" ") : "—";
 	}
 	function renderProgress(job) {
 		var pct = Math.max(0, Math.min(100, Number(job && job.progress) || 0));
@@ -182,7 +274,7 @@
 		if (fill) fill.style.width = pct + "%";
 		if (bar) {
 			bar.classList.toggle("isDone", !!(job && job.status === "done"));
-			bar.classList.toggle("isError", !!(job && (job.status === "error" || job.status === "canceled")));
+			bar.classList.toggle("isError", !!(job && (job.status === "error" || job.status === "canceled" || job.status === "precheck_failed")));
 		}
 
 		var okEl = $("aiBatchSuccess");
@@ -203,6 +295,15 @@
 			if (okEl) {
 				okEl.innerHTML = bits.join("<br>");
 				okEl.hidden = false;
+			}
+		}
+		if (job && job.status === "precheck_failed") {
+			var h = helpers();
+			if (errEl) {
+				errEl.textContent = h.precheckFailedMessage
+					? h.precheckFailedMessage(job)
+					: "Ο προέλεγχος δείχνει ότι δεν αξίζει να τρέξει πλήρως.";
+				errEl.hidden = false;
 			}
 		}
 		if (job && (job.status === "error" || job.status === "canceled")) {
@@ -234,7 +335,10 @@
 					stopPoll();
 					setBusy(false);
 					activeJobId = null;
-					setFormMsg(job.status === "done" ? "Ολοκληρώθηκε." : (job.status === "canceled" ? "Ακυρώθηκε." : "Τελείωσε με σφάλμα."), job.status === "error");
+					if (job.status === "done") setFormMsg("Ολοκληρώθηκε.");
+					else if (job.status === "canceled") setFormMsg("Ακυρώθηκε.");
+					else if (job.status === "precheck_failed") setFormMsg(helpers().precheckFailedMessage ? helpers().precheckFailedMessage(job) : "Προέλεγχος: δεν αξίζει να συνεχίσει.", true);
+					else setFormMsg("Τελείωσε με σφάλμα.", true);
 					loadRecentJobs().catch(function () {});
 					refreshBriefJobOptions().catch(function () {});
 				}
@@ -255,6 +359,7 @@
 		setPill("badge-idle", "Online AI Batch: Έλεγχος…", "");
 		return ensureApi().status().then(function (h) {
 			statusCache = h;
+			syncFeatureOptions();
 			if (h && h.enabled === false) {
 				setPill("badge-bad", "Online AI Batch: Απενεργοποιημένο",
 					"Λείπει GEMINI_API_KEY στο pod.");
@@ -272,6 +377,7 @@
 			return h;
 		}, function (e) {
 			statusCache = null;
+			syncFeatureOptions();
 			setPill("badge-bad", e.status === 404 ? "Online AI Batch: Μη διαθέσιμο" : "Online AI Batch: Σφάλμα",
 				e.message || String(e));
 			setBriefPill("badge-bad", "Brief: μη διαθέσιμο");
@@ -337,7 +443,7 @@
 				tbl.innerHTML = '<tr><td class="hint">Καμία εκτέλεση ακόμα.</td></tr>';
 				return jobs;
 			}
-			var html = "<tr><th>Job</th><th>Ιδιοκτήτης</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>Family</th><th>OK / Έλεγχος</th><th></th></tr>";
+			var html = "<tr><th>Job</th><th>Ιδιοκτήτης</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>Family</th><th>OK / Έλεγχος</th><th>Προέλεγχος</th><th></th></tr>";
 			jobs.slice(0, 40).forEach(function (j) {
 				var id = j.job_id || j.id || "";
 				var st = j.status || "—";
@@ -349,6 +455,10 @@
 				acts.push('<button type="button" data-ai-job="' + esc(id) + '">Παρακολούθηση</button>');
 				if (isActiveStatus(st)) {
 					acts.push('<button type="button" data-ai-act="cancel" data-ai-job-id="' + esc(id) + '">Ακύρωση</button>');
+				}
+				if (String(st).toLowerCase() === "precheck_failed") {
+					acts.push('<button type="button" class="btnPrimary" data-ai-act="continue" data-ai-job-id="' + esc(id) + '">Συνέχισε ούτως ή άλλως</button>');
+					acts.push('<button type="button" class="danger" data-ai-act="cancel" data-ai-job-id="' + esc(id) + '">Ακύρωση</button>');
 				}
 				if (st === "done") {
 					acts.push('<button type="button" data-ai-act="download" data-ai-job-id="' + esc(id) + '">Λήψη</button>');
@@ -364,6 +474,7 @@
 					"<td>" + esc(pct) + "</td>" +
 					"<td>" + esc(fam) + "</td>" +
 					"<td>" + esc(ok) + " / " + esc(needs) + "</td>" +
+					"<td>" + precheckCell(j) + "</td>" +
 					'<td class="aiBatchJobActs">' + acts.join(" ") + "</td>" +
 					"</tr>";
 			});
@@ -556,8 +667,10 @@
 		$("aiBatchError") && ($("aiBatchError").hidden = true);
 		renderProgress({ status: "uploading", progress: 0, stage: "uploading" });
 
+		persistOptionPrefs();
 		return readPreJson().then(function (pre) {
 			var excl = excludedList();
+			var opts = readJobOptions();
 			return ensureApi().runJobPipeline({
 				family: family,
 				cluster_name: cluster,
@@ -565,6 +678,9 @@
 				pre_json: pre || undefined,
 				presets_txt: presetsTxtRaw || undefined,
 				excluded_labels: excl.length ? excl : undefined,
+				triage_only: opts.triage_only || undefined,
+				precheck: opts.precheck || undefined,
+				precheck_min_ok: opts.precheck ? opts.precheck_min_ok : undefined,
 				files: files,
 				maxPerRequest: maxPer,
 				onStage: function (stage) {
@@ -601,6 +717,16 @@
 		return ensureApi().cancelJob(id).then(function () {
 			setFormMsg("Αίτημα ακύρωσης στάλθηκε.");
 			return loadRecentJobs();
+		}, function (e) {
+			setFormMsg(e.message || String(e), true);
+		});
+	}
+	function continueJob(id) {
+		if (!id) return Promise.resolve();
+		setFormMsg("Συνέχεια παρά τον προέλεγχο…");
+		return ensureApi().continueJob(id).then(function () {
+			setFormMsg("Η εργασία συνεχίζει.");
+			return watchJob(id).then(function () { return loadRecentJobs(); });
 		}, function (e) {
 			setFormMsg(e.message || String(e), true);
 		});
@@ -936,6 +1062,17 @@
 		if ($("aiBatchJobsRefresh")) $("aiBatchJobsRefresh").addEventListener("click", function () {
 			loadRecentJobs().then(function () { return refreshBriefJobOptions(); }).catch(function () {});
 		});
+		if ($("aiBatchTriageOnly")) $("aiBatchTriageOnly").addEventListener("change", persistOptionPrefs);
+		if ($("aiBatchPrecheck")) {
+			$("aiBatchPrecheck").addEventListener("change", function () {
+				syncPrecheckThreshEnabled();
+				persistOptionPrefs();
+			});
+		}
+		if ($("aiBatchPrecheckMinOk")) {
+			$("aiBatchPrecheckMinOk").addEventListener("change", persistOptionPrefs);
+			$("aiBatchPrecheckMinOk").addEventListener("input", persistOptionPrefs);
+		}
 		var famSel = $("aiBatchFamily");
 		if (famSel) {
 			famSel.addEventListener("change", function () {
@@ -943,6 +1080,8 @@
 				refreshBriefJobOptions().catch(function () {});
 			});
 		}
+		applyOptionPrefs();
+		syncFeatureOptions();
 		renderPresetsUi();
 		renderExclusionUi();
 		if ($("aiBriefUpdate")) $("aiBriefUpdate").addEventListener("click", function () { startBriefUpdate(); });
@@ -959,6 +1098,7 @@
 					var act = actBtn.getAttribute("data-ai-act");
 					var jid = actBtn.getAttribute("data-ai-job-id");
 					if (act === "cancel") cancelJob(jid);
+					else if (act === "continue") continueJob(jid);
 					else if (act === "download") downloadJob(jid);
 					else if (act === "delete") deleteJob(jid);
 					return;

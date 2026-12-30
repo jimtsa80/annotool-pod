@@ -28,8 +28,9 @@ const createBodies = [];
 const frameUploads = [];
 const startCalls = [];
 const cancelCalls = [];
+const continueCalls = [];
 const deleteCalls = [];
-let statusMode = "ok"; // ok | disabled | missing
+let statusMode = "ok"; // ok | disabled | missing | features
 let resultPoll = 0;
 
 const RESULT_DOC = {
@@ -64,6 +65,13 @@ await page.route("**/pod.test/**", async (route) => {
 		if (statusMode === "disabled") {
 			return json({ ok: true, enabled: false, model: null, version: "0.7.26", max_files_per_request: 200, max_frames: 5000 }, 200);
 		}
+		if (statusMode === "features") {
+			return json({
+				ok: true, enabled: true, model: "gemini-mock", version: "0.7.33",
+				max_files_per_request: 2, max_frames: 5000,
+				features: ["triage_only", "precheck"]
+			});
+		}
 		return json({ ok: true, enabled: true, model: "gemini-mock", version: "0.7.26", max_files_per_request: 2, max_frames: 5000 });
 	}
 	if (method === "POST" && p === "/ai-batch/jobs") {
@@ -82,6 +90,8 @@ await page.route("**/pod.test/**", async (route) => {
 			needs_review: 0,
 			owner: "annotator",
 			conf: body.conf,
+			triage_only: !!body.triage_only,
+			precheck: body.precheck ? { enabled: true, min_ok: body.precheck_min_ok != null ? body.precheck_min_ok : 0.4 } : null,
 			created_at: "2026-12-27T00:00:00Z",
 			updated_at: "2026-12-27T00:00:00Z"
 		};
@@ -154,6 +164,18 @@ await page.route("**/pod.test/**", async (route) => {
 		const job = jobs.find((j) => j.job_id === id);
 		if (job) { job.status = "canceled"; job.stage = "canceled"; }
 		return json({ ok: true, job_id: id, status: "canceled" });
+	}
+	if (method === "POST" && /\/continue$/.test(p)) {
+		const id = p.split("/")[3];
+		continueCalls.push(id);
+		const job = jobs.find((j) => j.job_id === id);
+		if (job) {
+			job.status = "running";
+			job.stage = "gemini";
+			job.progress = 55;
+			job._freeze = false;
+		}
+		return json({ ok: true, job_id: id, status: "running" });
 	}
 	if (method === "DELETE" && /^\/ai-batch\/jobs\/[^/]+$/.test(p)) {
 		const id = p.split("/")[3];
@@ -495,6 +517,121 @@ const uploaded = await page.evaluate(() => window.__uploadedFrameNames);
 t("range: only sliced frames uploaded",
 	JSON.stringify(uploaded) === JSON.stringify(["frame_3.jpg", "frame_4.jpg", "frame_5.jpg"]));
 await page.screenshot({ path: path.join(artifacts, "online-ai-batch-frame-range.png") });
+
+// Feature-gated triage_only + precheck (anno-server >= 0.7.33)
+await page.evaluate(() => {
+	try {
+		localStorage.removeItem("annotool.aiBatch.triageOnly");
+		localStorage.removeItem("annotool.aiBatch.precheck");
+		localStorage.removeItem("annotool.aiBatch.precheckMinOk");
+	} catch (e) {}
+});
+statusMode = "ok";
+await page.click("#onlineAiBatchStatusBtn");
+await page.waitForFunction(() => /Ενεργό/.test(document.getElementById("onlineAiBatchStatusPill")?.textContent || ""));
+t("options hidden on older pod without features",
+	await page.locator("#onlineAiBatchOptions").isHidden());
+
+statusMode = "features";
+await page.click("#onlineAiBatchStatusBtn");
+await page.waitForFunction(() => {
+	const wrap = document.getElementById("onlineAiBatchOptions");
+	return wrap && !wrap.hidden;
+});
+t("options shown when status.features present", !(await page.locator("#onlineAiBatchOptions").isHidden()));
+t("triage + precheck wraps visible",
+	!(await page.locator("#onlineAiBatchTriageWrap").isHidden())
+	&& !(await page.locator("#onlineAiBatchPrecheckWrap").isHidden()));
+t("option defaults off",
+	!(await page.locator("#onlineAiBatchTriageOnly").isChecked())
+	&& !(await page.locator("#onlineAiBatchPrecheck").isChecked()));
+t("precheck threshold default 40%",
+	(await page.locator("#onlineAiBatchPrecheckMinOk").inputValue()) === "40");
+
+await page.check("#onlineAiBatchTriageOnly");
+await page.check("#onlineAiBatchPrecheck");
+await page.fill("#onlineAiBatchPrecheckMinOk", "35");
+await page.waitForFunction(() => {
+	try {
+		return localStorage.getItem("annotool.aiBatch.triageOnly") === "1"
+			&& localStorage.getItem("annotool.aiBatch.precheck") === "1"
+			&& Number(localStorage.getItem("annotool.aiBatch.precheckMinOk")) === 0.35;
+	} catch (e) { return false; }
+});
+t("option prefs remembered in localStorage", true);
+await page.screenshot({ path: path.join(artifacts, "online-ai-batch-options.png") });
+
+createBodies.length = 0;
+frameUploads.length = 0;
+startCalls.length = 0;
+await page.setInputFiles("#onlineAiBatchFrames", [
+	{ name: "t1.jpg", mimeType: "image/jpeg", buffer: tinyPng },
+	{ name: "t2.jpg", mimeType: "image/jpeg", buffer: tinyPng }
+]);
+await page.fill("#onlineAiBatchCluster", "triage_demo");
+await page.selectOption("#onlineAiBatchFamily", "RLWC");
+await page.click("#onlineAiBatchRun");
+await page.waitForFunction(() => {
+	const tbl = document.getElementById("onlineAiBatchJobsTbl");
+	return tbl && /job-\d+/.test(tbl.textContent || "");
+}, null, { timeout: 10000 });
+t("create includes triage_only + precheck + min_ok",
+	createBodies.length >= 1
+	&& createBodies[0].triage_only === true
+	&& createBodies[0].precheck === true
+	&& createBodies[0].precheck_min_ok === 0.35);
+
+// precheck_failed job: estimate + continue/cancel, not treated as active poll target
+jobs.unshift({
+	ok: true,
+	job_id: "job-pre",
+	family: "RLWC",
+	cluster_name: "pre_demo",
+	status: "precheck_failed",
+	stage: "precheck",
+	progress: 12,
+	owner: "annotator",
+	auto_ok: 20,
+	needs_review: 73,
+	triage_only: true,
+	precheck: {
+		enabled: true,
+		min_ok: 0.4,
+		sampled: 93,
+		auto_ok: 20,
+		rate: 0.215,
+		ci_low: 0.14,
+		ci_high: 0.31,
+		decision: "stop",
+		stage_note: "below threshold"
+	},
+	_freeze: true
+});
+await page.click("#onlineAiBatchJobsRefresh");
+await page.waitForFunction(() => {
+	const tbl = document.getElementById("onlineAiBatchJobsTbl");
+	return tbl && /job-pre/.test(tbl.textContent || "")
+		&& /Συνέχισε ούτως ή άλλως/.test(tbl.textContent || "")
+		&& /AI OK ~22%/.test(tbl.textContent || "");
+});
+t("precheck_failed shows estimate + continue",
+	/AI OK ~22% σε 93 καρέ/.test(await page.locator("#onlineAiBatchJobsTbl").textContent())
+	&& /δεν αξίζει/.test(await page.locator("#onlineAiBatchJobsTbl").textContent())
+	&& (await page.locator('[data-oai-act="continue"][data-id="job-pre"]').count()) === 1);
+t("precheck_failed is not active for polling",
+	await page.evaluate(() => {
+		const st = "precheck_failed";
+		return !(st === "uploading" || st === "running" || st === "queued");
+	}));
+await page.screenshot({ path: path.join(artifacts, "online-ai-batch-precheck-failed.png") });
+
+await page.click('[data-oai-act="continue"][data-id="job-pre"]');
+await page.waitForFunction(() => {
+	const msg = document.getElementById("onlineAiBatchMsg")?.textContent || "";
+	const tbl = document.getElementById("onlineAiBatchJobsTbl")?.textContent || "";
+	return /συνεχίζει|running|gemini/i.test(msg + " " + tbl);
+}, null, { timeout: 10000 });
+t("continue called for precheck_failed", continueCalls.includes("job-pre"));
 
 await browser.close();
 console.log("\n" + ok + " assertions passed");

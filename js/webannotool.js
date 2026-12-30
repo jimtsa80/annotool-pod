@@ -636,8 +636,68 @@ function clearAiReviewOnEdit(poly) {
 	applyAiReviewStyle(poly);
 }
 
+/* When true, AI Review shows triage-only results: YOLO boxes untouched,
+ * readable Greek reasons, no undo chrome. Set from doc.aiPipeline.triageOnly. */
+var _annoAiTriageOnly = false;
+
+function annoAiIsTriageOnly() {
+	return !!_annoAiTriageOnly;
+}
+
+function annoAiSetTriageOnly(on) {
+	_annoAiTriageOnly = !!on;
+}
+
+function annoAiDetectTriageOnly(doc) {
+	if (!doc || typeof doc !== "object") return false;
+	if (doc.aiPipeline && doc.aiPipeline.triageOnly) return true;
+	if (doc.ai_pipeline && doc.ai_pipeline.triageOnly) return true;
+	return false;
+}
+
+/**
+ * Human-readable Greek hint for triage-only aiReason fragments.
+ * e.g. missing: A|B → «Ίσως λείπει: A|B»
+ *      delete #1 (A|B) → «Πιθανώς λάθος κουτί: #1 (A|B)»
+ *      relabel #2 A|B -> C|D → «Πιθανώς λάθος ετικέτα: #2 A|B → C|D»
+ */
+function annoAiFormatTriageReasonHint(reason) {
+	var parts = annoAiSplitReasons(reason), out = [], i, p, m, kind;
+	for (i = 0; i < parts.length; i++) {
+		p = parts[i];
+		kind = annoAiReasonKind(p);
+		if (kind === "missing") {
+			m = p.match(/^\s*missing\s*:\s*(.*?)\s*$/i);
+			out.push("Ίσως λείπει: " + (m ? m[1] : p.replace(/^\s*missing\s*:\s*/i, "")));
+			continue;
+		}
+		if (kind === "delete") {
+			m = p.match(/^\s*delete\s*(.*)$/i);
+			out.push("Πιθανώς λάθος κουτί: " + String(m && m[1] != null ? m[1] : p).trim());
+			continue;
+		}
+		if (kind === "relabel" || kind === "relabel_invalid") {
+			m = p.match(/^\s*relabel\s*(.*)$/i);
+			out.push("Πιθανώς λάθος ετικέτα: " + String(m && m[1] != null ? m[1] : p).replace(/\s*->\s*/g, " → ").trim());
+			continue;
+		}
+		if (kind === "uncertain") {
+			out.push("Αβέβαιο: " + p.replace(/^\s*uncertain\b\s*/i, "").trim());
+			continue;
+		}
+		if (kind === "added") {
+			m = p.match(/^\s*added\s*(.*)$/i);
+			out.push("Πιθανώς λείπει κουτί: " + String(m && m[1] != null ? m[1] : p).trim());
+			continue;
+		}
+		out.push(p);
+	}
+	return out.join(" · ");
+}
+
 function annoAiClear() {
 	annoAiByName = {};
+	_annoAiTriageOnly = false;
 }
 
 function annoAiRemember(name, status, reason) {
@@ -1002,7 +1062,7 @@ function ensureAiReasonHintEls() {
 
 function paintFrameAiReasonHint() {
 	var els = ensureAiReasonHintEls();
-	var meta, reason, showStrip, prefOn, bar, hint, toggle, textEl, hasAi, reserve;
+	var meta, reason, display, showStrip, prefOn, bar, hint, toggle, textEl, hasAi, reserve;
 	if (!els) return;
 	bar = els.bar;
 	hint = els.hint;
@@ -1010,12 +1070,19 @@ function paintFrameAiReasonHint() {
 	hasAi = annoAiHasAny();
 	meta = (typeof imName !== "undefined" && imName) ? annoAiOf(imName) : null;
 	reason = (meta && meta.status === "needs_review" && meta.reason) ? String(meta.reason).trim() : "";
+	display = reason;
+	if (reason && annoAiIsTriageOnly()) {
+		display = annoAiFormatTriageReasonHint(reason) || reason;
+	}
 	prefOn = annoAiHintVisiblePref();
 	showStrip = !!(reason && prefOn);
 	/* Reserve a slim bar for every AI dataset so auto_ok ↔ needs_review does not jump. */
 	reserve = hasAi;
 	bar.hidden = !reserve;
-	bar.className = (reason && prefOn) ? "" : "ai-bar-empty";
+	bar.className = [
+		(reason && prefOn) ? "" : "ai-bar-empty",
+		annoAiIsTriageOnly() ? "ai-triage-only" : ""
+	].filter(Boolean).join(" ");
 	syncAiReasonBarWidth();
 	if (reason) {
 		toggle.hidden = false;
@@ -1034,7 +1101,7 @@ function paintFrameAiReasonHint() {
 	if (showStrip) {
 		hint.hidden = false;
 		hint.title = reason;
-		if (textEl) textEl.textContent = reason;
+		if (textEl) textEl.textContent = display;
 	} else {
 		hint.hidden = true;
 		hint.removeAttribute("title");
@@ -1689,6 +1756,20 @@ function annoAiRebuildFrameMeta(name, opts) {
 	entry = annoAiEnsureFrameEntry(name);
 	if (!entry) return null;
 	opts = opts || {};
+	/* Triage-only: reasons are advisory text over untouched YOLO boxes — never
+	   rebuild/drop them or flip needs_review → auto_ok. */
+	if (annoAiIsTriageOnly()) {
+		meta = annoAiOf(name) || (entry.aiStatus ? { status: annoAiNormalizeStatus(entry.aiStatus), reason: entry.aiReason || "" } : null);
+		status = meta && meta.status ? meta.status : (entry.aiStatus || "");
+		reason = meta && meta.reason != null ? String(meta.reason) : (entry.aiReason || "");
+		if (status) {
+			entry.aiStatus = status;
+			if (reason) entry.aiReason = reason;
+			else delete entry.aiReason;
+			annoAiRemember(name, status, reason);
+		}
+		return { status: status, reason: reason };
+	}
 	removedAddedLabels = opts.removedAddedLabels || null;
 	meta = annoAiOf(name) || (entry.aiStatus ? { status: annoAiNormalizeStatus(entry.aiStatus), reason: entry.aiReason || "" } : null);
 	parts = annoAiSplitReasons(meta && meta.reason);
@@ -2814,6 +2895,11 @@ function annoAiRenderUndoModal() {
 
 function annoAiOpenUndoModal() {
 	var modal = ensureAiUndoModalEls();
+	if (annoAiIsTriageOnly()) {
+		annoAiCloseUndoModal();
+		syncAiReviewUi();
+		return;
+	}
 	/* Probe with includeAccepted so accepted-only Gemini boxes can still open the modal (checkbox). */
 	var data = annoAiCollectChanges({ includeAccepted: true });
 	if (!data.total && !annoAiHasLastBulkRemoval()) {
@@ -3312,7 +3398,7 @@ function paintAiBoxUndoLayer() {
 	name = (typeof imName !== "undefined") ? imName : "";
 	layer = document.getElementById("aiBoxUndoLayer");
 	prevKey = _aiUndoHover.activeKey || _aiUndoHover.listKey;
-	if (!name || !annoAiHasAny() || !annoAiFrameHasUndoable(name)) {
+	if (!name || !annoAiHasAny() || annoAiIsTriageOnly() || !annoAiFrameHasUndoable(name)) {
 		_aiUndoHover.targets = [];
 		_aiUndoHover.activeKey = "";
 		_aiUndoHover.listKey = "";
@@ -3444,6 +3530,7 @@ function annoAiHoverUndoTarget(kind, index, fromList) {
 
 function annoAiUndoHoveredBox() {
 	var t = null, key;
+	if (annoAiIsTriageOnly()) return 0;
 	key = _aiUndoHover.activeKey || _aiUndoHover.listKey;
 	if (key) t = annoAiFindUndoTarget(key.split(":")[0], key.split(":")[1]);
 	if (!t) return 0;
@@ -3475,7 +3562,7 @@ function paintAiFrameBoxList() {
 	el = ensureAiFrameBoxListEl();
 	if (!el) return;
 	name = (typeof imName !== "undefined") ? imName : "";
-	if (!name || !annoAiHasAny() || !annoAiFrameHasUndoable(name)) {
+	if (!name || !annoAiHasAny() || annoAiIsTriageOnly() || !annoAiFrameHasUndoable(name)) {
 		el.innerHTML = "";
 		el.hidden = true;
 		paintAiBoxUndoLayer();
@@ -3634,9 +3721,10 @@ function syncAiUndoToolbar() {
 	var wrap = document.getElementById("aiReviewWrap");
 	var btn = document.getElementById("aiUndoBtn");
 	var frameBtn = document.getElementById("aiUndoFrameBtn");
-	var n, has, frameHas;
+	var n, has, frameHas, triage;
 	has = annoAiHasAny();
-	n = annoAiChangeCount();
+	triage = annoAiIsTriageOnly();
+	n = triage ? 0 : annoAiChangeCount();
 	if (!btn && wrap && typeof wrap.appendChild === "function") {
 		btn = document.createElement("button");
 		btn.type = "button";
@@ -3655,11 +3743,11 @@ function syncAiUndoToolbar() {
 		wrap.appendChild(frameBtn);
 	}
 	if (btn) {
-		btn.hidden = !(has && n > 0);
+		btn.hidden = triage || !(has && n > 0);
 		btn.textContent = "Αναίρεση AI (" + n + ")";
 		btn.title = "Αναίρεση relabel / επαναφορά διαγραφών AI";
 	}
-	frameHas = !!(has && typeof imName !== "undefined" && imName && annoAiFrameHasUndoable(imName));
+	frameHas = !!(!triage && has && typeof imName !== "undefined" && imName && annoAiFrameHasUndoable(imName));
 	if (frameBtn) {
 		frameBtn.hidden = !frameHas;
 		frameBtn.title = "Αναίρεση όλων των AI αλλαγών στο τρέχον καρέ";
@@ -3791,6 +3879,9 @@ window.AnnoAi = {
 	paintHint: paintFrameAiReasonHint,
 	hintVisible: annoAiHintVisiblePref,
 	setHintVisible: function (on) { annoAiSetHintVisiblePref(!!on); paintFrameAiReasonHint(); },
+	isTriageOnly: annoAiIsTriageOnly,
+	setTriageOnly: annoAiSetTriageOnly,
+	formatTriageReason: annoAiFormatTriageReasonHint,
 	normalizeReview: annoAiNormalizeReview,
 	needsAttention: boxNeedsAiAttention,
 	applyBoxStyle: applyAiReviewStyle,
@@ -5031,18 +5122,21 @@ function mergeAnnotationPayload(data) {
 /* Apply an AI-reviewed annotation document (e.g. *_ai.json from Online AI Batch)
  * into the existing AI Review workflow. Does not touch live predictions. */
 function AnnoAiApplyReviewDoc(doc, opts) {
-	var merge, lastCurrent, idx;
+	var merge, lastCurrent, idx, triage;
 	opts = opts || {};
 	if (!doc || typeof doc !== "object") throw new Error("κενό AI review JSON");
 	merge = !!opts.merge;
 	lastCurrent = doc.currentImage || "";
+	triage = annoAiDetectTriageOnly(doc);
 	if (!merge) {
 		allAnnotations = doc;
 		if (!allAnnotations.images) allAnnotations.images = {};
 		if (!allAnnotations.presets) allAnnotations.presets = (typeof presets !== "undefined" ? presets : {});
 		annoAiClear();
+		annoAiSetTriageOnly(triage);
 		annoAiIngestImages(allAnnotations.images);
 	} else {
+		if (triage) annoAiSetTriageOnly(true);
 		mergeAnnotationPayload(doc);
 	}
 	if (prefs && prefs.seelater && prefs.seelater.length > 0) {
@@ -5092,6 +5186,7 @@ function loadAnnotations() {
                 if (!allAnnotations.images) allAnnotations.images = {};
                 if (!allAnnotations.presets) allAnnotations.presets = presets;
                 annoAiClear();
+                annoAiSetTriageOnly(annoAiDetectTriageOnly(parsed[i]));
                 annoAiIngestImages(allAnnotations.images);
                 if (parsed[i].currentImage) lastCurrent = parsed[i].currentImage;
                 parsed[i] = null;
@@ -5100,6 +5195,7 @@ function loadAnnotations() {
         }
         for (i = 0; i < parsed.length; i++) {
             if (!parsed[i]) continue;
+            if (annoAiDetectTriageOnly(parsed[i])) annoAiSetTriageOnly(true);
             mergeAnnotationPayload(parsed[i]);
             if (parsed[i].currentImage) lastCurrent = parsed[i].currentImage
         }

@@ -743,6 +743,11 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	background: rgba(45, 58, 66, 0.35);
 	border-color: rgba(90, 110, 120, 0.35);
 }
+/* Triage-only: advisory reasons over untouched YOLO — same strip, slight cool tint */
+#aiReasonBar.ai-triage-only:not(.ai-bar-empty) {
+	background: rgba(42, 92, 110, 0.28);
+	border-color: rgba(72, 130, 150, 0.4);
+}
 #aiReasonBar[hidden] { display: none !important; }
 #aiReasonHintToggle {
 	position: static;

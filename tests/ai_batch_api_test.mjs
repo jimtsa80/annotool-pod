@@ -276,4 +276,90 @@ let err503 = null;
 try { await api404.status(); } catch (e) { err503 = e; }
 t("503 greek message", err503 && /GEMINI_API_KEY/.test(err503.message) && err503.status === 503);
 
+t("hasFeature reads status.features",
+	w.AnnoAiBatchApi.hasFeature({ features: ["triage_only", "precheck"] }, "triage_only")
+	&& w.AnnoAiBatchApi.hasFeature({ features: ["triage_only", "precheck"] }, "precheck")
+	&& !w.AnnoAiBatchApi.hasFeature({ features: ["triage_only"] }, "precheck")
+	&& !w.AnnoAiBatchApi.hasFeature({}, "triage_only")
+	&& !w.AnnoAiBatchApi.hasFeature(null, "triage_only"));
+t("formatPrecheckEstimate greek summary",
+	w.AnnoAiBatchApi.formatPrecheckEstimate({ rate: 0.215, sampled: 93 }) === "AI OK ~22% σε 93 καρέ"
+	&& w.AnnoAiBatchApi.formatPrecheckEstimate(null) === ""
+	&& /δεν αξίζει/.test(w.AnnoAiBatchApi.precheckFailedMessage({
+		precheck: { rate: 0.22, sampled: 93 }
+	})));
+t("percentToMinOk / minOkToPercent round-trip",
+	w.AnnoAiBatchApi.percentToMinOk(40) === 0.4
+	&& w.AnnoAiBatchApi.minOkToPercent(0.35) === 35
+	&& w.AnnoAiBatchApi.percentToMinOk(150) === 1
+	&& w.AnnoAiBatchApi.percentToMinOk(-5) === 0);
+
+w.fetch = async (url, init = {}) => {
+	const u = new URL(url);
+	const method = init.method || "GET";
+	calls.push({ method, path: u.pathname, body: init.body, headers: init.headers || {} });
+	if (u.pathname === "/ai-batch/jobs" && method === "POST") {
+		return new R(JSON.stringify({ ok: true, job_id: "j2", status: "uploading" }), {
+			status: 200, headers: { "content-type": "application/json" }
+		});
+	}
+	if (/\/frames$/.test(u.pathname) && method === "POST") {
+		return new R(JSON.stringify({ ok: true, job_id: "j2", batch_count: 1, total_uploaded: 1 }), {
+			status: 200, headers: { "content-type": "application/json" }
+		});
+	}
+	if (/\/start$/.test(u.pathname)) {
+		return new R(JSON.stringify({ ok: true, job_id: "j2", status: "running" }), {
+			status: 200, headers: { "content-type": "application/json" }
+		});
+	}
+	if (/\/continue$/.test(u.pathname) && method === "POST") {
+		return new R(JSON.stringify({ ok: true, job_id: "j2", status: "running" }), {
+			status: 200, headers: { "content-type": "application/json" }
+		});
+	}
+	return new R(JSON.stringify({ detail: "no" }), { status: 404, headers: { "content-type": "application/json" } });
+};
+calls.length = 0;
+const apiFeat = w.AnnoAiBatchApi.create(() => "http://pod.test", () => "tok");
+const featPipe = await apiFeat.runJobPipeline({
+	family: "RLWC",
+	cluster_name: "feat",
+	triage_only: true,
+	precheck: true,
+	precheck_min_ok: 0.35,
+	files: [new w.File([new Uint8Array([1])], "a.jpg", { type: "image/jpeg" })],
+	maxPerRequest: 10
+});
+t("pipeline with triage+precheck ok", featPipe.job_id === "j2");
+const featBody = JSON.parse(calls.find((c) => c.method === "POST" && c.path === "/ai-batch/jobs").body);
+t("create body includes triage_only + precheck fields",
+	featBody.triage_only === true
+	&& featBody.precheck === true
+	&& featBody.precheck_min_ok === 0.35);
+const cont = await apiFeat.continueJob("j2");
+t("continueJob posts /continue",
+	cont.job_id === "j2"
+	&& calls.some((c) => c.method === "POST" && /\/continue$/.test(c.path)));
+
+t("index has triage/precheck form controls",
+	/id="onlineAiBatchTriageOnly"/.test(indexHtml)
+	&& /Μόνο διαχωρισμός AI OK/.test(indexHtml)
+	&& /id="onlineAiBatchPrecheck"/.test(indexHtml)
+	&& /Προέλεγχος με δείγμα/.test(indexHtml)
+	&& /id="onlineAiBatchPrecheckMinOk"/.test(indexHtml));
+t("admin has triage/precheck form controls",
+	/id="aiBatchTriageOnly"/.test(adminHtml)
+	&& /id="aiBatchPrecheck"/.test(adminHtml)
+	&& /id="aiBatchPrecheckMinOk"/.test(adminHtml));
+t("batch JS wires continue + feature gates",
+	/continueJob|data-oai-act="continue"|precheck_failed/.test(batchJs)
+	&& /continueJob|data-ai-act="continue"|precheck_failed/.test(adminJs)
+	&& /hasFeature|FEATURE_TRIAGE_ONLY|FEATURE_PRECHECK/.test(batchJs)
+	&& /hasFeature|FEATURE_TRIAGE_ONLY|FEATURE_PRECHECK/.test(adminJs));
+t("ai-batch assets cache bust v5",
+	/ai-batch-api\.js\?v=5/.test(indexHtml)
+	&& /ai-batch\.js\?v=5/.test(indexHtml)
+	&& /admin-ai-batch\.js\?v=7/.test(adminHtml));
+
 console.log("\n" + ok + " assertions passed");

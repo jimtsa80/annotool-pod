@@ -39,15 +39,16 @@ t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v61", /webannotool\.js\?v=61/.test(html));
+t("webannotool cache bust v63", /webannotool\.js\?v=63/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v56", /modern\.css\?v=56/.test(html));
+t("modern.css cache bust v58", /modern\.css\?v=58/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
 t("keyboard cache bust v16", /keyboard\.js\?v=16/.test(html));
-t("shortcuts-modal cache bust v6", /shortcuts-modal\.js\?v=6/.test(html));
-t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")) && /και στα καρέ που έχω ήδη δει/.test(read("js/shortcuts-modal.js")));
-t("ai-batch assets cache bust", /ai-batch-api\.js\?v=4/.test(html) && /ai-batch\.js\?v=4/.test(html) && /ai-batch\.css\?v=4/.test(html));
+t("shortcuts-modal cache bust v8", /shortcuts-modal\.js\?v=8/.test(html));
+t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")) && /και στα καρέ που έχω ήδη δει/.test(read("js/shortcuts-modal.js")) && /Μόνο διαχωρισμός AI OK/.test(read("js/shortcuts-modal.js")) && /Προέλεγχος με δείγμα/.test(read("js/shortcuts-modal.js")) && /Ίσως λείπει/.test(read("js/shortcuts-modal.js")));
+t("ai-batch assets cache bust", /ai-batch-api\.js\?v=5/.test(html) && /ai-batch\.js\?v=5/.test(html) && /ai-batch\.css\?v=5/.test(html));
+t("triage-only helpers present", /annoAiIsTriageOnly/.test(src) && /annoAiFormatTriageReasonHint/.test(src) && /aiPipeline\.triageOnly/.test(src));
 t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /AI_RELABEL_STROKE/.test(src) && /AI_DELETED_STROKE/.test(src) && /aiReview:\s*"added"|added:\s*1/.test(src));
 t("AI+ badge removed from overlay CSS", !/\.ai-box-added-badge/.test(css) && /\.ai-box-ghost/.test(css) && /\.ai-box-hover-ring/.test(css));
 t("added undo helpers present", /function annoAiRemoveOneAdded\(/.test(src) && /function annoAiFindAddedIndex\(/.test(src) && /function annoAiRemoveAddedOnFrame\(/.test(src));
@@ -1024,6 +1025,88 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	sandbox.annoAiSetFilter("all");
 	t("filter all first is 0", sandbox.firstComboIndex() === 0);
 	t("filter all seek next from 0 -> 1", sandbox.seekCombo(0, 1) === 1);
+}
+
+/* ---- triage-only review: Greek reasons, no undo, preserve status ---- */
+{
+	const stemChunk = extract(src, /function imageStem\(/, /\nfunction countGrouped\(/);
+	const aiChunk = extract(src, /function annoAiNormalizeStatus\(/, /\nfunction uniqueArr\(/);
+	const aiFns = aiChunk.replace(/\nwindow\.AnnoAi = \{[\s\S]*$/, "\n");
+	const sandbox = {
+		console, Object, String, Math, Array, JSON,
+		document: { getElementById: () => null },
+		window: {},
+		imIndices: ["t1", "t2"],
+		allAnnotations: { images: {} },
+		brd: null,
+		Noty: function () { return { show() {} }; }
+	};
+	vm.createContext(sandbox);
+	vm.runInContext(stemChunk + "\n" + aiFns, sandbox);
+
+	const reason = "missing: Castore|Socks; delete #1 (A|B); relabel #2 A|B -> C|D";
+	const greek = sandbox.annoAiFormatTriageReasonHint(reason);
+	t("triage reason: missing Greek", /Ίσως λείπει:\s*Castore\|Socks/.test(greek));
+	t("triage reason: delete Greek", /Πιθανώς λάθος κουτί:\s*#1 \(A\|B\)/.test(greek));
+	t("triage reason: relabel Greek", /Πιθανώς λάθος ετικέτα:\s*#2 A\|B → C\|D/.test(greek));
+	t("triage detect from aiPipeline",
+		sandbox.annoAiDetectTriageOnly({ aiPipeline: { triageOnly: true } }) === true
+		&& sandbox.annoAiDetectTriageOnly({ images: {} }) === false);
+
+	sandbox.allAnnotations.images = {
+		"t1": {
+			imageName: "t1",
+			aiStatus: "needs_review",
+			aiReason: reason,
+			annotations: [
+				{ brand: "Yolo", tpoint: "Box", hits: 1, startPoint: [0, 0], diagPoint: [10, 10], aiReview: "ok" }
+			]
+		},
+		"t2": {
+			imageName: "t2",
+			aiStatus: "auto_ok",
+			annotations: [
+				{ brand: "Yolo", tpoint: "Ok", hits: 1, startPoint: [0, 0], diagPoint: [8, 8], aiReview: "ok" }
+			]
+		}
+	};
+	sandbox.annoAiClear();
+	sandbox.annoAiSetTriageOnly(true);
+	sandbox.annoAiIngestImages(sandbox.allAnnotations.images);
+	t("triage mode on", sandbox.annoAiIsTriageOnly() === true);
+	t("triage keeps Όλα/Προς έλεγχο/AI OK filters",
+		sandbox.annoAiCounts().needs === 1 && sandbox.annoAiCounts().ok === 1);
+	t("triage YOLO-only frames have no undoable boxes",
+		!sandbox.annoAiFrameHasUndoable("t1") && sandbox.annoAiChangeCount() === 0);
+	const before = String(sandbox.allAnnotations.images.t1.aiReason || "");
+	sandbox.annoAiRebuildFrameMeta("t1");
+	t("triage rebuild preserves reason (no auto_ok flip)",
+		sandbox.allAnnotations.images.t1.aiStatus === "needs_review"
+		&& sandbox.allAnnotations.images.t1.aiReason === before
+		&& sandbox.annoAiOf("t1").status === "needs_review"
+		&& sandbox.annoAiOf("t1").reason === before);
+
+	/* Without triage flag, advisory delete/relabel text alone would flip to auto_ok
+	   when there are no matching annotation changes — that must stay for normal mode. */
+	sandbox.annoAiClear();
+	t("clear resets triage flag", sandbox.annoAiIsTriageOnly() === false);
+	sandbox.allAnnotations.images = {
+		"n1": {
+			imageName: "n1",
+			aiStatus: "needs_review",
+			aiReason: "missing: Alpha|A; delete #1 (Gone|X); relabel #1 Old|Loc -> Keep|Loc",
+			annotations: [
+				{ brand: "Keep", tpoint: "Loc", hits: 1, startPoint: [1, 1], diagPoint: [5, 5], aiReview: "relabel", aiOriginalLabel: "Old|Loc" }
+			]
+		}
+	};
+	sandbox.imIndices = ["n1"];
+	sandbox.annoAiIngestImages(sandbox.allAnnotations.images);
+	t("normal still has undoable change",
+		sandbox.annoAiChangeCount() >= 1 && sandbox.annoAiFrameHasUndoable("n1"));
+	t("AnnoAiApplyReviewDoc sets triageOnly from pipeline",
+		/annoAiDetectTriageOnly|aiPipeline\.triageOnly/.test(src)
+		&& /annoAiSetTriageOnly\(triage\)/.test(src));
 }
 
 console.log("\n" + ok + " assertions passed");

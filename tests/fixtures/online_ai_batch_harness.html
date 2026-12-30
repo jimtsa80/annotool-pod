@@ -100,6 +100,31 @@ body { margin: 0; background: #1a2228; color: #e8eef2; font-family: system-ui, s
 				<label>Confidence
 					<input id="onlineAiBatchConf" type="number" value="0.25" min="0" max="1" step="0.01">
 				</label>
+				<div id="onlineAiBatchOptions" class="onlineAiBatchOptions" hidden>
+					<label class="onlineAiBatchCheck onlineAiBatchOption" id="onlineAiBatchTriageWrap" hidden>
+						<input id="onlineAiBatchTriageOnly" type="checkbox">
+						<span>
+							<strong>Μόνο διαχωρισμός AI OK</strong>
+							<span class="hint">Το Gemini χωρίζει μόνο τα καρέ σε AI OK / προς έλεγχο και αφήνει τα κουτιά YOLO ανέπαφα.</span>
+						</span>
+					</label>
+					<div class="onlineAiBatchOption" id="onlineAiBatchPrecheckWrap" hidden>
+						<label class="onlineAiBatchCheck">
+							<input id="onlineAiBatchPrecheck" type="checkbox">
+							<span>
+								<strong>Προέλεγχος με δείγμα</strong>
+								<span class="hint">Τρέχει πρώτα αυτόματο δείγμα· αν το AI OK είναι κάτω από το όριο, σταματά για απόφαση.</span>
+							</span>
+						</label>
+						<label class="onlineAiBatchPrecheckThresh" id="onlineAiBatchPrecheckThreshLabel">
+							Όριο AI OK
+							<span class="onlineAiBatchFieldRow">
+								<input id="onlineAiBatchPrecheckMinOk" type="number" min="0" max="100" step="1" value="40" inputmode="numeric">
+								<span class="hint">%</span>
+							</span>
+						</label>
+					</div>
+				</div>
 				<div class="onlineAiBatchActions">
 					<button type="button" id="onlineAiBatchRun" class="btnPrimary">Εκκίνηση AI Batch</button>
 					<span id="onlineAiBatchUploadMsg" class="hint"></span>

@@ -1322,6 +1322,66 @@ td .hint { font-size: 11px; }
 #aiBatchJobsTbl .jobStatus.done { color: var(--ok); }
 #aiBatchJobsTbl .jobStatus.error { color: var(--bad); }
 #aiBatchJobsTbl .jobStatus.canceled { color: var(--warn); }
+#aiBatchJobsTbl .jobStatus.precheck_failed { color: #c9852c; }
+
+.aiBatchOptions {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0 0 12px;
+	padding: 10px 12px;
+	border: 1px solid var(--line, #d8dee6);
+	border-radius: 8px;
+	background: var(--panel-soft, #f6f8fa);
+}
+.aiBatchOptions[hidden] { display: none !important; }
+.aiBatchOptionCheck {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	margin: 0;
+	font-size: 13px;
+	cursor: pointer;
+}
+.aiBatchOptionCheck > span {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.aiBatchOptionCheck .hint { font-weight: 500; }
+.aiBatchOptionBlock {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.aiBatchPrecheckThresh {
+	max-width: 180px;
+	margin-left: 24px !important;
+}
+.aiBatchPrecheckThresh.is-disabled { opacity: 0.45; }
+.aiBatchPreEst {
+	display: inline-block;
+	font-size: 12px;
+	font-weight: 650;
+	color: #8a5a16;
+}
+.aiBatchFlag {
+	display: inline-block;
+	margin-right: 4px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 10px;
+	font-weight: 700;
+	background: #eef2f6;
+	border: 1px solid #d0d7de;
+}
+.aiBatchPreFail {
+	margin-top: 4px;
+	font-size: 12px;
+	line-height: 1.35;
+	color: #a35b12;
+	font-weight: 650;
+}
 
 /* ---- Auto-Brief (AI Batch) ---- */
 .aiBriefBlock { margin-bottom: 12px; }
