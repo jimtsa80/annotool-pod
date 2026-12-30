@@ -1,6 +1,7 @@
 /* Shared pod /ai-batch/* client (anno-server >= 0.7.26).
  * Used by the annotator Online AI Batch panel and the Admin AI Batch tab.
  * Supports anno-server >= 0.7.29 presets_txt + excluded_labels on job create.
+ * Supports anno-server >= 0.7.33 triage_only + precheck (feature-gated via status.features).
  */
 (function (global) {
 	"use strict";
@@ -8,6 +9,12 @@
 	var DEFAULT_MAX_FILES = 200;
 	var IMAGE_RE = /\.(jpe?g|png|webp|bmp|gif)$/i;
 	var RANGE_SUFFIX_RE = /_\d+-\d+$/;
+	var FEATURE_TRIAGE_ONLY = "triage_only";
+	var FEATURE_PRECHECK = "precheck";
+	var LS_TRIAGE_ONLY = "annotool.aiBatch.triageOnly";
+	var LS_PRECHECK = "annotool.aiBatch.precheck";
+	var LS_PRECHECK_MIN_OK = "annotool.aiBatch.precheckMinOk";
+	var DEFAULT_PRECHECK_MIN_OK = 0.4;
 
 	/**
 	 * Case-insensitive natural (alphanum) compare — same algorithm as
@@ -248,6 +255,144 @@
 		return out;
 	}
 
+	function statusFeatures(status) {
+		var feats = status && status.features;
+		if (!Array.isArray(feats)) return [];
+		return feats.map(function (f) { return String(f || "").trim(); }).filter(Boolean);
+	}
+
+	function hasFeature(status, name) {
+		var want = String(name || "").trim();
+		var feats, i;
+		if (!want) return false;
+		feats = statusFeatures(status);
+		for (i = 0; i < feats.length; i++) {
+			if (feats[i] === want) return true;
+		}
+		return false;
+	}
+
+	/** Inclusive float clamp to [0, 1] (general). */
+	function clamp01(n, fallback) {
+		n = Number(n);
+		if (!isFinite(n)) return fallback;
+		if (n < 0) return 0;
+		if (n > 1) return 1;
+		return n;
+	}
+
+	/**
+	 * Server requires 0 < precheck_min_ok < 1 (422 for 0 or 1).
+	 * Clamp to [0.01, 0.99] corresponding to UI 1–99%.
+	 */
+	function clampPrecheckMinOk(n, fallback) {
+		n = Number(n);
+		if (!isFinite(n)) return fallback != null ? clampPrecheckMinOk(fallback, DEFAULT_PRECHECK_MIN_OK) : DEFAULT_PRECHECK_MIN_OK;
+		if (n <= 0) return 0.01;
+		if (n >= 1) return 0.99;
+		return n;
+	}
+
+	function clampPrecheckPercent(pct, fallback) {
+		pct = Number(pct);
+		if (!isFinite(pct)) pct = Number(fallback);
+		if (!isFinite(pct)) pct = Math.round(DEFAULT_PRECHECK_MIN_OK * 100);
+		if (pct < 1) return 1;
+		if (pct > 99) return 99;
+		return Math.round(pct);
+	}
+
+	function readLsBool(key, fallback) {
+		try {
+			var raw = localStorage.getItem(key);
+			if (raw == null) return !!fallback;
+			return raw === "1" || raw === "true";
+		} catch (e) {
+			return !!fallback;
+		}
+	}
+
+	function writeLsBool(key, on) {
+		try { localStorage.setItem(key, on ? "1" : "0"); } catch (e) {}
+	}
+
+	function readLsPrecheckMinOk(key, fallback) {
+		try {
+			var raw = localStorage.getItem(key);
+			if (raw == null || raw === "") return clampPrecheckMinOk(fallback, DEFAULT_PRECHECK_MIN_OK);
+			return clampPrecheckMinOk(raw, DEFAULT_PRECHECK_MIN_OK);
+		} catch (e) {
+			return clampPrecheckMinOk(fallback, DEFAULT_PRECHECK_MIN_OK);
+		}
+	}
+
+	function writeLsPrecheckMinOk(key, value) {
+		try { localStorage.setItem(key, String(clampPrecheckMinOk(value, DEFAULT_PRECHECK_MIN_OK))); } catch (e) {}
+	}
+
+	function loadOptionPrefs() {
+		return {
+			triageOnly: readLsBool(LS_TRIAGE_ONLY, false),
+			precheck: readLsBool(LS_PRECHECK, false),
+			precheckMinOk: readLsPrecheckMinOk(LS_PRECHECK_MIN_OK, DEFAULT_PRECHECK_MIN_OK)
+		};
+	}
+
+	function saveOptionPrefs(prefs) {
+		prefs = prefs || {};
+		if (prefs.triageOnly != null) writeLsBool(LS_TRIAGE_ONLY, !!prefs.triageOnly);
+		if (prefs.precheck != null) writeLsBool(LS_PRECHECK, !!prefs.precheck);
+		if (prefs.precheckMinOk != null) writeLsPrecheckMinOk(LS_PRECHECK_MIN_OK, prefs.precheckMinOk);
+	}
+
+	/** Percent input (1–99) ↔ float (0.01–0.99) for precheck_min_ok. */
+	function percentToMinOk(pct) {
+		return clampPrecheckPercent(pct, 40) / 100;
+	}
+
+	function minOkToPercent(minOk) {
+		return clampPrecheckPercent(clampPrecheckMinOk(minOk, DEFAULT_PRECHECK_MIN_OK) * 100, 40);
+	}
+
+	function finiteOrNull(v) {
+		if (v == null || v === "") return null;
+		var n = Number(v);
+		return isFinite(n) ? n : null;
+	}
+
+	/**
+	 * Compact Greek summary of a job.precheck object, e.g. «AI OK ~22% σε 93 καρέ».
+	 * Returns "" until the sample is scored (rate null) or nothing has been sampled.
+	 * Do not use Number(null) — that is 0 and would show «AI OK ~0%».
+	 */
+	function formatPrecheckEstimate(precheck) {
+		var pc = precheck;
+		var rate, pct, sampled;
+		if (!pc || typeof pc !== "object") return "";
+		/* rate / ci_low / ci_high / decision are null until the sample is scored.
+		   Number(null) === 0 would wrongly show «AI OK ~0%». */
+		rate = finiteOrNull(pc.rate);
+		sampled = finiteOrNull(pc.sampled);
+		if (rate == null) return "";
+		if (sampled == null || sampled <= 0) return "";
+		pct = Math.round(rate * 100);
+		return "AI OK ~" + pct + "% σε " + formatElCount(sampled) + " καρέ";
+	}
+
+	function stageLabelGreek(stageOrStatus) {
+		var s = String(stageOrStatus || "").toLowerCase();
+		if (s === "precheck") return "Προέλεγχος…";
+		if (s === "precheck_failed") return "Προέλεγχος — σταμάτησε";
+		return "";
+	}
+
+	function precheckFailedMessage(job) {
+		var est = formatPrecheckEstimate(job && job.precheck);
+		var base = "Ο προέλεγχος δείχνει ότι δεν αξίζει να τρέξει πλήρως.";
+		if (est) return base + " " + est + ".";
+		return base;
+	}
+
 	function greekUnavailable(err) {
 		var st = err && err.status;
 		if (st === 404) {
@@ -355,6 +500,9 @@
 			cancelJob: function (jobId) {
 				return request("POST", "/ai-batch/jobs/" + encodeURIComponent(jobId) + "/cancel");
 			},
+			continueJob: function (jobId) {
+				return request("POST", "/ai-batch/jobs/" + encodeURIComponent(jobId) + "/continue");
+			},
 			deleteJob: function (jobId) {
 				return request("DELETE", "/ai-batch/jobs/" + encodeURIComponent(jobId));
 			},
@@ -417,7 +565,9 @@
 				return next();
 			},
 			runJobPipeline: function (opts) {
-				/* opts: { family, cluster_name, conf?, pre_json?, presets_txt?, excluded_labels?, files, maxPerRequest?, onProgress?, onStage? } */
+				/* opts: { family, cluster_name, conf?, pre_json?, presets_txt?, excluded_labels?,
+				 *         triage_only?, precheck?, precheck_min_ok?,
+				 *         files, maxPerRequest?, onProgress?, onStage? } */
 				var self = this;
 				var body = {
 					family: opts.family,
@@ -425,12 +575,22 @@
 					conf: opts.conf != null ? opts.conf : 0.25
 				};
 				var excluded;
+				var minOk;
 				if (opts.pre_json != null) body.pre_json = opts.pre_json;
 				if (opts.presets_txt != null && String(opts.presets_txt).length) {
 					body.presets_txt = String(opts.presets_txt);
 				}
 				excluded = normalizeExcludedLabels(opts.excluded_labels);
 				if (excluded.length) body.excluded_labels = excluded;
+				if (opts.triage_only) body.triage_only = true;
+				if (opts.precheck) {
+					body.precheck = true;
+					minOk = clampPrecheckMinOk(
+						opts.precheck_min_ok != null ? opts.precheck_min_ok : DEFAULT_PRECHECK_MIN_OK,
+						DEFAULT_PRECHECK_MIN_OK
+					);
+					body.precheck_min_ok = minOk;
+				}
 				if (opts.onStage) opts.onStage("create");
 				return self.createJob(body).then(function (created) {
 					var jobId = created.job_id || created.id;
@@ -466,6 +626,20 @@
 		suggestClusterName: suggestClusterName,
 		maxFramesError: maxFramesError,
 		formatElCount: formatElCount,
+		statusFeatures: statusFeatures,
+		hasFeature: hasFeature,
+		loadOptionPrefs: loadOptionPrefs,
+		saveOptionPrefs: saveOptionPrefs,
+		percentToMinOk: percentToMinOk,
+		minOkToPercent: minOkToPercent,
+		clampPrecheckMinOk: clampPrecheckMinOk,
+		clampPrecheckPercent: clampPrecheckPercent,
+		formatPrecheckEstimate: formatPrecheckEstimate,
+		precheckFailedMessage: precheckFailedMessage,
+		stageLabelGreek: stageLabelGreek,
+		FEATURE_TRIAGE_ONLY: FEATURE_TRIAGE_ONLY,
+		FEATURE_PRECHECK: FEATURE_PRECHECK,
+		DEFAULT_PRECHECK_MIN_OK: DEFAULT_PRECHECK_MIN_OK,
 		DEFAULT_MAX_FILES: DEFAULT_MAX_FILES,
 		IMAGE_RE: IMAGE_RE
 	};

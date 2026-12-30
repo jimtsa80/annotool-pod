@@ -274,6 +274,69 @@
 #onlineAiBatchJobsTbl .jobStatus.done { color: #7de3a8; font-weight: 700; }
 #onlineAiBatchJobsTbl .jobStatus.error { color: #ffb0a6; font-weight: 700; }
 #onlineAiBatchJobsTbl .jobStatus.canceled { color: #f2d978; font-weight: 700; }
+#onlineAiBatchJobsTbl .jobStatus.precheck_failed { color: #f2b978; font-weight: 700; }
+
+.onlineAiBatchOptions {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0 0 12px;
+	padding: 10px 12px;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 6px;
+	background: rgba(0, 0, 0, 0.14);
+}
+.onlineAiBatchOptions[hidden] { display: none !important; }
+.onlineAiBatchOption {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.onlineAiBatchOption .onlineAiBatchCheck {
+	align-items: flex-start;
+}
+.onlineAiBatchOption .onlineAiBatchCheck > span {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.onlineAiBatchOption .hint {
+	font-weight: 500;
+	color: #9eb0bc;
+}
+.onlineAiBatchPrecheckThresh {
+	margin: 0 0 0 22px !important;
+	max-width: 180px;
+}
+.onlineAiBatchPrecheckThresh.is-disabled { opacity: 0.45; }
+.onlineAiBatchPrecheckThresh input[type="number"] {
+	width: 72px;
+	margin-top: 0 !important;
+}
+.onlineAiBatchPreEst {
+	display: inline-block;
+	font-size: 11px;
+	font-weight: 650;
+	color: #f0d29a;
+}
+.onlineAiBatchFlag {
+	display: inline-block;
+	margin-right: 4px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 10px;
+	font-weight: 700;
+	color: #e8eef2;
+	background: #24323c;
+	border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.onlineAiBatchPreFail {
+	margin-top: 4px;
+	font-size: 11px;
+	line-height: 1.35;
+	color: #f2b978;
+	font-weight: 650;
+}
 .onlineAiBatchActs {
 	display: flex;
 	flex-wrap: wrap;

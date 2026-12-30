@@ -60,7 +60,17 @@
 		pill.textContent = text || "—";
 	}
 	function stageLabel(job) {
+		var h, greek, st;
 		if (!job) return "—";
+		h = helpers();
+		st = String(job.status || "").toLowerCase();
+		/* Prefer terminal status wording over stage=precheck left on the job. */
+		if (st === "precheck_failed") return "Προέλεγχος — σταμάτησε";
+		if (h.stageLabelGreek) {
+			greek = h.stageLabelGreek(job.stage);
+			if (greek) return greek;
+		}
+		if (String(job.stage || "").toLowerCase() === "precheck") return "Προέλεγχος…";
 		if (job.stage) return String(job.stage);
 		return String(job.status || "—");
 	}
@@ -355,6 +365,105 @@
 		setExcluded(tok, true);
 		if (input) input.value = "";
 	}
+	function applyOptionPrefs() {
+		var h = helpers();
+		var prefs = h.loadOptionPrefs ? h.loadOptionPrefs() : { triageOnly: false, precheck: false, precheckMinOk: 0.4 };
+		var triage = $("onlineAiBatchTriageOnly");
+		var pre = $("onlineAiBatchPrecheck");
+		var minEl = $("onlineAiBatchPrecheckMinOk");
+		if (triage) triage.checked = !!prefs.triageOnly;
+		if (pre) pre.checked = !!prefs.precheck;
+		if (minEl) minEl.value = String(h.minOkToPercent ? h.minOkToPercent(prefs.precheckMinOk) : 40);
+		syncPrecheckThreshEnabled();
+	}
+	function persistOptionPrefs() {
+		var h = helpers();
+		if (!h.saveOptionPrefs) return;
+		var triage = $("onlineAiBatchTriageOnly");
+		var pre = $("onlineAiBatchPrecheck");
+		var minEl = $("onlineAiBatchPrecheckMinOk");
+		var pct = minEl ? Number(minEl.value) : 40;
+		h.saveOptionPrefs({
+			triageOnly: !!(triage && triage.checked),
+			precheck: !!(pre && pre.checked),
+			precheckMinOk: h.percentToMinOk ? h.percentToMinOk(pct) : (pct / 100)
+		});
+	}
+	function syncPrecheckThreshEnabled() {
+		var pre = $("onlineAiBatchPrecheck");
+		var minEl = $("onlineAiBatchPrecheckMinOk");
+		var label = $("onlineAiBatchPrecheckThreshLabel");
+		var on = !!(pre && pre.checked);
+		if (minEl) minEl.disabled = !on;
+		if (label) label.classList.toggle("is-disabled", !on);
+	}
+	function syncFeatureOptions() {
+		var h = helpers();
+		var wrap = $("onlineAiBatchOptions");
+		var triageWrap = $("onlineAiBatchTriageWrap");
+		var preWrap = $("onlineAiBatchPrecheckWrap");
+		var hasTriage = h.hasFeature ? h.hasFeature(statusCache, h.FEATURE_TRIAGE_ONLY || "triage_only") : false;
+		var hasPre = h.hasFeature ? h.hasFeature(statusCache, h.FEATURE_PRECHECK || "precheck") : false;
+		var prefs;
+		if (triageWrap) triageWrap.hidden = !hasTriage;
+		if (preWrap) preWrap.hidden = !hasPre;
+		if (wrap) wrap.hidden = !(hasTriage || hasPre);
+		if (hasTriage || hasPre) {
+			prefs = h.loadOptionPrefs ? h.loadOptionPrefs() : null;
+			if (prefs) {
+				var triage = $("onlineAiBatchTriageOnly");
+				var pre = $("onlineAiBatchPrecheck");
+				var minEl = $("onlineAiBatchPrecheckMinOk");
+				if (hasTriage && triage) triage.checked = !!prefs.triageOnly;
+				if (hasPre && pre) pre.checked = !!prefs.precheck;
+				if (hasPre && minEl && h.minOkToPercent) minEl.value = String(h.minOkToPercent(prefs.precheckMinOk));
+			}
+		} else {
+			var triageOff = $("onlineAiBatchTriageOnly");
+			var preOff = $("onlineAiBatchPrecheck");
+			if (triageOff) triageOff.checked = false;
+			if (preOff) preOff.checked = false;
+		}
+		syncPrecheckThreshEnabled();
+	}
+	function readJobOptions() {
+		var h = helpers();
+		var hasTriage = h.hasFeature ? h.hasFeature(statusCache, h.FEATURE_TRIAGE_ONLY || "triage_only") : false;
+		var hasPre = h.hasFeature ? h.hasFeature(statusCache, h.FEATURE_PRECHECK || "precheck") : false;
+		var triage = $("onlineAiBatchTriageOnly");
+		var pre = $("onlineAiBatchPrecheck");
+		var minEl = $("onlineAiBatchPrecheckMinOk");
+		var pct = minEl ? Number(minEl.value) : 40;
+		var minOk = h.percentToMinOk ? h.percentToMinOk(pct) : clampPct(pct);
+		return {
+			triage_only: !!(hasTriage && triage && triage.checked),
+			precheck: !!(hasPre && pre && pre.checked),
+			precheck_min_ok: minOk
+		};
+	}
+	function clampPct(pct) {
+		var h = helpers();
+		if (h.percentToMinOk) return h.percentToMinOk(pct);
+		pct = Number(pct);
+		if (!isFinite(pct)) return 0.4;
+		if (pct < 1) pct = 1;
+		if (pct > 99) pct = 99;
+		return pct / 100;
+	}
+	function precheckCell(job) {
+		var h = helpers();
+		var est = h.formatPrecheckEstimate ? h.formatPrecheckEstimate(job && job.precheck) : "";
+		var st = String(job && job.status || "").toLowerCase();
+		var bits = [];
+		if (job && job.triage_only) bits.push('<span class="onlineAiBatchFlag">μόνο διαχωρισμός</span>');
+		if (est) bits.push('<span class="onlineAiBatchPreEst">' + esc(est) + "</span>");
+		if (st === "precheck_failed") {
+			bits.push('<div class="onlineAiBatchPreFail">' +
+				esc(h.precheckFailedMessage ? h.precheckFailedMessage(job) : "Ο προέλεγχος δείχνει ότι δεν αξίζει να τρέξει πλήρως.") +
+				"</div>");
+		}
+		return bits.length ? bits.join(" ") : "—";
+	}
 	function checkStatus() {
 		var api = ensureClient();
 		setPill("badge-idle", "Έλεγχος…");
@@ -366,6 +475,7 @@
 					? ("έως " + st.max_files_per_request + " αρχεία / αίτημα")
 					: "";
 			}
+			syncFeatureOptions();
 			if (st && st.enabled === false) {
 				setPill("badge-bad", "Απενεργοποιημένο");
 				setMsg("Το Online AI Batch είναι απενεργοποιημένο στο pod (λείπει GEMINI_API_KEY).", true);
@@ -381,6 +491,7 @@
 			return st;
 		}, function (e) {
 			statusCache = null;
+			syncFeatureOptions();
 			setPill("badge-bad", e.status === 404 ? "Μη διαθέσιμο" : "Σφάλμα");
 			setMsg(e.message || String(e), true);
 			updateRangeUi();
@@ -395,7 +506,7 @@
 			tbl.innerHTML = '<tr><td class="hint">Καμία εργασία ακόμα.</td></tr>';
 			return;
 		}
-		var html = "<tr><th>Job</th><th>Cluster</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>OK / Έλεγχος</th><th></th></tr>";
+		var html = "<tr><th>Job</th><th>Cluster</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>OK / Έλεγχος</th><th>Προέλεγχος</th><th></th></tr>";
 		jobs.forEach(function (j) {
 			var id = j.job_id || j.id || "";
 			var st = j.status || "—";
@@ -405,6 +516,10 @@
 			var actions = [];
 			if (isActive(st)) {
 				actions.push('<button type="button" data-oai-act="cancel" data-id="' + esc(id) + '">Ακύρωση</button>');
+			}
+			if (String(st).toLowerCase() === "precheck_failed") {
+				actions.push('<button type="button" class="btnPrimary" data-oai-act="continue" data-id="' + esc(id) + '">Συνέχισε ούτως ή άλλως</button>');
+				actions.push('<button type="button" class="danger" data-oai-act="cancel" data-id="' + esc(id) + '">Ακύρωση</button>');
 			}
 			if (st === "done") {
 				actions.push('<button type="button" data-oai-act="download" data-id="' + esc(id) + '">Λήψη JSON</button>');
@@ -420,6 +535,7 @@
 				"<td>" + esc(stageLabel(j)) + "</td>" +
 				"<td>" + esc(pct) + "</td>" +
 				"<td>" + esc(ok) + " / " + esc(needs) + "</td>" +
+				"<td>" + precheckCell(j) + "</td>" +
 				'<td class="onlineAiBatchActs">' + actions.join(" ") + "</td>" +
 				"</tr>";
 		});
@@ -474,8 +590,10 @@
 		setMsg("Δημιουργία εργασίας…");
 		setUploadMsg("");
 
+		persistOptionPrefs();
 		return readPreJson().then(function (pre) {
 			var excl = excludedList();
+			var opts = readJobOptions();
 			return api.runJobPipeline({
 				family: family,
 				cluster_name: cluster,
@@ -483,6 +601,9 @@
 				pre_json: pre || undefined,
 				presets_txt: presetsTxtRaw || undefined,
 				excluded_labels: excl.length ? excl : undefined,
+				triage_only: opts.triage_only || undefined,
+				precheck: opts.precheck || undefined,
+				precheck_min_ok: opts.precheck ? opts.precheck_min_ok : undefined,
 				files: files,
 				maxPerRequest: maxPer,
 				onStage: function (stage) {
@@ -553,6 +674,13 @@
 			setMsg("Ακύρωση…");
 			return api.cancelJob(id).then(function () {
 				setMsg("Αίτημα ακύρωσης στάλθηκε.", false);
+				return loadJobs();
+			}, function (e) { setMsg(e.message || String(e), true); });
+		}
+		if (act === "continue") {
+			setMsg("Συνέχεια παρά τον προέλεγχο…");
+			return api.continueJob(id).then(function () {
+				setMsg("Η εργασία συνεχίζει.", false);
 				return loadJobs();
 			}, function (e) { setMsg(e.message || String(e), true); });
 		}
@@ -655,6 +783,20 @@
 		if (refresh) refresh.addEventListener("click", function () { loadJobs(); });
 		var statusBtn = $("onlineAiBatchStatusBtn");
 		if (statusBtn) statusBtn.addEventListener("click", function () { checkStatus(); });
+		var triageEl = $("onlineAiBatchTriageOnly");
+		if (triageEl) triageEl.addEventListener("change", persistOptionPrefs);
+		var preEl = $("onlineAiBatchPrecheck");
+		if (preEl) {
+			preEl.addEventListener("change", function () {
+				syncPrecheckThreshEnabled();
+				persistOptionPrefs();
+			});
+		}
+		var minOkEl = $("onlineAiBatchPrecheckMinOk");
+		if (minOkEl) {
+			minOkEl.addEventListener("change", persistOptionPrefs);
+			minOkEl.addEventListener("input", persistOptionPrefs);
+		}
 		var tbl = $("onlineAiBatchJobsTbl");
 		if (tbl) {
 			tbl.addEventListener("click", function (e) {
@@ -663,6 +805,8 @@
 				onJobAction(b.getAttribute("data-oai-act"), b.getAttribute("data-id"));
 			});
 		}
+		applyOptionPrefs();
+		syncFeatureOptions();
 		renderPresetsUi();
 		renderExclusionUi();
 		document.addEventListener("keydown", function (e) {

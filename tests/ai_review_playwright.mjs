@@ -552,6 +552,73 @@ t("added: global filter enables with size and disables on zero/search miss",
 	globalBtnState.emptyDisabled && globalBtnState.withSizeEnabled
 	&& /κουτ/.test(globalBtnState.countText) && globalBtnState.searchZeroDisabled);
 
+// Triage-only: Greek reasons, filters kept, no undo chrome
+const triageUi = await page.evaluate(() => {
+	if (typeof annoAiCloseUndoModal === "function") annoAiCloseUndoModal();
+	const modal = document.getElementById("aiUndoModal");
+	if (modal) modal.hidden = true;
+	const doc = {
+		aiPipeline: { triageOnly: true },
+		images: {
+			"00001": {
+				imageName: "00001",
+				aiStatus: "needs_review",
+				aiReason: "missing: Castore|Socks; delete #1 (A|B); relabel #2 A|B -> C|D",
+				annotations: [
+					{ brand: "Yolo", tpoint: "Box", hits: 1, startPoint: [10, 10], diagPoint: [80, 60], aiReview: "ok" }
+				]
+			},
+			"00002": {
+				imageName: "00002",
+				aiStatus: "auto_ok",
+				annotations: [
+					{ brand: "Yolo", tpoint: "Ok", hits: 1, startPoint: [12, 12], diagPoint: [70, 50], aiReview: "ok" }
+				]
+			}
+		}
+	};
+	if (typeof AnnoAiApplyReviewDoc === "function") {
+		AnnoAiApplyReviewDoc(doc, { merge: false, silent: true });
+	} else {
+		allAnnotations = doc;
+		annoAiClear();
+		annoAiSetTriageOnly(true);
+		annoAiIngestImages(doc.images);
+		imIndices = Object.keys(doc.images);
+		imName = "00001";
+		syncAiReviewUi();
+		paintFrameAiReasonHint();
+	}
+	imName = "00001";
+	syncAiReviewUi();
+	paintFrameAiReasonHint();
+	const undo = document.getElementById("aiUndoBtn");
+	const frameUndo = document.getElementById("aiUndoFrameBtn");
+	const hint = document.getElementById("aiReasonHint");
+	const text = hint ? String(hint.textContent || "") : "";
+	const filters = Array.from(document.querySelectorAll("#aiReviewFilter .ai-filter-btn")).map((b) => b.getAttribute("data-ai-filter"));
+	const modalOpen = !!(modal && !modal.hidden);
+	return {
+		triage: !!(window.AnnoAi && AnnoAi.isTriageOnly && AnnoAi.isTriageOnly()),
+		undoHidden: !undo || !!undo.hidden,
+		frameUndoHidden: !frameUndo || !!frameUndo.hidden,
+		modalClosed: !modalOpen,
+		hintText: text,
+		filters,
+		counts: annoAiCounts()
+	};
+});
+t("triage: mode on", triageUi.triage === true);
+t("triage: filters still Όλα/Προς έλεγχο/AI OK",
+	triageUi.filters.join(",") === "all,needs,ok"
+	&& triageUi.counts.needs === 1 && triageUi.counts.ok === 1);
+t("triage: undo controls hidden", triageUi.undoHidden && triageUi.frameUndoHidden && triageUi.modalClosed);
+t("triage: Greek reason hint",
+	/Ίσως λείπει:\s*Castore\|Socks/.test(triageUi.hintText)
+	&& /Πιθανώς λάθος κουτί/.test(triageUi.hintText)
+	&& /Πιθανώς λάθος ετικέτα/.test(triageUi.hintText));
+await page.screenshot({ path: path.join(artifacts, "ai-review-triage-only.png") });
+
 await browser.close();
 console.log("\n" + ok + " playwright assertions passed");
 console.log("artifacts:", artifacts);
