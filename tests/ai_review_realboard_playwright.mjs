@@ -689,6 +689,192 @@ t("realboard: Shift+Z works after panel filter click", snap.added >= 1);
 
 await page.screenshot({ path: path.join(artifacts, "ai-realboard-review-fixes.png") });
 
+/* ========== Independent audit follow-ups ========== */
+await page.evaluate((doc) => { AnnoAiApplyReviewDoc(doc, { merge: false, silent: true }); }, reviewDoc);
+await page.waitForFunction(() => imName === "00001" && AnnoAi.undoTargets().filter((t) => t.kind === "added").length >= 3);
+
+/* A. comboPanel must not cover AI panel when no saved position (cols folded) */
+snap = await page.evaluate(() => {
+	try { localStorage.removeItem("annotool.comboPanelPos"); } catch (e) {}
+	document.getElementById("mainPart").classList.add("cols-folded");
+	if (typeof refitLoadedBoard === "function") refitLoadedBoard();
+	syncAiReviewUi();
+	if (window.AnnoLive && AnnoLive.openPanel) AnnoLive.openPanel();
+	else if (window.AnnoLive && AnnoLive.placeComboPanel) AnnoLive.placeComboPanel();
+	const combo = document.getElementById("comboPanel");
+	const ai = document.getElementById("aiReviewPanel");
+	if (combo && !combo.classList.contains("open")) combo.classList.add("open");
+	if (window.AnnoLive && AnnoLive.placeComboPanel) AnnoLive.placeComboPanel();
+	const cr = combo.getBoundingClientRect();
+	const ar = ai.getBoundingClientRect();
+	const overlapX = Math.max(0, Math.min(cr.right, ar.right) - Math.max(cr.left, ar.left));
+	const overlapY = Math.max(0, Math.min(cr.bottom, ar.bottom) - Math.max(cr.top, ar.top));
+	const overlapArea = overlapX * overlapY;
+	const aiArea = Math.max(1, ar.width * ar.height);
+	return {
+		comboOpen: combo.classList.contains("open"),
+		overlapRatio: overlapArea / aiArea,
+		comboRight: cr.right,
+		aiLeft: ar.left,
+		hasSavedPos: !!localStorage.getItem("annotool.comboPanelPos")
+	};
+});
+t("realboard: comboPanel default place does not cover AI panel",
+	snap.comboOpen && !snap.hasSavedPos && snap.overlapRatio < 0.15 && snap.comboRight <= snap.aiLeft + 2);
+await page.screenshot({ path: path.join(artifacts, "ai-realboard-combo-vs-ai-panel.png") });
+await page.evaluate(() => {
+	document.getElementById("mainPart").classList.remove("cols-folded");
+	const combo = document.getElementById("comboPanel");
+	if (combo) combo.classList.remove("open");
+});
+
+/* B. Shift+Z: live hover beats selection (real mouse + keyboard) */
+await page.evaluate((doc) => { AnnoAiApplyReviewDoc(doc, { merge: false, silent: true }); }, reviewDoc);
+await page.waitForFunction(() => AnnoAi.undoTargets().filter((t) => t.kind === "added").length >= 3);
+const hoverPair = await page.evaluate(() => {
+	const box = document.getElementById("box").getBoundingClientRect();
+	const added = AnnoAi.undoTargets().filter((t) => t.kind === "added").sort((a, b) => a.index - b.index);
+	const rows = [...document.querySelectorAll('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"]')];
+	return {
+		rowA: { kind: "added", index: rows[0].getAttribute("data-ai-index") },
+		reasonA: (rows[0]._aiNeedle && rows[0]._aiNeedle.aiReason) || added[0].needle.aiReason,
+		b: {
+			x: box.left + added[1].x + added[1].w / 2,
+			y: box.top + added[1].y + added[1].h / 2,
+			reason: added[1].needle.aiReason,
+			key: added[1].key
+		}
+	};
+});
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"]');
+snap = await page.evaluate(() => ({
+	selReason: (_aiUndoHover.selectedNeedle && _aiUndoHover.selectedNeedle.aiReason) || ""
+}));
+t("realboard: selected row A before hover-B test", snap.selReason === hoverPair.reasonA);
+await page.mouse.move(hoverPair.b.x, hoverPair.b.y);
+await page.waitForFunction((key) => (_aiUndoHover.activeKey || "") === key, hoverPair.b.key);
+await page.keyboard.down("Shift");
+await page.keyboard.press("KeyZ");
+await page.keyboard.up("Shift");
+snap = await page.evaluate((pair) => {
+	const left = (allAnnotations.images["00001"].annotations || [])
+		.filter((a) => a.aiReview === "added")
+		.map((a) => a.aiReason);
+	return {
+		left,
+		removedB: !left.includes(pair.b.reason),
+		keptA: left.includes(pair.reasonA)
+	};
+}, hoverPair);
+t("realboard: Shift+Z undoes hovered B not selected A", snap.removedB && snap.keptA);
+
+/* C. Unique needle sync — identical aiReason must not map two rows to one target */
+snap = await page.evaluate(() => {
+	_aiUndoHover.targets = [
+		{ key: "added:0", kind: "added", index: 0, needle: { brand: "Castore", tpoint: "Socks", aiReason: "same", startPoint: [10, 10], diagPoint: [20, 20] }, x: 0, y: 0, w: 10, h: 10 },
+		{ key: "added:1", kind: "added", index: 1, needle: { brand: "Castore", tpoint: "Socks", aiReason: "same", startPoint: [30, 30], diagPoint: [40, 40] }, x: 0, y: 0, w: 10, h: 10 },
+		{ key: "added:2", kind: "added", index: 2, needle: { brand: "Castore", tpoint: "Socks", aiReason: "same", startPoint: [50, 50], diagPoint: [60, 60] }, x: 0, y: 0, w: 10, h: 10 }
+	];
+	const el = document.getElementById("aiFrameBoxList");
+	el.innerHTML = "";
+	for (let i = 0; i < 3; i++) {
+		const row = document.createElement("div");
+		row.className = "ai-frame-box-row";
+		row.setAttribute("data-ai-undo", "added");
+		row.setAttribute("data-ai-index", String(i));
+		row._aiKind = "added";
+		/* Stale geom that won't match — forces aiReason path. */
+		row._aiNeedle = { brand: "Castore", tpoint: "Socks", aiReason: "same", startPoint: [1, 1], diagPoint: [2, 2] };
+		el.appendChild(row);
+	}
+	annoAiSyncRowNeedlesFromTargets();
+	const needles = [...el.querySelectorAll(".ai-frame-box-row")].map((r) => r._aiNeedle && r._aiNeedle.startPoint && r._aiNeedle.startPoint.join(","));
+	const unique = new Set(needles.filter(Boolean));
+	/* With non-unique reason and non-matching geom, rows keep stale needles (no double-map). */
+	return { unique: unique.size, n: needles.length, allStale: needles.every((n) => n === "1,1") };
+});
+t("realboard: sync refuses non-unique aiReason mapping", snap.allStale && snap.unique <= 1);
+
+/* D. Selection ring distinct from relabel orange; no hover ring on selected */
+await page.evaluate((doc) => {
+	/* Force list rebuild — prior sync test left stub rows with a matching signature. */
+	_aiFrameListSig = "";
+	AnnoAiApplyReviewDoc(doc, { merge: false, silent: true });
+}, reviewDoc);
+await page.waitForFunction(() =>
+	AnnoAi.undoTargets().some((t) => t.kind === "added") &&
+	document.querySelector('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"] .ai-box-undo-btn'));
+/* Clear prior selection so the real click selects (row click toggles). */
+await page.evaluate(() => { if (typeof annoAiClearUndoSelection === "function") annoAiClearUndoSelection(); });
+await page.mouse.move(10, 10);
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"]');
+await page.waitForFunction(() => !!document.querySelector("#aiBoxUndoLayer .ai-box-selected-ring"));
+snap = await page.evaluate(() => {
+	const ring = document.querySelector("#aiBoxUndoLayer .ai-box-selected-ring");
+	const hover = document.querySelector("#aiBoxUndoLayer .ai-box-hover-ring");
+	const row = document.querySelector(".ai-frame-box-row.is-selected");
+	const cs = ring ? getComputedStyle(ring) : null;
+	const rcs = row ? getComputedStyle(row) : null;
+	return {
+		ring: !!(ring && ring.offsetWidth > 0),
+		hoverGone: !hover,
+		border: cs ? (cs.outlineColor + " " + cs.borderTopColor) : "",
+		z: cs ? cs.zIndex : "",
+		rowBorder: rcs ? rcs.borderTopColor : "",
+		magentaish: !!(cs && /210,\s*40,\s*200|240,\s*90,\s*220|255,\s*255,\s*255/.test(cs.outlineColor + " " + cs.borderTopColor))
+	};
+});
+t("realboard: selection ring is non-orange high-contrast",
+	snap.ring && snap.magentaish && !/255,\s*1(4|5)0,\s*40/.test(snap.border) && !/255,\s*120,\s*40/.test(snap.rowBorder));
+t("realboard: no hover ring atop selected target", snap.hoverGone);
+t("realboard: selection ring above hover z-index", Number(snap.z) >= 4);
+
+/* E. Relabel label wraps full from→to (long real-world style names) */
+snap = await page.evaluate(() => {
+	const el = document.getElementById("aiFrameBoxList");
+	const row = document.createElement("div");
+	row.className = "ai-frame-box-row ai-frame-box-relabel";
+	const main = document.createElement("div");
+	main.className = "ai-frame-box-main";
+	const label = document.createElement("span");
+	label.className = "ai-frame-box-label";
+	const from = "Guinness|Pitchside LED Board Left";
+	const to = "Guinness|Pitchside LED Board Right";
+	label.textContent = from + " → " + to;
+	label.title = "Relabel: " + from + " → " + to;
+	main.appendChild(label);
+	row.appendChild(main);
+	el.appendChild(row);
+	const cs = getComputedStyle(label);
+	const full = label.textContent.indexOf(to) >= 0 && label.scrollHeight >= label.clientHeight;
+	return {
+		text: label.textContent,
+		wrap: cs.whiteSpace === "normal",
+		title: label.title,
+		noEllipsisStyle: cs.textOverflow === "unset" || cs.textOverflow === "clip" || cs.overflow === "visible",
+		showsTo: label.textContent.indexOf("Pitchside LED Board Right") >= 0,
+		full
+	};
+});
+t("realboard: relabel label wraps full change text",
+	snap.wrap && snap.showsTo && /Relabel:/.test(snap.title) && !/…/.test(snap.text));
+
+/* F. Help / modal say S / Next not arrow */
+await page.click("#btn_shortcuts");
+await page.waitForSelector("#annoShortcutsOverlay", { timeout: 2000 }).catch(() => null);
+const helpText = await page.evaluate(() => {
+	const ov = document.getElementById("annoShortcutsOverlay");
+	return ov ? ov.innerHTML : "";
+});
+t("realboard: AI help uses S / Next not arrow key",
+	helpText.length > 0 && /S\s*\/\s*Next/.test(helpText) && !/<kbd>→<\/kbd>\s*\/\s*Next/.test(helpText) && !/→\s*\/\s*Next/.test(helpText));
+await page.evaluate(() => {
+	const ov = document.getElementById("annoShortcutsOverlay");
+	if (ov) ov.remove();
+});
+
+await page.screenshot({ path: path.join(artifacts, "ai-realboard-audit2-selection.png") });
+
 await browser.close();
 server.close();
 console.log("\n" + ok + " realboard playwright assertions passed");

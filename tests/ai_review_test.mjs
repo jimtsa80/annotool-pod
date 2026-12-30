@@ -40,13 +40,14 @@ t("ai review panel hosts chrome beside box", /id="aiReviewPanel"/.test(html) && 
 t("ai chrome not above box in leftcol", !/<div id="leftcol"[\s\S]*id="aiReasonBar"[\s\S]*id="box"/.test(html.replace(/\s+/g, " ")));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v66", /webannotool\.js\?v=66/.test(html));
+t("webannotool cache bust v68", /webannotool\.js\?v=68/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v60", /modern\.css\?v=60/.test(html));
+t("modern.css cache bust v62", /modern\.css\?v=62/.test(html));
 t("livehud.css cache bust v26", /livehud\.css\?v=26/.test(html));
 t("keyboard cache bust v16", /keyboard\.js\?v=16/.test(html));
-t("shortcuts-modal cache bust v9", /shortcuts-modal\.js\?v=9/.test(html));
+t("shortcuts-modal cache bust v10", /shortcuts-modal\.js\?v=10/.test(html));
+t("livehud.js cache bust v37", /livehud\.js\?v=37/.test(html));
 t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")) && /και στα καρέ που έχω ήδη δει/.test(read("js/shortcuts-modal.js")) && /Μόνο διαχωρισμός AI OK/.test(read("js/shortcuts-modal.js")) && /Προέλεγχος με δείγμα/.test(read("js/shortcuts-modal.js")) && /Ίσως λείπει/.test(read("js/shortcuts-modal.js")) && /πίνακας AI δεξιά/.test(read("js/shortcuts-modal.js")));
 t("ai-batch assets cache bust", /ai-batch-api\.js\?v=9/.test(html) && /ai-batch\.js\?v=7/.test(html) && /ai-batch\.css\?v=7/.test(html));
 t("triage-only helpers present", /annoAiIsTriageOnly/.test(src) && /annoAiFormatTriageReasonHint/.test(src) && /aiPipeline\.triageOnly/.test(src));

@@ -851,7 +851,7 @@ function annoAiHasLastBulkRemoval() {
 	return !!(!_annoAiLastBulkRemoval ? 0 : _annoAiLastBulkRemoval.items && _annoAiLastBulkRemoval.items.length);
 }
 
-/* Frames the user already accepted (Right Arrow / Next / Prev). Persisted as aiUserAccepted. */
+/* Frames the user already accepted (S / Next / Prev). Persisted as aiUserAccepted. */
 function annoAiIsFrameAccepted(name) {
 	var entry;
 	if (!name) return false;
@@ -1071,6 +1071,12 @@ function ensureAiReviewPanelEl() {
 	return panel;
 }
 
+function annoAiRepositionOverlays() {
+	if (window.AnnoLive && typeof AnnoLive.placeComboPanel === "function") {
+		try { AnnoLive.placeComboPanel(); } catch (e) {}
+	}
+}
+
 function annoAiToggleReviewPanel() {
 	var panel = ensureAiReviewPanelEl();
 	var collapsed;
@@ -1082,6 +1088,7 @@ function annoAiToggleReviewPanel() {
 	if (typeof refitLoadedBoard === "function") {
 		try { refitLoadedBoard(); } catch (e) {}
 	}
+	annoAiRepositionOverlays();
 }
 
 function syncAiReviewPanelChrome() {
@@ -2932,7 +2939,7 @@ function annoAiRenderUndoModal() {
 		if (!includeAccepted && data.acceptedSkipped) {
 			note = document.createElement("div");
 			note.className = "ai-undo-note";
-			note.textContent = "Παραλείπονται " + data.acceptedSkipped + " κουτιά σε καρέ που ήδη αποδέχτηκες (→ / Next).";
+			note.textContent = "Παραλείπονται " + data.acceptedSkipped + " κουτιά σε καρέ που ήδη αποδέχτηκες (S / Next).";
 			body.appendChild(note);
 		} else if (includeAccepted) {
 			note = document.createElement("div");
@@ -3304,20 +3311,24 @@ function annoAiNeedlesMatch(a, b) {
 	return false;
 }
 
-function annoAiFindTargetByNeedle(kind, needle) {
-	var i, t;
+function annoAiFindTargetByNeedle(kind, needle, opts) {
+	var i, t, hits, used;
+	opts = opts || {};
+	used = opts.usedKeys || null;
 	if (!needle) return null;
 	for (i = 0; i < _aiUndoHover.targets.length; i++) {
 		t = _aiUndoHover.targets[i];
 		if (kind && t.kind !== kind) continue;
+		if (used && used[t.key]) continue;
 		if (annoAiNeedlesMatch(t.needle, needle)) return t;
 	}
-	/* Soft fallback: unique aiReason within kind (Gemini added boxes). */
+	/* Soft fallback: unique aiReason within kind — refuse when several share it. */
 	if (needle.aiReason) {
-		var hits = [];
+		hits = [];
 		for (i = 0; i < _aiUndoHover.targets.length; i++) {
 			t = _aiUndoHover.targets[i];
 			if (kind && t.kind !== kind) continue;
+			if (used && used[t.key]) continue;
 			if (t.needle && String(t.needle.aiReason || "") === String(needle.aiReason)) hits.push(t);
 		}
 		if (hits.length === 1) return hits[0];
@@ -3436,28 +3447,26 @@ function annoAiFindUndoTarget(kind, index) {
 
 function annoAiSyncRowNeedlesFromTargets() {
 	var el = document.getElementById("aiFrameBoxList");
-	var rows, i, row, kind, index, t, btn;
+	var rows, i, row, kind, index, t, btn, used;
 	if (!el || !_aiUndoHover.targets || !_aiUndoHover.targets.length) return;
+	used = {};
 	rows = el.querySelectorAll(".ai-frame-box-row");
 	for (i = 0; i < rows.length; i++) {
 		row = rows[i];
 		kind = row.getAttribute("data-ai-undo") || row._aiKind || "";
 		index = row.getAttribute("data-ai-index");
 		t = null;
-		if (row._aiNeedle) t = annoAiFindTargetByNeedle(kind, row._aiNeedle);
-		if (!t) t = annoAiFindUndoTarget(kind, index);
-		/* Same-kind fallback: match by aiReason when geom spaces drifted after refit. */
-		if (!t && row._aiNeedle && row._aiNeedle.aiReason) {
-			for (var j = 0; j < _aiUndoHover.targets.length; j++) {
-				if (_aiUndoHover.targets[j].kind === kind &&
-					_aiUndoHover.targets[j].needle &&
-					String(_aiUndoHover.targets[j].needle.aiReason || "") === String(row._aiNeedle.aiReason)) {
-					t = _aiUndoHover.targets[j];
-					break;
-				}
-			}
+		if (row._aiNeedle) {
+			/* Geom match or unique aiReason only — never steal another row's target
+			   when several boxes share label+reason. */
+			t = annoAiFindTargetByNeedle(kind, row._aiNeedle, { usedKeys: used });
+		} else {
+			t = annoAiFindUndoTarget(kind, index);
+			if (t && used[t.key]) t = null;
 		}
-		if (!t || !t.needle) continue;
+		/* Never map two rows onto one target. */
+		if (!t || !t.needle || used[t.key]) continue;
+		used[t.key] = 1;
 		row._aiKind = t.kind;
 		row._aiNeedle = annoAiCloneNeedle(t.needle);
 		if (String(t.index) !== String(index)) {
@@ -3529,10 +3538,11 @@ function annoAiUpdateSelectedRing() {
 			ring.classList.add("ai-box-selected-pulse");
 		} catch (ePulse) {}
 	}
-	ring.style.left = Math.round(target.x) + "px";
-	ring.style.top = Math.round(target.y) + "px";
-	ring.style.width = Math.max(1, Math.round(target.w)) + "px";
-	ring.style.height = Math.max(1, Math.round(target.h)) + "px";
+	/* Slightly outside the box so it reads as a selection halo, not a stroke. */
+	ring.style.left = (Math.round(target.x) - 3) + "px";
+	ring.style.top = (Math.round(target.y) - 3) + "px";
+	ring.style.width = Math.max(1, Math.round(target.w) + 6) + "px";
+	ring.style.height = Math.max(1, Math.round(target.h) + 6) + "px";
 }
 
 function annoAiSavePolyDimState(poly) {
@@ -3744,7 +3754,11 @@ function annoAiUpdateHoverRing(target) {
 		_aiUndoHover.ringEl = null;
 		return;
 	}
-	if (!target) {
+	/* Don't draw the hover ring on top of the selected target. */
+	if (!target ||
+		(_aiUndoHover.selectedKey && target.key === _aiUndoHover.selectedKey) ||
+		(_aiUndoHover.selectedNeedle && target.needle &&
+			annoAiNeedlesMatch(target.needle, _aiUndoHover.selectedNeedle))) {
 		annoAiDetachHoverEl(ring);
 		_aiUndoHover.ringEl = null;
 		return;
@@ -4219,10 +4233,13 @@ function annoAiHoverUndoTarget(kind, index, fromList, needle) {
 function annoAiUndoHoveredBox() {
 	var t = null, key;
 	if (annoAiIsTriageOnly()) return 0;
-	t = annoAiResolveSelectedTarget();
-	if (!t) {
-		key = _aiUndoHover.activeKey || _aiUndoHover.listKey || _aiUndoHover.selectedKey;
-		if (key) t = annoAiFindUndoTarget(key.split(":")[0], key.split(":")[1]);
+	/* Live hover (image or list) wins; selection is only a fallback. */
+	key = _aiUndoHover.activeKey || _aiUndoHover.listKey;
+	if (key) t = annoAiFindUndoTarget(key.split(":")[0], key.split(":")[1]);
+	if (!t) t = annoAiResolveSelectedTarget();
+	if (!t && _aiUndoHover.selectedKey) {
+		key = _aiUndoHover.selectedKey;
+		t = annoAiFindUndoTarget(key.split(":")[0], key.split(":")[1]);
 	}
 	if (!t) return 0;
 	return annoAiRunUndoForTarget(t);
@@ -4232,7 +4249,9 @@ function annoAiBindFrameBoxRowHover(row, kind, index, needle) {
 	row._aiKind = kind;
 	row._aiNeedle = needle ? annoAiCloneNeedle(needle) : null;
 	row.addEventListener("mouseenter", function () {
-		annoAiHoverUndoTarget(kind, index, true, row._aiNeedle);
+		var k = row.getAttribute("data-ai-undo") || row._aiKind || kind;
+		var idx = row.getAttribute("data-ai-index");
+		annoAiHoverUndoTarget(k, idx != null ? idx : index, true, row._aiNeedle);
 	});
 	row.addEventListener("mouseleave", function () {
 		var sel = annoAiResolveSelectedTarget();
@@ -4247,7 +4266,9 @@ function annoAiBindFrameBoxRowHover(row, kind, index, needle) {
 	row.addEventListener("click", function (ev) {
 		if (ev.target && ev.target.closest && ev.target.closest(".ai-box-undo-btn")) return;
 		ev.preventDefault();
-		annoAiSelectUndoTarget(kind, index, {
+		var k = row.getAttribute("data-ai-undo") || row._aiKind || kind;
+		var idx = row.getAttribute("data-ai-index");
+		annoAiSelectUndoTarget(k, idx != null ? idx : index, {
 			ensureInView: true,
 			toggle: true,
 			needle: row._aiNeedle
@@ -4292,6 +4313,23 @@ function annoAiMakeUndoTarget(kind, index, needle) {
 	};
 }
 
+function annoAiSigRoundCoord(n) {
+	var v = Number(n);
+	if (!isFinite(v)) return "0";
+	/* Tenths — stable across autosave float noise, still distinguishes boxes. */
+	return String(Math.round(v * 10) / 10);
+}
+
+function annoAiSigGeom(ann) {
+	if (!ann || !ann.startPoint || !ann.diagPoint) return "";
+	return [
+		annoAiSigRoundCoord(ann.startPoint[0]),
+		annoAiSigRoundCoord(ann.startPoint[1]),
+		annoAiSigRoundCoord(ann.diagPoint[0]),
+		annoAiSigRoundCoord(ann.diagPoint[1])
+	].join(",");
+}
+
 function annoAiFrameBoxListSignature(name) {
 	var anns, deleted, i, ann, item, parts, reason, geom, bw, bh;
 	parts = [];
@@ -4302,18 +4340,16 @@ function annoAiFrameBoxListSignature(name) {
 	for (i = 0; i < anns.length; i++) {
 		ann = anns[i];
 		if (annoAiIsRelabelAnn(ann)) {
-			parts.push("r|" + i + "|" + String(ann.aiOriginalLabel || "") + "|" + annoAiLabelOf(ann) + "|" + String(ann.aiReason || ""));
+			parts.push("r|" + i + "|" + String(ann.aiOriginalLabel || "") + "|" + annoAiLabelOf(ann) + "|" + String(ann.aiReason || "") + "|" + annoAiSigGeom(ann));
 		} else if (annoAiIsAddedAnn(ann)) {
-			parts.push("a|" + i + "|" + annoAiLabelOf(ann) + "|" + String(ann.aiReason || ""));
+			parts.push("a|" + i + "|" + annoAiLabelOf(ann) + "|" + String(ann.aiReason || "") + "|" + annoAiSigGeom(ann));
 		}
 	}
 	deleted = annoAiFrameDeleted(name);
 	for (i = 0; i < deleted.length; i++) {
 		item = deleted[i];
 		reason = item && (item.aiReason || item.reason) ? String(item.aiReason || item.reason) : "";
-		geom = item && item.startPoint && item.diagPoint
-			? (item.startPoint[0] + "," + item.startPoint[1] + "," + item.diagPoint[0] + "," + item.diagPoint[1])
-			: "";
+		geom = annoAiSigGeom(item);
 		parts.push("d|" + i + "|" + annoAiLabelOf(item) + "|" + reason + "|" + geom);
 	}
 	return parts.join("\n");
@@ -4389,13 +4425,18 @@ function paintAiFrameBoxList() {
 		btn.setAttribute("aria-label", btn.title);
 		btn.setAttribute("data-ai-undo", "relabel");
 		btn.setAttribute("data-ai-index", String(i));
-		(function (annIndex, rowNeedle) {
-			btn.addEventListener("click", function (ev) {
-				ev.preventDefault();
-				ev.stopPropagation();
-				annoAiRowUndoClick("relabel", annIndex, rowNeedle);
-			});
-		})(i, needle);
+		btn.addEventListener("click", function (ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			/* Live row from the clicked button — never the shared loop `row` binding. */
+			var r = (ev.currentTarget && ev.currentTarget.closest)
+				? ev.currentTarget.closest(".ai-frame-box-row")
+				: null;
+			if (!r) return;
+			var k = r.getAttribute("data-ai-undo") || "relabel";
+			var idx = Number(r.getAttribute("data-ai-index"));
+			annoAiRowUndoClick(k, idx, r._aiNeedle);
+		});
 		annoAiBindFrameBoxRowHover(row, "relabel", i, needle);
 		row.appendChild(main);
 		row.appendChild(btn);
@@ -4429,13 +4470,17 @@ function paintAiFrameBoxList() {
 		btn.setAttribute("aria-label", btn.title);
 		btn.setAttribute("data-ai-undo", "added");
 		btn.setAttribute("data-ai-index", String(i));
-		(function (annIndex, rowNeedle) {
-			btn.addEventListener("click", function (ev) {
-				ev.preventDefault();
-				ev.stopPropagation();
-				annoAiRowUndoClick("added", annIndex, rowNeedle);
-			});
-		})(i, needle);
+		btn.addEventListener("click", function (ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			var r = (ev.currentTarget && ev.currentTarget.closest)
+				? ev.currentTarget.closest(".ai-frame-box-row")
+				: null;
+			if (!r) return;
+			var k = r.getAttribute("data-ai-undo") || "added";
+			var idx = Number(r.getAttribute("data-ai-index"));
+			annoAiRowUndoClick(k, idx, r._aiNeedle);
+		});
 		annoAiBindFrameBoxRowHover(row, "added", i, needle);
 		row.appendChild(main);
 		row.appendChild(btn);
@@ -4476,13 +4521,17 @@ function paintAiFrameBoxList() {
 		btn.setAttribute("aria-label", btn.title);
 		btn.setAttribute("data-ai-undo", "deleted");
 		btn.setAttribute("data-ai-index", String(i));
-		(function (delIndex, rowNeedle) {
-			btn.addEventListener("click", function (ev) {
-				ev.preventDefault();
-				ev.stopPropagation();
-				annoAiRowUndoClick("deleted", delIndex, rowNeedle);
-			});
-		})(i, needle);
+		btn.addEventListener("click", function (ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			var r = (ev.currentTarget && ev.currentTarget.closest)
+				? ev.currentTarget.closest(".ai-frame-box-row")
+				: null;
+			if (!r) return;
+			var k = r.getAttribute("data-ai-undo") || "deleted";
+			var idx = Number(r.getAttribute("data-ai-index"));
+			annoAiRowUndoClick(k, idx, r._aiNeedle);
+		});
 		annoAiBindFrameBoxRowHover(row, "deleted", i, needle);
 		row.appendChild(main);
 		row.appendChild(btn);
@@ -4579,6 +4628,7 @@ function syncAiReviewUi() {
 		try { refitLoadedBoard(); } catch (eRefit) {}
 		window.__aiPanelRefitLock = false;
 	}
+	annoAiRepositionOverlays();
 }
 
 function jumpToAiFilteredIfNeeded() {
@@ -5630,6 +5680,7 @@ function setColsFolded(on) {
     try { localStorage.setItem("annotool.colsFolded", colsFolded ? "1" : "0"); } catch (e) {}
     syncColsFoldClass();
     refitLoadedBoard();
+    if (typeof annoAiRepositionOverlays === "function") annoAiRepositionOverlays();
 }
 
 
@@ -5849,7 +5900,7 @@ if ( 2 < brd.objectsList.length ){ checkDoubleByAnno() }
     brd.off("up");
     brd.off("move");
     brd.off("update");
-	/* Right Arrow / Next / Prev / A / S: mark the leaving AI frame as user-accepted
+	/* S / Next / Prev / A: mark the leaving AI frame as user-accepted
 	   so bulk Gemini removal will not touch it. Shift+S (×10) skips acceptance. */
 	if (window.__aiAcceptLeave && typeof imName === "string" && imName && annoAiHasAny()) {
 		annoAiMarkFrameAccepted(imName);

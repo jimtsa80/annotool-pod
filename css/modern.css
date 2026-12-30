@@ -1034,8 +1034,8 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	background: rgba(255, 255, 255, 0.07);
 }
 .ai-frame-box-row.is-selected {
-	background: rgba(255, 120, 40, 0.18);
-	border-color: rgba(255, 150, 60, 0.85);
+	background: rgba(220, 60, 200, 0.18);
+	border-color: rgba(240, 90, 220, 0.9);
 }
 .ai-frame-box-main {
 	flex: 1 1 auto;
@@ -1071,6 +1071,11 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 }
 .ai-frame-box-relabel .ai-frame-box-label {
 	color: #ffd0a0;
+	/* Relabel from→to must stay fully readable (no ellipsis mid-change). */
+	white-space: normal;
+	overflow: visible;
+	text-overflow: unset;
+	word-break: break-word;
 }
 .ai-frame-box-added .ai-frame-box-label {
 	color: #b8fff6;
@@ -1152,18 +1157,21 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 #aiBoxUndoLayer .ai-box-selected-ring {
 	position: absolute;
 	box-sizing: border-box;
-	border: 4px solid rgba(255, 140, 40, 0.98);
-	box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 140, 40, 0.55);
+	/* Magenta + dark halo — distinct from teal added and orange relabel strokes. */
+	border: 3px solid rgba(255, 255, 255, 0.95);
+	outline: 3px solid rgba(210, 40, 200, 0.95);
+	outline-offset: 0;
+	box-shadow: 0 0 0 5px rgba(20, 8, 24, 0.75), 0 0 12px rgba(210, 40, 200, 0.55);
 	pointer-events: none;
-	z-index: 2;
+	z-index: 4;
 }
 #aiBoxUndoLayer .ai-box-selected-ring.ai-box-selected-pulse {
 	animation: ai-box-selected-pulse 0.55s ease-out 1;
 }
 @keyframes ai-box-selected-pulse {
-	0% { box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 0 0 rgba(255, 140, 40, 0.7); }
-	60% { box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 0 8px rgba(255, 140, 40, 0.25); }
-	100% { box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 140, 40, 0.55); }
+	0% { box-shadow: 0 0 0 5px rgba(20, 8, 24, 0.75), 0 0 0 0 rgba(210, 40, 200, 0.7); }
+	60% { box-shadow: 0 0 0 5px rgba(20, 8, 24, 0.75), 0 0 0 10px rgba(210, 40, 200, 0.25); }
+	100% { box-shadow: 0 0 0 5px rgba(20, 8, 24, 0.75), 0 0 12px rgba(210, 40, 200, 0.55); }
 }
 @media (max-width: 1180px) {
 	#aiReviewPanel {

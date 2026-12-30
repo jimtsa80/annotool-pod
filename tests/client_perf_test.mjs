@@ -580,8 +580,8 @@ function extract(src, startRe, endRe) {
 {
 	const html = read("index.html");
 	t("perflog cache bust bumped", /perflog\.js\?v=3/.test(html));
-	t("webannotool cache bust bumped", /webannotool\.js\?v=66/.test(html));
-	t("livehud cache bust bumped", /livehud\.js\?v=36/.test(html));
+	t("webannotool cache bust bumped", /webannotool\.js\?v=68/.test(html));
+	t("livehud cache bust bumped", /livehud\.js\?v=37/.test(html));
 	t("livesync cache bust bumped", /livesync\.js\?v=40/.test(html));
 	t("suggest cache bust bumped", /suggest\.js\?v=24/.test(html));
 	const admin = read("admin.html");

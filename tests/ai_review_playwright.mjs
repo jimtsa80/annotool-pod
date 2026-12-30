@@ -424,7 +424,7 @@ t("added: reloaded for accept/bulk path", st.changeCount === 2);
 await page.evaluate(() => window.__harnessHoverAiUndo("added", 2));
 await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="added"][data-ai-index="2"]');
 
-// Right Arrow / Next accepts remaining Gemini-added box (leaves it in annotations + marks frame accepted)
+// S / Next accepts remaining Gemini-added box (leaves it in annotations + marks frame accepted)
 await page.evaluate(() => {
 	annoAiSetFilter("all");
 	syncAiReviewUi();
