@@ -1043,8 +1043,8 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 .ai-undo-panel {
 	position: relative;
 	z-index: 1;
-	width: min(520px, 96vw);
-	max-height: min(78vh, 640px);
+	width: min(640px, 96vw);
+	max-height: min(84vh, 760px);
 	display: flex;
 	flex-direction: column;
 	border: 1px solid rgba(160, 180, 195, 0.28);
@@ -1077,6 +1077,24 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	cursor: pointer;
 }
 .ai-undo-close:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.ai-undo-tools {
+	padding: 8px 14px 0;
+}
+.ai-undo-search {
+	width: 100%;
+	height: 30px;
+	box-sizing: border-box;
+	padding: 0 10px;
+	border: 1px solid rgba(160, 180, 195, 0.28);
+	border-radius: 5px;
+	background: #121a20;
+	color: #e8f0f5;
+	font-size: 12px;
+}
+.ai-undo-search:focus {
+	outline: none;
+	border-color: rgba(61, 205, 193, 0.55);
+}
 .ai-undo-body {
 	padding: 10px 14px 6px;
 	overflow: auto;
@@ -1088,6 +1106,12 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	font-weight: 700;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
+	color: #9bb0bd;
+}
+.ai-undo-note {
+	margin: 0 0 8px;
+	font-size: 11px;
+	line-height: 1.35;
 	color: #9bb0bd;
 }
 .ai-undo-row {
@@ -1105,6 +1129,72 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	font-size: 12px;
 	line-height: 1.35;
 	word-break: break-word;
+}
+.ai-undo-added-block {
+	padding: 4px 0 10px;
+	border-bottom: 1px solid rgba(160, 180, 195, 0.12);
+}
+.ai-undo-added-block .ai-undo-row {
+	border-bottom: 0;
+	padding-bottom: 4px;
+}
+.ai-undo-size-global,
+.ai-undo-size-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 0 6px;
+	font-size: 11px;
+	color: #b7c8d3;
+}
+.ai-undo-size-label { display: inline-flex; align-items: center; gap: 4px; }
+.ai-undo-size-input {
+	width: 72px;
+	height: 24px;
+	box-sizing: border-box;
+	padding: 0 6px;
+	border: 1px solid rgba(160, 180, 195, 0.28);
+	border-radius: 4px;
+	background: #121a20;
+	color: #e8f0f5;
+	font-size: 11px;
+}
+.ai-undo-size-count { color: #8fd6cf; white-space: nowrap; }
+.ai-undo-thumbs-toggle {
+	height: 22px;
+	padding: 0 8px;
+	border: 1px solid rgba(160, 180, 195, 0.25);
+	border-radius: 4px;
+	background: transparent;
+	color: #c5d5df;
+	font-size: 11px;
+	cursor: pointer;
+}
+.ai-undo-thumbs-toggle:hover { background: rgba(255, 255, 255, 0.06); }
+.ai-undo-thumbs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 8px 0 2px;
+}
+.ai-undo-thumbs[hidden] { display: none !important; }
+.ai-undo-thumb {
+	width: 120px;
+}
+.ai-undo-thumb canvas {
+	display: block;
+	width: 120px;
+	height: 90px;
+	border-radius: 4px;
+	border: 1px solid rgba(160, 180, 195, 0.22);
+	background: #0e151a;
+}
+.ai-undo-thumb-cap {
+	margin-top: 3px;
+	font-size: 10px;
+	color: #9bb0bd;
+	text-align: center;
 }
 .ai-undo-action {
 	flex: 0 0 auto;
@@ -1135,28 +1225,48 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 .ai-undo-foot {
 	padding: 12px 14px 14px;
 	border-top: 1px solid rgba(160, 180, 195, 0.18);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
 }
-.ai-undo-all {
+.ai-undo-all,
+.ai-undo-last-bulk {
 	width: 100%;
 	height: 32px;
-	border: 1px solid rgba(170, 90, 70, 0.55);
 	border-radius: 5px;
-	background: rgba(110, 42, 32, 0.92);
-	color: #ffe8e0;
 	font-size: 12px;
 	font-weight: 700;
 	cursor: pointer;
 }
+.ai-undo-all {
+	border: 1px solid rgba(170, 90, 70, 0.55);
+	background: rgba(110, 42, 32, 0.92);
+	color: #ffe8e0;
+}
 .ai-undo-all:hover { background: rgba(130, 52, 40, 0.98); }
 .ai-undo-all[hidden] { display: none !important; }
+.ai-undo-last-bulk {
+	border: 1px solid rgba(70, 140, 160, 0.5);
+	background: rgba(28, 70, 90, 0.92);
+	color: #e0f6ff;
+}
+.ai-undo-last-bulk:hover { background: rgba(36, 90, 115, 0.98); }
+.ai-undo-last-bulk[hidden] { display: none !important; }
 .ai-undo-confirm {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 8px;
 }
 .ai-undo-confirm[hidden] { display: none !important; }
+.ai-undo-confirm-msg {
+	flex: 1 1 100%;
+	font-size: 12px;
+	line-height: 1.4;
+	color: #d7e6ef;
+}
 .ai-undo-confirm-yes,
 .ai-undo-confirm-no {
-	flex: 1 1 50%;
+	flex: 1 1 45%;
 	height: 32px;
 	border-radius: 5px;
 	font-size: 12px;

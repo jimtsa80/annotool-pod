@@ -39,18 +39,22 @@ t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.
 t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v59", /webannotool\.js\?v=59/.test(html));
+t("webannotool cache bust v60", /webannotool\.js\?v=60/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v54", /modern\.css\?v=54/.test(html));
+t("modern.css cache bust v55", /modern\.css\?v=55/.test(html));
 t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
 t("keyboard cache bust v16", /keyboard\.js\?v=16/.test(html));
-t("shortcuts-modal cache bust v4", /shortcuts-modal\.js\?v=4/.test(html));
-t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")));
+t("shortcuts-modal cache bust v5", /shortcuts-modal\.js\?v=5/.test(html));
+t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")));
 t("ai-batch assets cache bust", /ai-batch-api\.js\?v=4/.test(html) && /ai-batch\.js\?v=4/.test(html) && /ai-batch\.css\?v=4/.test(html));
 t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /AI_RELABEL_STROKE/.test(src) && /AI_DELETED_STROKE/.test(src) && /aiReview:\s*"added"|added:\s*1/.test(src));
 t("AI+ badge removed from overlay CSS", !/\.ai-box-added-badge/.test(css) && /\.ai-box-ghost/.test(css) && /\.ai-box-hover-ring/.test(css));
 t("added undo helpers present", /function annoAiRemoveOneAdded\(/.test(src) && /function annoAiFindAddedIndex\(/.test(src) && /function annoAiRemoveAddedOnFrame\(/.test(src));
+t("bulk added size/accept helpers present", /function annoAiBoxSizePx\(/.test(src) && /function annoAiIsFrameAccepted\(/.test(src) && /function annoAiCountAddedPending\(/.test(src) && /function annoAiUndoLastBulkRemoval\(/.test(src));
+t("missing label helper present", /function annoAiMissingLabel\(/.test(src) && /removedAddedLabels/.test(src));
+t("undo modal search/size/thumbs styles", /\.ai-undo-search/.test(css) && /\.ai-undo-size-input/.test(css) && /\.ai-undo-thumbs/.test(css) && /\.ai-undo-last-bulk/.test(css));
+t("aiUserAccepted marker persisted", /aiUserAccepted/.test(src) && /__aiAcceptLeave/.test(src));
 t("hover undo helpers present", /function annoAiHoverUndoTarget\(/.test(src) && /function annoAiUndoHoveredBox\(/.test(src) && /function annoAiPlaceUndoBtnOutside\(/.test(src));
 t("ai frame box list in index.html", /id="aiFrameBoxList"/.test(html));
 t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css) && !/\.ai-relabel/.test(css));
@@ -262,7 +266,9 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 		Number,
 		Math,
 		Array,
+		JSON,
 		isFinite,
+		Infinity,
 		document: documentStub,
 		localStorage: {
 			getItem(k) { return Object.prototype.hasOwnProperty.call(ls, k) ? ls[k] : null; },
@@ -276,6 +282,7 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 		imIndex: 0,
 		imReadFlag: false,
 		allAnnotations: { images: {} },
+		allAnnotationsDirty: false,
 		Noty: function () { return { show() {} }; },
 		performance: { now: () => 0 }
 	};
@@ -294,6 +301,10 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 		annoAiUndoFrame, annoAiUndoRelabelPair, annoAiUndoDeletedLabel, annoAiUndoAllChanges,
 		annoAiUndoOneBoxRelabel, annoAiRestoreOneDeleted, annoAiFindRelabelIndex, annoAiFindDeletedIndex,
 		annoAiFindAddedIndex, annoAiRemoveOneAdded, annoAiRemoveAddedOnFrame, annoAiIsAddedAnn,
+		annoAiUndoAddedLabel, annoAiBoxSizePx, annoAiIsFrameAccepted, annoAiMarkFrameAccepted,
+		annoAiCountAddedPending, annoAiUndoLastBulkRemoval, annoAiHasLastBulkRemoval,
+		annoAiMissingLabel, annoAiRebuildFrameMeta, annoAiReasonKind, annoAiUndoAllAdded,
+		annoAiRemember,
 		paintAiFrameBoxList, paintAiBoxUndoLayer, annoAiPlaceUndoBtnPos, annoAiPlaceUndoBtnOutside,
 		annoAiPolyLiveGeom, annoAiHoverUndoTarget, annoAiUndoHoveredBox, annoAiFrameDeleted, imageStem
 	} = sandbox;
@@ -776,6 +787,12 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	annoAiIngestImages(addedDoc);
 	t("added: changeCount=2", annoAiChangeCount() === 2);
 	t("added: collectChanges has addeds", annoAiCollectChanges().addeds.length === 2 && annoAiCollectChanges().total === 2);
+	t("added: size longest side", annoAiBoxSizePx(addedDoc.ad1.annotations[1]) === 20);
+	t("added: collect min/max size", (() => {
+		const c = annoAiCollectChanges();
+		const led = c.addeds.find((a) => a.label === "ANZ|LED");
+		return led && led.minSize === 20 && led.maxSize === 20 && led.samples.length >= 1;
+	})());
 	const addedIdx = annoAiFindAddedIndex("ad1", { brand: "ANZ", tpoint: "Rope", startPoint: [50, 50], diagPoint: [70, 70] });
 	t("added: find by geometry", addedIdx === 2);
 	t("added: remove only clicked", annoAiRemoveOneAdded("ad1", addedIdx) === 1
@@ -784,6 +801,99 @@ t("loadAnnotationImg keeps startPoint for undo match", /startPoint:\s*\[a\[b\]\.
 	t("added: bulk remove remaining", annoAiUndoAllChanges() >= 1
 		&& !sandbox.allAnnotations.images.ad1.annotations.some((a) => a.aiReview === "added")
 		&& sandbox.allAnnotations.images.ad1.annotations.some((a) => a.brand === "Nike"));
+	t("added: session bulk undo available", annoAiHasLastBulkRemoval() === true);
+	t("added: undo last bulk restores", annoAiUndoLastBulkRemoval() >= 1
+		&& sandbox.allAnnotations.images.ad1.annotations.some((a) => a.aiReview === "added" && a.tpoint === "LED"));
+
+	/* ---- missing: cleanup after removing added boxes ---- */
+	const missLabel = "Mirra Andreeva  - Nike|Visor";
+	t("missingLabel keeps double spaces", annoAiMissingLabel("missing: Mirra Andreeva  - Nike|Visor") === missLabel);
+	t("reasonKind added", annoAiReasonKind("added #1 (X|Y)") === "added");
+	const missDoc = {
+		"m1": {
+			imageName: "m1",
+			aiStatus: "needs_review",
+			aiReason: "missing: Mirra Andreeva  - Nike|Visor; missing: Castore|Socks; missing: Bank of Ireland|Player Shirt - Front",
+			annotations: [
+				{
+					brand: "Mirra Andreeva  - Nike", tpoint: "Visor", hits: 1,
+					startPoint: [10, 10], diagPoint: [30, 40],
+					aiReview: "added", aiSource: "gemini", aiReason: "visor", confidence: null
+				},
+				{
+					brand: "Castore", tpoint: "Socks", hits: 1,
+					startPoint: [100, 100], diagPoint: [180, 150],
+					aiReview: "added", aiSource: "gemini", aiReason: "socks", confidence: null
+				}
+			]
+		}
+	};
+	sandbox.imIndices = ["m1"];
+	sandbox.allAnnotations.images = missDoc;
+	annoAiClear();
+	annoAiIngestImages(missDoc);
+	t("missing: count pending=2", annoAiCountAddedPending(null) === 2);
+	t("missing: size filter count", annoAiCountAddedPending(null, 50) === 1); /* Visor longest=30 */
+	t("missing: bulk remove Castore only", annoAiUndoAddedLabel("Castore|Socks") === 1);
+	t("missing: Castore reason dropped, Visor+Bank kept", (() => {
+		const r = String(missDoc.m1.aiReason || "");
+		return !/missing:\s*Castore\|Socks/.test(r)
+			&& /missing:\s*Mirra Andreeva {2}- Nike\|Visor/.test(r)
+			&& /missing:\s*Bank of Ireland\|Player Shirt - Front/.test(r)
+			&& missDoc.m1.aiStatus === "needs_review";
+	})());
+	t("missing: remove remaining Visor keeps orphan Bank missing", (() => {
+		annoAiUndoAddedLabel("Mirra Andreeva  - Nike|Visor");
+		const r = String(missDoc.m1.aiReason || "");
+		return missDoc.m1.aiStatus === "needs_review"
+			&& /missing:\s*Bank of Ireland\|Player Shirt - Front/.test(r)
+			&& !/missing:\s*Mirra/.test(r)
+			&& !/missing:\s*Castore/.test(r)
+			&& !missDoc.m1.annotations.some((a) => a.aiReview === "added");
+	})());
+	/* Rebuild without claiming Bank was removed — orphan missing stays. */
+	annoAiRebuildFrameMeta("m1", { removedAddedLabels: { "Castore|Socks": 1 } });
+	t("missing: orphan never-had-box still kept", /missing:\s*Bank of Ireland\|Player Shirt - Front/.test(String(missDoc.m1.aiReason || "")));
+	/* Clear all reasons → auto_ok */
+	missDoc.m1.aiReason = "";
+	annoAiRemember("m1", "needs_review", "");
+	annoAiRebuildFrameMeta("m1");
+	t("missing: empty reasons → auto_ok", missDoc.m1.aiStatus === "auto_ok");
+
+	/* ---- accepted frames skipped by bulk ---- */
+	const accDoc = {
+		"a1": {
+			imageName: "a1",
+			aiStatus: "needs_review",
+			aiReason: "added",
+			annotations: [
+				{ brand: "ANZ", tpoint: "LED", hits: 1, startPoint: [0, 0], diagPoint: [40, 40], aiReview: "added", aiSource: "gemini", confidence: null }
+			]
+		},
+		"a2": {
+			imageName: "a2",
+			aiStatus: "needs_review",
+			aiReason: "added",
+			aiUserAccepted: true,
+			annotations: [
+				{ brand: "ANZ", tpoint: "LED", hits: 1, startPoint: [0, 0], diagPoint: [40, 40], aiReview: "added", aiSource: "gemini", confidence: null }
+			]
+		}
+	};
+	sandbox.imIndices = ["a1", "a2"];
+	sandbox.allAnnotations.images = accDoc;
+	annoAiClear();
+	annoAiIngestImages(accDoc);
+	t("accepted: marker detected", annoAiIsFrameAccepted("a2") === true && annoAiIsFrameAccepted("a1") === false);
+	t("accepted: collect skips accepted frame", annoAiCollectChanges().addedPending === 1 && annoAiCollectChanges().acceptedSkipped === 1);
+	t("accepted: changeCount skips accepted", annoAiChangeCount() === 1);
+	t("accepted: bulk remove leaves accepted", annoAiUndoAddedLabel("ANZ|LED") === 1
+		&& !accDoc.a1.annotations.some((a) => a.aiReview === "added")
+		&& accDoc.a2.annotations.some((a) => a.aiReview === "added"));
+	t("accepted: markFrameAccepted works", (() => {
+		annoAiMarkFrameAccepted("a1");
+		return annoAiIsFrameAccepted("a1") === true && accDoc.a1.aiUserAccepted === true;
+	})());
 }
 
 /* ---- navigation seek with AI filter (seekCombo / first / last) ---- */

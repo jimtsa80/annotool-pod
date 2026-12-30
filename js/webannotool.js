@@ -732,7 +732,7 @@ function annoAiSplitReasons(reason) {
 	return out;
 }
 
-/* Classify one aiReason fragment: relabel | relabel_invalid | uncertain | delete | missing | no_verdict | not_checked | error | other */
+/* Classify one aiReason fragment: relabel | relabel_invalid | uncertain | delete | missing | added | no_verdict | not_checked | error | other */
 function annoAiReasonKind(part) {
 	var p = String(part || "").trim().toLowerCase();
 	if (!p) return "";
@@ -742,11 +742,70 @@ function annoAiReasonKind(part) {
 	}
 	if (/^uncertain\b/.test(p)) return "uncertain";
 	if (/^delete\b/.test(p)) return "delete";
+	if (/^added\b/.test(p)) return "added";
 	if (/^missing\s*:/.test(p)) return "missing";
 	if (/no\s*verdict/.test(p)) return "no_verdict";
 	if (/not\s+checked/.test(p)) return "not_checked";
 	if (/parse\s*error|\berror\b|unknown/.test(p)) return "error";
 	return "other";
+}
+
+/* Label from a `missing: …` reason fragment. Keeps internal double spaces. */
+function annoAiMissingLabel(part) {
+	var s = String(part || ""), m;
+	m = s.match(/^\s*missing\s*:\s*(.*?)\s*$/i);
+	return m ? m[1] : "";
+}
+
+/* Longest side in canvas px (startPoint/diagPoint). */
+function annoAiBoxSizePx(ann) {
+	var w, h;
+	if (!ann || !ann.startPoint || !ann.diagPoint) return 0;
+	w = Math.abs(Number(ann.diagPoint[0]) - Number(ann.startPoint[0]));
+	h = Math.abs(Number(ann.diagPoint[1]) - Number(ann.startPoint[1]));
+	if (!(isFinite(w) && isFinite(h))) return 0;
+	return Math.max(w, h);
+}
+
+function annoAiCloneAnn(ann) {
+	var out, k;
+	if (!ann || typeof ann !== "object") return null;
+	try { return JSON.parse(JSON.stringify(ann)); } catch (e) {}
+	out = {};
+	for (k in ann) {
+		if (!Object.prototype.hasOwnProperty.call(ann, k)) continue;
+		if (Array.isArray(ann[k])) out[k] = ann[k].slice();
+		else out[k] = ann[k];
+	}
+	return out;
+}
+
+/* Session-only stack for undoing the last bulk Gemini-added removal. */
+var _annoAiLastBulkRemoval = null;
+
+function annoAiClearLastBulkRemoval() {
+	_annoAiLastBulkRemoval = null;
+}
+
+function annoAiHasLastBulkRemoval() {
+	return !!(!_annoAiLastBulkRemoval ? 0 : _annoAiLastBulkRemoval.items && _annoAiLastBulkRemoval.items.length);
+}
+
+/* Frames the user already accepted (Right Arrow / Next / Prev). Persisted as aiUserAccepted. */
+function annoAiIsFrameAccepted(name) {
+	var entry;
+	if (!name) return false;
+	entry = annoAiFrameEntry(name);
+	return !!(entry && entry.aiUserAccepted);
+}
+
+function annoAiMarkFrameAccepted(name) {
+	var entry;
+	if (!name) return;
+	entry = annoAiEnsureFrameEntry(name);
+	if (!entry) return;
+	entry.aiUserAccepted = true;
+	allAnnotationsDirty = true;
 }
 
 var ANNO_AI_ACTION_REVIEWS = {
@@ -1185,15 +1244,17 @@ function annoAiFrameHasUndoable(name) {
 }
 
 function annoAiChangeCount() {
-	var seen = {}, name, stem, i, j, anns, deleted, n = 0, keys, key;
+	var seen = {}, name, stem, i, j, anns, deleted, n = 0, keys, key, accepted;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices : null;
 	function add(nm) {
 		stem = (typeof imageStem === "function") ? imageStem(nm) : String(nm).split("/").pop();
 		if (seen[stem]) return;
 		seen[stem] = 1;
+		accepted = annoAiIsFrameAccepted(nm);
 		anns = annoAiFrameAnnotations(nm);
 		for (j = 0; j < anns.length; j++) {
-			if (annoAiIsRelabelAnn(anns[j]) || annoAiIsAddedAnn(anns[j])) n++;
+			if (annoAiIsRelabelAnn(anns[j])) n++;
+			else if (annoAiIsAddedAnn(anns[j]) && !accepted) n++;
 		}
 		deleted = annoAiFrameDeleted(nm);
 		n += deleted.length;
@@ -1212,8 +1273,9 @@ function annoAiChangeCount() {
 }
 
 function annoAiCollectChanges() {
-	var seen = {}, name, stem, i, j, anns, deleted, ann, from, to, key, label, keys;
+	var seen = {}, name, stem, i, j, anns, deleted, ann, from, to, key, label, keys, size, accepted;
 	var relabelMap = {}, deleteMap = {}, addedMap = {}, relabels = [], deletes = [], addeds = [], total = 0;
+	var addedPending = 0, acceptedSkipped = 0;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
 	if (!keys.length && typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
 		for (name in allAnnotations.images) {
@@ -1233,17 +1295,42 @@ function annoAiCollectChanges() {
 		deleteMap[lb].frames[nm] = 1;
 		total++;
 	}
-	function addAdded(nm, lb) {
-		if (!addedMap[lb]) addedMap[lb] = { label: lb, count: 0, frames: {} };
+	function pushSample(bucket, nm, box, sz) {
+		var samples = bucket.samples, k, best;
+		/* Keep up to 12 samples spread by size for lazy thumbnails. */
+		samples.push({ name: nm, ann: box, size: sz });
+		if (samples.length <= 12) return;
+		samples.sort(function (a, b) { return a.size - b.size; });
+		best = [];
+		for (k = 0; k < 12; k++) {
+			best.push(samples[Math.round(k * (samples.length - 1) / 11)]);
+		}
+		bucket.samples = best;
+	}
+	function addAdded(nm, lb, box) {
+		size = annoAiBoxSizePx(box);
+		if (!addedMap[lb]) {
+			addedMap[lb] = {
+				label: lb, count: 0, frames: {},
+				minSize: Infinity, maxSize: 0, samples: []
+			};
+		}
 		addedMap[lb].count++;
 		addedMap[lb].frames[nm] = 1;
+		if (size > 0) {
+			if (size < addedMap[lb].minSize) addedMap[lb].minSize = size;
+			if (size > addedMap[lb].maxSize) addedMap[lb].maxSize = size;
+		}
+		pushSample(addedMap[lb], nm, box, size);
 		total++;
+		addedPending++;
 	}
 	for (i = 0; i < keys.length; i++) {
 		name = keys[i];
 		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
 		if (seen[stem]) continue;
 		seen[stem] = 1;
+		accepted = annoAiIsFrameAccepted(name);
 		anns = annoAiFrameAnnotations(name);
 		for (j = 0; j < anns.length; j++) {
 			ann = anns[j];
@@ -1253,8 +1340,12 @@ function annoAiCollectChanges() {
 				if (!from || !to) continue;
 				addRelabel(name, from, to);
 			} else if (annoAiIsAddedAnn(ann)) {
+				if (accepted) {
+					acceptedSkipped++;
+					continue;
+				}
 				label = annoAiLabelOf(ann) || "(χωρίς ετικέτα)";
-				addAdded(name, label);
+				addAdded(name, label, ann);
 			}
 		}
 		deleted = annoAiFrameDeleted(name);
@@ -1273,6 +1364,14 @@ function annoAiCollectChanges() {
 	}
 	for (key in addedMap) {
 		if (!Object.prototype.hasOwnProperty.call(addedMap, key)) continue;
+		if (!(addedMap[key].minSize < Infinity)) {
+			addedMap[key].minSize = 0;
+			addedMap[key].maxSize = 0;
+		} else {
+			addedMap[key].minSize = Math.round(addedMap[key].minSize);
+			addedMap[key].maxSize = Math.round(addedMap[key].maxSize);
+		}
+		addedMap[key].samples.sort(function (a, b) { return a.size - b.size; });
 		addeds.push(addedMap[key]);
 	}
 	relabels.sort(function (a, b) {
@@ -1287,7 +1386,14 @@ function annoAiCollectChanges() {
 		if (b.count !== a.count) return b.count - a.count;
 		return String(a.label).localeCompare(String(b.label));
 	});
-	return { relabels: relabels, deletes: deletes, addeds: addeds, total: total };
+	return {
+		relabels: relabels,
+		deletes: deletes,
+		addeds: addeds,
+		total: total,
+		addedPending: addedPending,
+		acceptedSkipped: acceptedSkipped
+	};
 }
 
 function annoAiUndoOneRelabel(ann) {
@@ -1461,7 +1567,7 @@ function annoAiUndoOneBoxRelabel(name, index) {
 }
 
 function annoAiRemoveOneAdded(name, index) {
-	var entry, ann, keep, i;
+	var entry, ann, keep, i, label, removedLabels;
 	if (!name) name = (typeof imName !== "undefined") ? imName : "";
 	entry = annoAiFrameEntry(name);
 	if (!entry || !entry.annotations) return 0;
@@ -1469,12 +1575,15 @@ function annoAiRemoveOneAdded(name, index) {
 	if (!(index >= 0) || index >= entry.annotations.length) return 0;
 	ann = entry.annotations[index];
 	if (!annoAiIsAddedAnn(ann)) return 0;
+	label = annoAiLabelOf(ann) || "(χωρίς ετικέτα)";
+	removedLabels = {};
+	removedLabels[label] = 1;
 	keep = [];
 	for (i = 0; i < entry.annotations.length; i++) {
 		if (i !== index) keep.push(entry.annotations[i]);
 	}
 	entry.annotations = keep;
-	annoAiAfterUndo([name]);
+	annoAiAfterUndo([name], { removedAddedByFrame: (function () { var o = {}; o[name] = removedLabels; return o; })() });
 	return 1;
 }
 
@@ -1572,22 +1681,40 @@ function annoAiDeletedToAnnotation(item) {
 	return out;
 }
 
-function annoAiRebuildFrameMeta(name) {
+function annoAiRebuildFrameMeta(name, opts) {
 	var entry, meta, parts, kept, i, kind, anns, deleted, ann, from, to, label, relabelN, deleteN, reason, status, stem;
+	var removedAddedLabels, remainingAdded, missLabel, addedN;
 	entry = annoAiEnsureFrameEntry(name);
 	if (!entry) return null;
+	opts = opts || {};
+	removedAddedLabels = opts.removedAddedLabels || null;
 	meta = annoAiOf(name) || (entry.aiStatus ? { status: annoAiNormalizeStatus(entry.aiStatus), reason: entry.aiReason || "" } : null);
 	parts = annoAiSplitReasons(meta && meta.reason);
+	anns = entry.annotations || [];
+	remainingAdded = {};
+	for (i = 0; i < anns.length; i++) {
+		if (!annoAiIsAddedAnn(anns[i])) continue;
+		label = annoAiLabelOf(anns[i]) || "(χωρίς ετικέτα)";
+		remainingAdded[label] = 1;
+	}
 	kept = [];
 	for (i = 0; i < parts.length; i++) {
 		kind = annoAiReasonKind(parts[i]);
-		if (kind === "relabel" || kind === "delete") continue;
+		if (kind === "relabel" || kind === "delete" || kind === "added") continue;
+		if (kind === "missing") {
+			missLabel = annoAiMissingLabel(parts[i]);
+			/* Drop missing: <label> only when that label's added boxes were removed and none remain.
+			   Keep missing: reasons that never had a box. */
+			if (missLabel && removedAddedLabels && removedAddedLabels[missLabel] && !remainingAdded[missLabel]) {
+				continue;
+			}
+		}
 		kept.push(parts[i]);
 	}
-	anns = entry.annotations || [];
 	deleted = entry.aiDeleted || [];
 	relabelN = 0;
 	deleteN = 0;
+	addedN = 0;
 	for (i = 0; i < anns.length; i++) {
 		ann = anns[i];
 		if (!annoAiIsRelabelAnn(ann)) continue;
@@ -1604,8 +1731,9 @@ function annoAiRebuildFrameMeta(name) {
 	for (i = 0; i < anns.length; i++) {
 		ann = anns[i];
 		if (!annoAiIsAddedAnn(ann)) continue;
+		addedN++;
 		label = annoAiLabelOf(ann) || "?";
-		kept.push("added #" + (i + 1) + " (" + label + ")" + (ann.aiReason ? (" @ " + ann.aiReason) : ""));
+		kept.push("added #" + addedN + " (" + label + ")" + (ann.aiReason ? (" @ " + ann.aiReason) : ""));
 	}
 	for (i = 0; i < anns.length; i++) {
 		kind = annoAiNormalizeReview(anns[i] && anns[i].aiReview);
@@ -1647,16 +1775,18 @@ function annoAiReloadCurrentFrameIf(name) {
 	if (typeof brd.update === "function") brd.update();
 }
 
-function annoAiAfterUndo(names) {
-	var i, seen = {}, nm;
+function annoAiAfterUndo(names, opts) {
+	var i, seen = {}, nm, byFrame;
 	allAnnotationsDirty = true;
 	if (typeof invalidateFrameImageIndex === "function") invalidateFrameImageIndex();
 	names = names || [];
+	opts = opts || {};
+	byFrame = opts.removedAddedByFrame || null;
 	for (i = 0; i < names.length; i++) {
 		nm = names[i];
 		if (!nm || seen[nm]) continue;
 		seen[nm] = 1;
-		annoAiRebuildFrameMeta(nm);
+		annoAiRebuildFrameMeta(nm, byFrame && byFrame[nm] ? { removedAddedLabels: byFrame[nm] } : null);
 		annoAiReloadCurrentFrameIf(nm);
 	}
 	syncAiReviewUi();
@@ -1708,10 +1838,17 @@ function annoAiRestoreDeletedOnFrame(name, labelFilter) {
 	return n;
 }
 
-function annoAiRemoveAddedOnFrame(name, labelFilter) {
-	var entry, anns, keep, i, ann, label, n = 0;
+function annoAiRemoveAddedOnFrame(name, labelFilter, opts) {
+	var entry, anns, keep, i, ann, label, n = 0, size, maxSize, outLabels, outAnns, skipAccepted;
 	entry = annoAiFrameEntry(name);
 	if (!entry || !entry.annotations) return 0;
+	opts = opts || {};
+	maxSize = (opts.maxSize != null && opts.maxSize !== "") ? Number(opts.maxSize) : null;
+	if (!(maxSize > 0)) maxSize = null;
+	outLabels = opts.outRemovedLabels || null;
+	outAnns = opts.outRemovedAnns || null;
+	skipAccepted = !!opts.skipAccepted;
+	if (skipAccepted && annoAiIsFrameAccepted(name)) return 0;
 	anns = entry.annotations;
 	keep = [];
 	for (i = 0; i < anns.length; i++) {
@@ -1725,25 +1862,44 @@ function annoAiRemoveAddedOnFrame(name, labelFilter) {
 			keep.push(ann);
 			continue;
 		}
+		if (maxSize != null) {
+			size = annoAiBoxSizePx(ann);
+			if (!(size > 0) || size >= maxSize) {
+				keep.push(ann);
+				continue;
+			}
+		}
 		n++;
+		if (outLabels) outLabels[label] = 1;
+		if (outAnns) outAnns.push({ name: name, ann: annoAiCloneAnn(ann) });
 	}
 	if (n) entry.annotations = keep;
 	return n;
 }
 
 function annoAiUndoFrame(name) {
-	var n;
+	var n, cAdd, frameLabels = {}, byFrame;
 	if (!name) name = (typeof imName !== "undefined") ? imName : "";
 	if (!name) return 0;
-	n = annoAiUndoRelabelsOnFrame(name) + annoAiRestoreDeletedOnFrame(name) + annoAiRemoveAddedOnFrame(name);
-	if (n) annoAiAfterUndo([name]);
+	n = annoAiUndoRelabelsOnFrame(name) + annoAiRestoreDeletedOnFrame(name);
+	cAdd = annoAiRemoveAddedOnFrame(name, null, { outRemovedLabels: frameLabels });
+	n += cAdd;
+	if (n) {
+		byFrame = {};
+		if (cAdd) byFrame[name] = frameLabels;
+		annoAiAfterUndo([name], { removedAddedByFrame: byFrame });
+	}
 	return n;
 }
 
-function annoAiUndoAddedLabel(label) {
+function annoAiUndoAddedLabel(label, opts) {
 	var seen = {}, keys, i, name, stem, n = 0, touched = [], c;
+	var removedAnns = [], byFrame = {}, frameLabels, maxSize;
 	label = String(label || "").trim();
 	if (!label) return 0;
+	opts = opts || {};
+	maxSize = (opts.maxSize != null && opts.maxSize !== "") ? Number(opts.maxSize) : null;
+	if (!(maxSize > 0)) maxSize = null;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
 	if (!keys.length && typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
 		for (name in allAnnotations.images) {
@@ -1755,14 +1911,88 @@ function annoAiUndoAddedLabel(label) {
 		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
 		if (seen[stem]) continue;
 		seen[stem] = 1;
-		c = annoAiRemoveAddedOnFrame(name, label);
+		frameLabels = {};
+		c = annoAiRemoveAddedOnFrame(name, label, {
+			maxSize: maxSize,
+			skipAccepted: true,
+			outRemovedLabels: frameLabels,
+			outRemovedAnns: removedAnns
+		});
 		if (c) {
 			n += c;
 			touched.push(name);
+			byFrame[name] = frameLabels;
 		}
 	}
-	if (n) annoAiAfterUndo(touched);
+	if (n) {
+		_annoAiLastBulkRemoval = { items: removedAnns, byFrame: byFrame, kind: "added", label: label, maxSize: maxSize };
+		annoAiAfterUndo(touched, { removedAddedByFrame: byFrame });
+	}
 	return n;
+}
+
+/* Count pending (non-accepted) added boxes matching optional label + size filter. */
+function annoAiCountAddedPending(labelFilter, maxSize) {
+	var seen = {}, keys, i, j, name, stem, anns, ann, label, n = 0, size;
+	maxSize = (maxSize != null && maxSize !== "") ? Number(maxSize) : null;
+	if (!(maxSize > 0)) maxSize = null;
+	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
+	if (!keys.length && typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
+		for (name in allAnnotations.images) {
+			if (Object.prototype.hasOwnProperty.call(allAnnotations.images, name)) keys.push(name);
+		}
+	}
+	for (i = 0; i < keys.length; i++) {
+		name = keys[i];
+		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
+		if (seen[stem]) continue;
+		seen[stem] = 1;
+		if (annoAiIsFrameAccepted(name)) continue;
+		anns = annoAiFrameAnnotations(name);
+		for (j = 0; j < anns.length; j++) {
+			ann = anns[j];
+			if (!annoAiIsAddedAnn(ann)) continue;
+			label = annoAiLabelOf(ann) || "(χωρίς ετικέτα)";
+			if (labelFilter != null && labelFilter !== "" && label !== labelFilter) continue;
+			if (maxSize != null) {
+				size = annoAiBoxSizePx(ann);
+				if (!(size > 0) || size >= maxSize) continue;
+			}
+			n++;
+		}
+	}
+	return n;
+}
+
+function annoAiUndoLastBulkRemoval() {
+	var snap, i, item, entry, byFrame, touched = [], seen = {}, nm;
+	snap = _annoAiLastBulkRemoval;
+	if (!snap || !snap.items || !snap.items.length) return 0;
+	for (i = 0; i < snap.items.length; i++) {
+		item = snap.items[i];
+		if (!item || !item.name || !item.ann) continue;
+		entry = annoAiEnsureFrameEntry(item.name);
+		if (!entry) continue;
+		if (!entry.annotations) entry.annotations = [];
+		entry.annotations.push(annoAiCloneAnn(item.ann));
+		if (!seen[item.name]) {
+			seen[item.name] = 1;
+			touched.push(item.name);
+		}
+	}
+	_annoAiLastBulkRemoval = null;
+	/* Rebuild without dropping missing: — restoring boxes may re-add them via regenerated added reasons. */
+	byFrame = {};
+	for (i = 0; i < touched.length; i++) {
+		nm = touched[i];
+		annoAiRebuildFrameMeta(nm, null);
+		annoAiReloadCurrentFrameIf(nm);
+	}
+	allAnnotationsDirty = true;
+	if (typeof invalidateFrameImageIndex === "function") invalidateFrameImageIndex();
+	syncAiReviewUi();
+	if (window.AnnoLive && AnnoLive.refresh) AnnoLive.refresh();
+	return snap.items.length;
 }
 
 function annoAiUndoRelabelPair(fromLabel, toLabel) {
@@ -1816,8 +2046,12 @@ function annoAiUndoDeletedLabel(label) {
 	return n;
 }
 
-function annoAiUndoAllChanges() {
-	var seen = {}, keys, i, name, stem, n = 0, touched = [], c;
+function annoAiUndoAllChanges(opts) {
+	var seen = {}, keys, i, name, stem, n = 0, touched = [], c, cAdd;
+	var removedAnns = [], byFrame = {}, frameLabels, maxSize;
+	opts = opts || {};
+	maxSize = (opts.maxSize != null && opts.maxSize !== "") ? Number(opts.maxSize) : null;
+	if (!(maxSize > 0)) maxSize = null;
 	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
 	if (!keys.length && typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
 		for (name in allAnnotations.images) {
@@ -1829,18 +2063,193 @@ function annoAiUndoAllChanges() {
 		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
 		if (seen[stem]) continue;
 		seen[stem] = 1;
-		c = annoAiUndoRelabelsOnFrame(name) + annoAiRestoreDeletedOnFrame(name) + annoAiRemoveAddedOnFrame(name);
+		frameLabels = {};
+		c = annoAiUndoRelabelsOnFrame(name) + annoAiRestoreDeletedOnFrame(name);
+		cAdd = annoAiRemoveAddedOnFrame(name, null, {
+			maxSize: maxSize,
+			skipAccepted: true,
+			outRemovedLabels: frameLabels,
+			outRemovedAnns: removedAnns
+		});
+		c += cAdd;
 		if (c) {
 			n += c;
 			touched.push(name);
+			if (cAdd) byFrame[name] = frameLabels;
 		}
 	}
-	if (n) annoAiAfterUndo(touched);
+	if (n) {
+		if (removedAnns.length) {
+			_annoAiLastBulkRemoval = { items: removedAnns, byFrame: byFrame, kind: "all", maxSize: maxSize };
+		}
+		annoAiAfterUndo(touched, { removedAddedByFrame: byFrame });
+	}
 	return n;
 }
 
+/* Bulk-remove only Gemini-added boxes (optionally size-filtered), skipping accepted frames. */
+function annoAiUndoAllAdded(opts) {
+	var seen = {}, keys, i, name, stem, n = 0, touched = [], c;
+	var removedAnns = [], byFrame = {}, frameLabels, maxSize;
+	opts = opts || {};
+	maxSize = (opts.maxSize != null && opts.maxSize !== "") ? Number(opts.maxSize) : null;
+	if (!(maxSize > 0)) maxSize = null;
+	keys = (typeof imIndices !== "undefined" && imIndices && imIndices.length) ? imIndices.slice() : [];
+	if (!keys.length && typeof allAnnotations !== "undefined" && allAnnotations && allAnnotations.images) {
+		for (name in allAnnotations.images) {
+			if (Object.prototype.hasOwnProperty.call(allAnnotations.images, name)) keys.push(name);
+		}
+	}
+	for (i = 0; i < keys.length; i++) {
+		name = keys[i];
+		stem = (typeof imageStem === "function") ? imageStem(name) : String(name).split("/").pop();
+		if (seen[stem]) continue;
+		seen[stem] = 1;
+		frameLabels = {};
+		c = annoAiRemoveAddedOnFrame(name, null, {
+			maxSize: maxSize,
+			skipAccepted: true,
+			outRemovedLabels: frameLabels,
+			outRemovedAnns: removedAnns
+		});
+		if (c) {
+			n += c;
+			touched.push(name);
+			byFrame[name] = frameLabels;
+		}
+	}
+	if (n) {
+		_annoAiLastBulkRemoval = { items: removedAnns, byFrame: byFrame, kind: "added-all", maxSize: maxSize };
+		annoAiAfterUndo(touched, { removedAddedByFrame: byFrame });
+	}
+	return n;
+}
+
+var _aiUndoModalState = {
+	search: "",
+	globalMaxSize: "",
+	pendingConfirm: null,
+	labelMaxSize: {}
+};
+
+function annoAiUndoModalSearchStop(ev) {
+	if (!ev) return;
+	ev.stopPropagation();
+	if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+}
+
+function annoAiPaintAddedCrop(canvas, sample) {
+	var ctx, url, img, ann, x1, y1, x2, y2, bw, bh, pad, sx, sy, sw, sh, scale, dw, dh, ox, oy;
+	if (!canvas || !sample || !sample.ann) return;
+	ann = sample.ann;
+	ctx = canvas.getContext("2d");
+	if (!ctx) return;
+	canvas.width = 120;
+	canvas.height = 90;
+	ctx.fillStyle = "#1a242c";
+	ctx.fillRect(0, 0, canvas.width, canvas.height);
+	ctx.fillStyle = "#6a7d8a";
+	ctx.font = "11px sans-serif";
+	ctx.fillText("…", 52, 48);
+	url = (typeof imageObjectUrl === "function") ? imageObjectUrl(sample.name) : null;
+	if (!url && typeof decodedFrameImages !== "undefined" && decodedFrameImages[sample.name]) {
+		img = decodedFrameImages[sample.name];
+	}
+	function draw(image) {
+		if (!image || !(image.naturalWidth || image.width)) {
+			ctx.fillStyle = "#1a242c";
+			ctx.fillRect(0, 0, canvas.width, canvas.height);
+			ctx.fillStyle = "#9bb0bd";
+			ctx.fillText("—", 54, 48);
+			return;
+		}
+		x1 = Math.min(Number(ann.startPoint[0]), Number(ann.diagPoint[0]));
+		y1 = Math.min(Number(ann.startPoint[1]), Number(ann.diagPoint[1]));
+		x2 = Math.max(Number(ann.startPoint[0]), Number(ann.diagPoint[0]));
+		y2 = Math.max(Number(ann.startPoint[1]), Number(ann.diagPoint[1]));
+		bw = Math.max(1, x2 - x1);
+		bh = Math.max(1, y2 - y1);
+		pad = Math.max(8, Math.round(Math.max(bw, bh) * 0.35));
+		sx = Math.max(0, x1 - pad);
+		sy = Math.max(0, y1 - pad);
+		sw = Math.min((image.naturalWidth || image.width) - sx, bw + pad * 2);
+		sh = Math.min((image.naturalHeight || image.height) - sy, bh + pad * 2);
+		if (!(sw > 0 && sh > 0)) {
+			ctx.fillStyle = "#9bb0bd";
+			ctx.fillText("—", 54, 48);
+			return;
+		}
+		scale = Math.min(canvas.width / sw, canvas.height / sh);
+		dw = sw * scale;
+		dh = sh * scale;
+		ox = (canvas.width - dw) / 2;
+		oy = (canvas.height - dh) / 2;
+		ctx.fillStyle = "#0e151a";
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+		try {
+			ctx.drawImage(image, sx, sy, sw, sh, ox, oy, dw, dh);
+		} catch (e) {
+			ctx.fillStyle = "#9bb0bd";
+			ctx.fillText("—", 54, 48);
+			return;
+		}
+		ctx.strokeStyle = "#3dcdc1";
+		ctx.lineWidth = 2;
+		ctx.setLineDash([4, 3]);
+		ctx.strokeRect(
+			ox + (x1 - sx) * scale,
+			oy + (y1 - sy) * scale,
+			bw * scale,
+			bh * scale
+		);
+		ctx.setLineDash([]);
+	}
+	if (img) {
+		draw(img);
+		return;
+	}
+	if (!url) {
+		ctx.fillStyle = "#9bb0bd";
+		ctx.fillText("—", 54, 48);
+		return;
+	}
+	img = new Image();
+	img.onload = function () {
+		try { if (typeof decodedFrameImages !== "undefined") decodedFrameImages[sample.name] = img; } catch (e) {}
+		draw(img);
+	};
+	img.onerror = function () {
+		ctx.fillStyle = "#1a242c";
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+		ctx.fillStyle = "#9bb0bd";
+		ctx.fillText("—", 54, 48);
+	};
+	img.src = url;
+}
+
+function annoAiSelectSpreadSamples(samples, maxSize, limit) {
+	var filtered = [], i, out = [], n;
+	limit = limit || 5;
+	samples = samples || [];
+	for (i = 0; i < samples.length; i++) {
+		if (maxSize != null && maxSize !== "" && Number(maxSize) > 0) {
+			if (!(samples[i].size > 0) || samples[i].size >= Number(maxSize)) continue;
+		}
+		filtered.push(samples[i]);
+	}
+	if (!filtered.length) return out;
+	filtered.sort(function (a, b) { return a.size - b.size; });
+	n = Math.min(limit, filtered.length);
+	if (n === 1) return [filtered[0]];
+	for (i = 0; i < n; i++) {
+		out.push(filtered[Math.round(i * (filtered.length - 1) / (n - 1))]);
+	}
+	return out;
+}
+
 function ensureAiUndoModalEls() {
-	var modal, backdrop, panel, head, title, closeBtn, body, foot, undoAllBtn, confirmRow, confirmYes, confirmNo, host;
+	var modal, backdrop, panel, head, title, closeBtn, tools, search, body, foot;
+	var undoAllBtn, undoLastBtn, confirmRow, confirmYes, confirmNo, confirmMsg, host;
 	modal = document.getElementById("aiUndoModal");
 	if (modal) return modal;
 	modal = document.createElement("div");
@@ -1865,11 +2274,34 @@ function ensureAiUndoModalEls() {
 	closeBtn.textContent = "×";
 	head.appendChild(title);
 	head.appendChild(closeBtn);
+	tools = document.createElement("div");
+	tools.className = "ai-undo-tools";
+	search = document.createElement("input");
+	search.type = "search";
+	search.id = "aiUndoSearch";
+	search.className = "ai-undo-search";
+	search.placeholder = "Αναζήτηση ετικέτας…";
+	search.setAttribute("autocomplete", "off");
+	search.setAttribute("spellcheck", "false");
+	search.addEventListener("keydown", annoAiUndoModalSearchStop, true);
+	search.addEventListener("keyup", annoAiUndoModalSearchStop, true);
+	search.addEventListener("keypress", annoAiUndoModalSearchStop, true);
+	search.addEventListener("input", function () {
+		_aiUndoModalState.search = String(search.value || "");
+		annoAiFilterUndoModalRows();
+	});
+	tools.appendChild(search);
 	body = document.createElement("div");
 	body.className = "ai-undo-body";
 	body.id = "aiUndoModalBody";
 	foot = document.createElement("div");
 	foot.className = "ai-undo-foot";
+	undoLastBtn = document.createElement("button");
+	undoLastBtn.type = "button";
+	undoLastBtn.id = "aiUndoLastBulkBtn";
+	undoLastBtn.className = "ai-undo-last-bulk";
+	undoLastBtn.textContent = "Αναίρεση τελευταίας μαζικής αφαίρεσης";
+	undoLastBtn.hidden = true;
 	undoAllBtn = document.createElement("button");
 	undoAllBtn.type = "button";
 	undoAllBtn.id = "aiUndoAllBtn";
@@ -1879,21 +2311,27 @@ function ensureAiUndoModalEls() {
 	confirmRow.id = "aiUndoConfirmRow";
 	confirmRow.className = "ai-undo-confirm";
 	confirmRow.hidden = true;
+	confirmMsg = document.createElement("div");
+	confirmMsg.id = "aiUndoConfirmMsg";
+	confirmMsg.className = "ai-undo-confirm-msg";
 	confirmYes = document.createElement("button");
 	confirmYes.type = "button";
 	confirmYes.id = "aiUndoConfirmYes";
 	confirmYes.className = "ai-undo-confirm-yes";
-	confirmYes.textContent = "Ναι, αναίρεση όλων";
+	confirmYes.textContent = "Ναι, συνέχεια";
 	confirmNo = document.createElement("button");
 	confirmNo.type = "button";
 	confirmNo.id = "aiUndoConfirmNo";
 	confirmNo.className = "ai-undo-confirm-no";
 	confirmNo.textContent = "Άκυρο";
+	confirmRow.appendChild(confirmMsg);
 	confirmRow.appendChild(confirmYes);
 	confirmRow.appendChild(confirmNo);
+	foot.appendChild(undoLastBtn);
 	foot.appendChild(undoAllBtn);
 	foot.appendChild(confirmRow);
 	panel.appendChild(head);
+	panel.appendChild(tools);
 	panel.appendChild(body);
 	panel.appendChild(foot);
 	modal.appendChild(backdrop);
@@ -1902,28 +2340,100 @@ function ensureAiUndoModalEls() {
 	if (host && host.appendChild) host.appendChild(modal);
 	backdrop.addEventListener("click", function () { annoAiCloseUndoModal(); });
 	closeBtn.addEventListener("click", function () { annoAiCloseUndoModal(); });
+	undoLastBtn.addEventListener("click", function () {
+		var n = annoAiUndoLastBulkRemoval();
+		annoAiOpenUndoModal();
+		if (typeof Noty === "function") {
+			new Noty({ type: "success", theme: "mint", layout: "topRight", text: "επαναφέρθηκαν: " + n, timeout: 1800 }).show();
+		}
+	});
 	undoAllBtn.addEventListener("click", function () {
-		confirmRow.hidden = false;
-		undoAllBtn.hidden = true;
+		annoAiAskBulkConfirm({
+			kind: "all",
+			message: "Αναίρεση όλων των AI αλλαγών (relabel / delete / Gemini added, εκτός αποδεκτών καρέ για added);"
+		});
 	});
 	confirmNo.addEventListener("click", function () {
+		_aiUndoModalState.pendingConfirm = null;
 		confirmRow.hidden = true;
 		undoAllBtn.hidden = false;
+		annoAiSyncLastBulkBtn();
 	});
 	confirmYes.addEventListener("click", function () {
-		var n = annoAiUndoAllChanges();
-		annoAiCloseUndoModal();
+		var pend = _aiUndoModalState.pendingConfirm, n = 0, maxSize;
+		_aiUndoModalState.pendingConfirm = null;
+		confirmRow.hidden = true;
+		if (!pend) return;
+		maxSize = pend.maxSize;
+		if (pend.kind === "all") n = annoAiUndoAllChanges({ maxSize: maxSize });
+		else if (pend.kind === "added-all") n = annoAiUndoAllAdded({ maxSize: maxSize });
+		else if (pend.kind === "added-label") n = annoAiUndoAddedLabel(pend.label, { maxSize: maxSize });
+		annoAiOpenUndoModal();
 		if (typeof Noty === "function") {
-			new Noty({ type: "success", theme: "mint", layout: "topRight", text: "αναιρέθηκαν AI αλλαγές: " + n, timeout: 1800 }).show();
+			new Noty({ type: "success", theme: "mint", layout: "topRight", text: "αφαιρέθηκαν / αναιρέθηκαν: " + n, timeout: 1800 }).show();
 		}
 	});
 	return modal;
+}
+
+function annoAiAskBulkConfirm(spec) {
+	var confirmRow = document.getElementById("aiUndoConfirmRow");
+	var undoAllBtn = document.getElementById("aiUndoAllBtn");
+	var msg = document.getElementById("aiUndoConfirmMsg");
+	var count;
+	if (!spec) return;
+	_aiUndoModalState.pendingConfirm = spec;
+	if (spec.kind === "added-label" || spec.kind === "added-all") {
+		count = annoAiCountAddedPending(spec.kind === "added-label" ? spec.label : null, spec.maxSize);
+		if (msg) {
+			msg.textContent = (spec.message || "Επιβεβαίωση αφαίρεσης") +
+				" Θα αφαιρεθούν " + count + (count === 1 ? " κουτί." : " κουτιά.");
+		}
+	} else if (msg) {
+		msg.textContent = spec.message || "Επιβεβαίωση;";
+	}
+	if (confirmRow) confirmRow.hidden = false;
+	if (undoAllBtn) undoAllBtn.hidden = true;
+}
+
+function annoAiSyncLastBulkBtn() {
+	var btn = document.getElementById("aiUndoLastBulkBtn");
+	if (!btn) return;
+	btn.hidden = !annoAiHasLastBulkRemoval();
+}
+
+function annoAiFilterUndoModalRows() {
+	var q = String(_aiUndoModalState.search || "").toLowerCase().trim();
+	var body = document.getElementById("aiUndoModalBody");
+	var rows, i, hay, show, section, any;
+	if (!body) return;
+	rows = body.querySelectorAll(".ai-undo-row, .ai-undo-added-block");
+	for (i = 0; i < rows.length; i++) {
+		hay = String(rows[i].getAttribute("data-ai-search") || rows[i].textContent || "").toLowerCase();
+		show = !q || hay.indexOf(q) >= 0;
+		rows[i].hidden = !show;
+		rows[i].style.display = show ? "" : "none";
+	}
+	section = body.querySelectorAll(".ai-undo-section");
+	for (i = 0; i < section.length; i++) {
+		any = false;
+		var el = section[i].nextElementSibling;
+		while (el && !el.classList.contains("ai-undo-section")) {
+			if (!el.hidden && (el.classList.contains("ai-undo-row") || el.classList.contains("ai-undo-added-block") || el.classList.contains("ai-undo-size-global"))) {
+				any = true;
+				break;
+			}
+			el = el.nextElementSibling;
+		}
+		section[i].hidden = !!(q && !any);
+	}
 }
 
 function annoAiCloseUndoModal() {
 	var modal = document.getElementById("aiUndoModal");
 	var confirmRow = document.getElementById("aiUndoConfirmRow");
 	var undoAllBtn = document.getElementById("aiUndoAllBtn");
+	_aiUndoModalState.pendingConfirm = null;
 	if (modal) modal.hidden = true;
 	if (confirmRow) confirmRow.hidden = true;
 	if (undoAllBtn) undoAllBtn.hidden = false;
@@ -1931,17 +2441,22 @@ function annoAiCloseUndoModal() {
 
 function annoAiRenderUndoModal() {
 	var body = document.getElementById("aiUndoModalBody");
-	var data, i, row, left, btn, item, frameBtn;
+	var data, i, row, left, btn, item, frameBtn, searchEl, block, meta, sizeRow, sizeInput, sizeCount, thumbs, thumbBtn;
 	var confirmRow = document.getElementById("aiUndoConfirmRow");
 	var undoAllBtn = document.getElementById("aiUndoAllBtn");
+	var globalSizeWrap, globalInput, globalCount, note;
 	if (!body) return;
 	if (confirmRow) confirmRow.hidden = true;
 	if (undoAllBtn) undoAllBtn.hidden = false;
+	_aiUndoModalState.pendingConfirm = null;
+	searchEl = document.getElementById("aiUndoSearch");
+	if (searchEl && searchEl.value !== _aiUndoModalState.search) searchEl.value = _aiUndoModalState.search;
 	data = annoAiCollectChanges();
 	body.innerHTML = "";
 	if (typeof imName !== "undefined" && imName && annoAiFrameHasUndoable(imName)) {
 		row = document.createElement("div");
 		row.className = "ai-undo-row ai-undo-frame-row";
+		row.setAttribute("data-ai-search", String(imName));
 		left = document.createElement("div");
 		left.className = "ai-undo-row-label";
 		left.textContent = "Τρέχον καρέ (" + imName + ")";
@@ -1969,6 +2484,7 @@ function annoAiRenderUndoModal() {
 			item = data.relabels[i];
 			row = document.createElement("div");
 			row.className = "ai-undo-row";
+			row.setAttribute("data-ai-search", item.from + " " + item.to);
 			left = document.createElement("div");
 			left.className = "ai-undo-row-label";
 			left.textContent = item.from + " → " + item.to + " (" + item.count + (item.count === 1 ? " box" : " boxes") + ")";
@@ -1999,6 +2515,7 @@ function annoAiRenderUndoModal() {
 			item = data.deletes[i];
 			row = document.createElement("div");
 			row.className = "ai-undo-row";
+			row.setAttribute("data-ai-search", item.label);
 			left = document.createElement("div");
 			left.className = "ai-undo-row-label";
 			left.textContent = item.label + " (" + item.count + (item.count === 1 ? " box" : " boxes") + ")";
@@ -2025,29 +2542,148 @@ function annoAiRenderUndoModal() {
 		row.className = "ai-undo-section";
 		row.textContent = "Gemini added";
 		body.appendChild(row);
+		if (data.acceptedSkipped) {
+			note = document.createElement("div");
+			note.className = "ai-undo-note";
+			note.textContent = "Παραλείπονται " + data.acceptedSkipped + " κουτιά σε καρέ που ήδη αποδέχτηκες (→ / Next).";
+			body.appendChild(note);
+		}
+		globalSizeWrap = document.createElement("div");
+		globalSizeWrap.className = "ai-undo-size-global";
+		globalSizeWrap.setAttribute("data-ai-search", "μικρότερα px όλα");
+		globalSizeWrap.innerHTML = '<label class="ai-undo-size-label">μικρότερα από <input type="number" min="1" step="1" class="ai-undo-size-input" id="aiUndoGlobalMaxSize" placeholder="px"> px (όλα τα labels)</label>';
+		globalCount = document.createElement("span");
+		globalCount.className = "ai-undo-size-count";
+		globalCount.id = "aiUndoGlobalSizeCount";
+		globalSizeWrap.appendChild(globalCount);
+		btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "ai-undo-action";
+		btn.textContent = "Αφαίρεση όλων (φίλτρο)";
+		btn.addEventListener("click", function () {
+			var v = document.getElementById("aiUndoGlobalMaxSize");
+			var maxSize = v && v.value ? Number(v.value) : null;
+			annoAiAskBulkConfirm({
+				kind: "added-all",
+				maxSize: maxSize,
+				message: maxSize ? ("Αφαίρεση Gemini added μικρότερα από " + maxSize + " px σε όλα τα labels;") : "Αφαίρεση όλων των Gemini added (εκτός αποδεκτών καρέ);"
+			});
+		});
+		globalSizeWrap.appendChild(btn);
+		body.appendChild(globalSizeWrap);
+		globalInput = globalSizeWrap.querySelector("input");
+		if (globalInput) {
+			globalInput.value = _aiUndoModalState.globalMaxSize || "";
+			globalInput.addEventListener("keydown", annoAiUndoModalSearchStop, true);
+			globalInput.addEventListener("keyup", annoAiUndoModalSearchStop, true);
+			function refreshGlobalCount() {
+				var v = globalInput.value;
+				_aiUndoModalState.globalMaxSize = v;
+				globalCount.textContent = " → " + annoAiCountAddedPending(null, v) + " κουτιά";
+			}
+			globalInput.addEventListener("input", refreshGlobalCount);
+			refreshGlobalCount();
+		}
 		for (i = 0; i < data.addeds.length; i++) {
 			item = data.addeds[i];
+			block = document.createElement("div");
+			block.className = "ai-undo-added-block";
+			block.setAttribute("data-ai-search", item.label);
 			row = document.createElement("div");
 			row.className = "ai-undo-row";
 			left = document.createElement("div");
 			left.className = "ai-undo-row-label";
-			left.textContent = "AI + " + item.label + " (" + item.count + (item.count === 1 ? " box" : " boxes") + ")";
+			meta = "AI + " + item.label + " (" + item.count + (item.count === 1 ? " box" : " boxes") + ")";
+			if (item.minSize || item.maxSize) {
+				meta += " · μέγεθος " + item.minSize + "–" + item.maxSize + " px";
+			}
+			left.textContent = meta;
 			btn = document.createElement("button");
 			btn.type = "button";
 			btn.className = "ai-undo-action";
 			btn.textContent = "Αφαίρεση";
 			(function (label) {
 				btn.addEventListener("click", function () {
-					var n = annoAiUndoAddedLabel(label);
-					annoAiOpenUndoModal();
-					if (typeof Noty === "function") {
-						new Noty({ type: "success", theme: "mint", layout: "topRight", text: "αφαιρέθηκαν added: " + n, timeout: 1600 }).show();
-					}
+					var localMax = _aiUndoModalState.labelMaxSize[label];
+					var globalMax = _aiUndoModalState.globalMaxSize;
+					var maxSize = (localMax != null && localMax !== "") ? localMax : globalMax;
+					annoAiAskBulkConfirm({
+						kind: "added-label",
+						label: label,
+						maxSize: maxSize,
+						message: "Αφαίρεση Gemini added για «" + label + "»;"
+					});
 				});
 			})(item.label);
 			row.appendChild(left);
 			row.appendChild(btn);
-			body.appendChild(row);
+			block.appendChild(row);
+			sizeRow = document.createElement("div");
+			sizeRow.className = "ai-undo-size-row";
+			sizeRow.innerHTML = '<label class="ai-undo-size-label">μικρότερα από </label>';
+			sizeInput = document.createElement("input");
+			sizeInput.type = "number";
+			sizeInput.min = "1";
+			sizeInput.step = "1";
+			sizeInput.className = "ai-undo-size-input";
+			sizeInput.placeholder = "px";
+			sizeInput.value = _aiUndoModalState.labelMaxSize[item.label] || "";
+			sizeCount = document.createElement("span");
+			sizeCount.className = "ai-undo-size-count";
+			(function (label, input, countEl) {
+				function refresh() {
+					_aiUndoModalState.labelMaxSize[label] = input.value;
+					countEl.textContent = " px → " + annoAiCountAddedPending(label, input.value || _aiUndoModalState.globalMaxSize) + " κουτιά";
+				}
+				input.addEventListener("keydown", annoAiUndoModalSearchStop, true);
+				input.addEventListener("keyup", annoAiUndoModalSearchStop, true);
+				input.addEventListener("input", refresh);
+				refresh();
+			})(item.label, sizeInput, sizeCount);
+			sizeRow.appendChild(sizeInput);
+			sizeRow.appendChild(sizeCount);
+			block.appendChild(sizeRow);
+			thumbs = document.createElement("div");
+			thumbs.className = "ai-undo-thumbs";
+			thumbs.hidden = true;
+			thumbBtn = document.createElement("button");
+			thumbBtn.type = "button";
+			thumbBtn.className = "ai-undo-thumbs-toggle";
+			thumbBtn.textContent = "Δείγματα ▾";
+			(function (label, samples, panel, toggle) {
+				var loaded = false;
+				toggle.addEventListener("click", function () {
+					var open = panel.hidden;
+					panel.hidden = !open;
+					toggle.textContent = open ? "Δείγματα ▴" : "Δείγματα ▾";
+					if (!open || loaded) return;
+					loaded = true;
+					var maxSize = _aiUndoModalState.labelMaxSize[label] || _aiUndoModalState.globalMaxSize;
+					var picks = annoAiSelectSpreadSamples(samples, maxSize, 5);
+					var k, cell, canvas, cap;
+					if (!picks.length) {
+						panel.textContent = "Δεν υπάρχουν δείγματα.";
+						return;
+					}
+					for (k = 0; k < picks.length; k++) {
+						cell = document.createElement("div");
+						cell.className = "ai-undo-thumb";
+						canvas = document.createElement("canvas");
+						canvas.width = 120;
+						canvas.height = 90;
+						cap = document.createElement("div");
+						cap.className = "ai-undo-thumb-cap";
+						cap.textContent = Math.round(picks[k].size) + " px";
+						cell.appendChild(canvas);
+						cell.appendChild(cap);
+						panel.appendChild(cell);
+						annoAiPaintAddedCrop(canvas, picks[k]);
+					}
+				});
+			})(item.label, item.samples || [], thumbs, thumbBtn);
+			block.appendChild(thumbBtn);
+			block.appendChild(thumbs);
+			body.appendChild(block);
 		}
 	}
 	if (!data.total) {
@@ -2059,12 +2695,14 @@ function annoAiRenderUndoModal() {
 	} else if (undoAllBtn) {
 		undoAllBtn.hidden = false;
 	}
+	annoAiSyncLastBulkBtn();
+	annoAiFilterUndoModalRows();
 }
 
 function annoAiOpenUndoModal() {
 	var modal = ensureAiUndoModalEls();
-	var n = annoAiChangeCount();
-	if (!n) {
+	var data = annoAiCollectChanges();
+	if (!data.total && !annoAiHasLastBulkRemoval()) {
 		annoAiCloseUndoModal();
 		syncAiReviewUi();
 		return;
@@ -3059,6 +3697,14 @@ window.AnnoAi = {
 	undoBoardRelabel: annoAiUndoBoardRelabel,
 	undoBoardAdded: annoAiUndoBoardAdded,
 	undoAddedLabel: annoAiUndoAddedLabel,
+	undoAllAdded: annoAiUndoAllAdded,
+	undoLastBulk: annoAiUndoLastBulkRemoval,
+	hasLastBulk: annoAiHasLastBulkRemoval,
+	countAddedPending: annoAiCountAddedPending,
+	boxSizePx: annoAiBoxSizePx,
+	isFrameAccepted: annoAiIsFrameAccepted,
+	markFrameAccepted: annoAiMarkFrameAccepted,
+	missingLabel: annoAiMissingLabel,
 	findRelabelIndex: annoAiFindRelabelIndex,
 	findDeletedIndex: annoAiFindDeletedIndex,
 	findAddedIndex: annoAiFindAddedIndex,
@@ -4176,6 +4822,12 @@ if ( 2 < brd.objectsList.length ){ checkDoubleByAnno() }
     brd.off("up");
     brd.off("move");
     brd.off("update");
+	/* Right Arrow / Next / Prev / A / S: mark the leaving AI frame as user-accepted
+	   so bulk Gemini removal will not touch it. Shift+S (×10) skips acceptance. */
+	if (window.__aiAcceptLeave && typeof imName === "string" && imName && annoAiHasAny()) {
+		annoAiMarkFrameAccepted(imName);
+	}
+	window.__aiAcceptLeave = false;
 	storeAnnotationImg();
 	if (typeof imName === "string" && imName) window._annoFrameTiming.save[imName] = new Date().toISOString();
 	// storeEXIFdataImg();
@@ -4436,6 +5088,7 @@ function storeAnnotationImg() {
     var prev = allAnnotations.images[imName];
     var prevAi = annoAiOf(imName) || (prev && prev.aiStatus ? { status: annoAiNormalizeStatus(prev.aiStatus), reason: prev.aiReason || "" } : null);
     var prevDeleted = (prev && prev.aiDeleted) ? annoAiCloneDeletedList(prev.aiDeleted) : [];
+    var prevAccepted = !!(prev && prev.aiUserAccepted);
     var a = {};
     a.imageName = imName;
     a.imageIndex = imIndex;
@@ -4497,7 +5150,8 @@ function storeAnnotationImg() {
 		annoAiRemember(imName, prevAi.status, prevAi.reason || "");
 	}
 	if (prevDeleted.length) a.aiDeleted = prevDeleted;
-	if( a.annotations.length || prevDeleted.length || (prevAi && prevAi.status) ){
+	if (prevAccepted) a.aiUserAccepted = true;
+	if( a.annotations.length || prevDeleted.length || (prevAi && prevAi.status) || prevAccepted ){
 		allAnnotations.images[imName] = a
 		var x = imName;
 		if (a.annotations.length && typeof imAll !== "undefined" && imAll[x]) {
@@ -4718,6 +5372,7 @@ function loadNextImg() {
     var a = seekCombo(imIndex, 1);
     if (a < 0) return navFilterActive() ? noComboNoty() : !1;
     carryStickyFrom = carryBoxesOn() ? (imName || "") : "";
+    window.__aiAcceptLeave = true;
     imReadFlag = !0;
     loadImg(a);
     if (nullAnnoFlag < 0) alert("nullAnnoFlag < 0")
@@ -4765,6 +5420,7 @@ function loadNext10Img() {
     if (!(brd && brd.renderer) || imReadFlag) return !1;
     var a = seekComboSteps(imIndex, 1, 10);
     if (a < 0 || a === imIndex) return !1;
+    window.__aiAcceptLeave = false;
     imReadFlag = !0;
     loadImg(a)
 }
@@ -4773,6 +5429,7 @@ function loadPrevImg() {
     if (!(brd && brd.renderer) || imReadFlag) return !1;
     var a = seekCombo(imIndex, -1);
     if (a < 0) return navFilterActive() ? noComboNoty() : !1;
+    window.__aiAcceptLeave = true;
     imReadFlag = !0;
     loadImg(a)
 }
@@ -4781,6 +5438,7 @@ function loadPrev10Img() {
     if (!(brd && brd.renderer) || imReadFlag) return !1;
     var a = seekComboSteps(imIndex, -1, 10);
     if (a < 0 || a === imIndex) return !1;
+    window.__aiAcceptLeave = false;
     imReadFlag = !0;
     loadImg(a)
 }

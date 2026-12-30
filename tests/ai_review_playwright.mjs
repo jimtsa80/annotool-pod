@@ -420,7 +420,7 @@ t("added: reloaded for accept/bulk path", st.changeCount === 2);
 await page.evaluate(() => window.__harnessHoverAiUndo("added", 2));
 await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="added"][data-ai-index="2"]');
 
-// Right Arrow / Next accepts remaining Gemini-added box (leaves it in annotations)
+// Right Arrow / Next accepts remaining Gemini-added box (leaves it in annotations + marks frame accepted)
 await page.evaluate(() => {
 	annoAiSetFilter("all");
 	syncAiReviewUi();
@@ -431,6 +431,7 @@ let saved = await page.evaluate(() => {
 	const frame = allAnnotations.images["00001"];
 	return {
 		frame: imName,
+		accepted: !!(frame && frame.aiUserAccepted),
 		added: (frame.annotations || []).filter((a) => a.aiReview === "added").map((a) => ({
 			brand: a.brand, tpoint: a.tpoint, aiSource: a.aiSource || null, aiReason: a.aiReason || null,
 			confidence: Object.prototype.hasOwnProperty.call(a, "confidence") ? a.confidence : undefined
@@ -445,8 +446,9 @@ t("added: untouched Gemini box accepted/persisted",
 	&& saved.added[0].aiSource === "gemini"
 	&& saved.added[0].aiReason === "top-left LED"
 	&& saved.added[0].confidence === null);
+t("added: leaving frame marked aiUserAccepted", saved.accepted === true);
 
-// Bulk Undo AI removes remaining added boxes
+// Bulk Undo AI must NOT remove added boxes on already-accepted frames
 await page.evaluate(() => {
 	annoAiSetFilter("all");
 	imName = "00001";
@@ -455,14 +457,47 @@ await page.evaluate(() => {
 	syncAiReviewUi();
 });
 const beforeBulk = await page.evaluate(() => window.__harnessUndoSnapshot());
-t("added: bulk still sees remaining added", beforeBulk.changes >= 1 && beforeBulk.collected.addeds && beforeBulk.collected.addeds.length >= 1);
+t("added: bulk skips accepted-frame added",
+	beforeBulk.changes === 0
+	&& (!beforeBulk.collected.addeds || beforeBulk.collected.addeds.length === 0)
+	&& (beforeBulk.collected.acceptedSkipped || 0) >= 1);
 await page.evaluate(() => annoAiUndoAllChanges());
 snap = await page.evaluate(() => window.__harnessUndoSnapshot());
-t("added: bulk undo removed Gemini additions",
+t("added: bulk left accepted Gemini box intact",
+	(snap.frames["00001"].annotations || []).some((a) => a.aiReview === "added" && a.brand === "ANZ" && a.tpoint === "LED Sign")
+	&& (snap.frames["00001"].annotations || []).some((a) => a.brand === "Nike"));
+
+// Reload fresh added fixtures and bulk-remove from a non-accepted frame
+await page.evaluate(() => window.__harnessLoadAdded());
+await page.evaluate(() => {
+	annoAiSetFilter("all");
+	syncAiReviewUi();
+	annoAiUndoAllChanges();
+});
+snap = await page.evaluate(() => window.__harnessUndoSnapshot());
+t("added: bulk undo removed Gemini additions on fresh load",
 	snap.changes === 0
 	&& !(snap.frames["00001"].annotations || []).some((a) => a.aiReview === "added")
 	&& (snap.frames["00001"].annotations || []).some((a) => a.brand === "Nike"));
 await page.screenshot({ path: path.join(artifacts, "ai-added-bulk-undone.png") });
+
+// Modal: search + size filter UI present
+await page.evaluate(() => window.__harnessLoadAdded());
+await page.evaluate(() => { if (typeof annoAiOpenUndoModal === "function") annoAiOpenUndoModal(); });
+const modalUi = await page.evaluate(() => {
+	const modal = document.getElementById("aiUndoModal");
+	const search = document.getElementById("aiUndoSearch");
+	const size = document.getElementById("aiUndoGlobalMaxSize");
+	return {
+		open: !!(modal && !modal.hidden),
+		hasSearch: !!(search),
+		hasSize: !!(size),
+		hasThumbsToggle: !!document.querySelector(".ai-undo-thumbs-toggle"),
+		addedBlocks: document.querySelectorAll(".ai-undo-added-block").length
+	};
+});
+t("added: undo modal has search+size+samples", modalUi.open && modalUi.hasSearch && modalUi.hasSize && modalUi.hasThumbsToggle && modalUi.addedBlocks >= 1);
+await page.screenshot({ path: path.join(artifacts, "ai-undo-modal-added.png") });
 
 await browser.close();
 console.log("\n" + ok + " playwright assertions passed");
