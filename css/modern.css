@@ -704,34 +704,127 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 #framePredict.ahead { background: #8a4b12; color: #fff4e5; }
 #framePredict[hidden] { display: none !important; }
 #frameAiStatus {
-	position: absolute;
-	z-index: 8;
-	top: 8px;
-	left: 8px;
+	position: static;
+	display: inline-block;
 	pointer-events: none;
 	padding: 2px 8px;
-	border-radius: 8px;
+	border-radius: 6px;
 	font-size: 12px;
 	font-weight: 700;
 	line-height: 18px;
-	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-	max-width: 42%;
+	box-shadow: none;
+	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	flex: 0 0 auto;
 }
 #frameAiStatus.ai-ok { background: #1f6b45; color: #e9fff3; }
 #frameAiStatus.ai-review { background: #a15c12; color: #fff4e5; }
 #frameAiStatus[hidden] { display: none !important; }
+#aiReviewPanel {
+	box-sizing: border-box;
+	flex: 0 0 280px;
+	width: 280px;
+	max-width: 280px;
+	margin: 0 0 0 10px;
+	padding: 0;
+	align-self: stretch;
+	max-height: calc(100vh - 120px);
+	display: flex;
+	flex-direction: column;
+	position: relative;
+	background: rgba(22, 30, 36, 0.94);
+	border: 1px solid rgba(160, 180, 195, 0.28);
+	border-radius: 6px;
+	color: #e8f0f5;
+	overflow: hidden;
+}
+#aiReviewPanel[hidden] { display: none !important; }
+#aiReviewPanel.collapsed {
+	flex-basis: 28px;
+	width: 28px;
+	max-width: 28px;
+}
+#aiReviewPanel.collapsed .ai-review-panel-body { display: none; }
+.ai-review-panel-toggle {
+	flex: 0 0 auto;
+	align-self: stretch;
+	margin: 0;
+	padding: 6px 0;
+	border: 0;
+	border-bottom: 1px solid rgba(160, 180, 195, 0.22);
+	background: rgba(36, 48, 56, 0.95);
+	color: #d7e6ef;
+	font-size: 11px;
+	font-weight: 800;
+	letter-spacing: 0.04em;
+	cursor: pointer;
+}
+#aiReviewPanel.collapsed .ai-review-panel-toggle {
+	writing-mode: vertical-rl;
+	transform: rotate(180deg);
+	border-bottom: 0;
+	height: 100%;
+	padding: 10px 0;
+}
+.ai-review-panel-toggle:hover { background: rgba(50, 66, 76, 0.98); color: #fff; }
+.ai-review-panel-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 8px;
+	overflow: hidden;
+}
+.ai-review-panel-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.ai-review-panel-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.ai-review-panel-actions .ai-undo-btn,
+.ai-review-panel-actions .ai-undo-frame-btn,
+.ai-review-panel-actions #aiMarkOkBtn {
+	width: 100%;
+	margin: 0;
+	height: auto;
+	min-height: 26px;
+	padding: 4px 8px;
+	white-space: normal;
+	line-height: 1.25;
+}
+#aiReviewWrap {
+	display: block;
+	margin: 0;
+	vertical-align: middle;
+	width: 100%;
+}
+#aiReviewWrap .ai-filter-seg {
+	width: 100%;
+	display: flex;
+}
+#aiReviewWrap .ai-filter-btn {
+	flex: 1 1 0;
+	padding: 4px 4px;
+	font-size: 10px;
+}
 #aiReasonBar {
 	box-sizing: border-box;
-	width: 900px;
+	width: 100%;
 	max-width: 100%;
-	height: 26px;
-	margin: 0 0 4px 0;
-	padding: 0 6px;
+	min-height: 26px;
+	height: auto;
+	margin: 0;
+	padding: 4px 6px;
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	gap: 6px;
 	border-radius: 4px;
 	background: rgba(161, 92, 18, 0.22);
@@ -778,21 +871,21 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	position: static;
 	flex: 1 1 auto;
 	min-width: 0;
-	height: 22px;
+	height: auto;
+	min-height: 22px;
 	padding: 0;
 	box-sizing: border-box;
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	gap: 6px;
 	pointer-events: none;
 	background: transparent;
 	color: #fff4e5;
 	font-size: 12px;
 	font-weight: 600;
-	line-height: 22px;
-	white-space: nowrap;
+	line-height: 16px;
+	white-space: normal;
 	overflow: hidden;
-	text-overflow: ellipsis;
 	text-shadow: none;
 }
 #aiReasonHint .ai-reason-label {
@@ -804,15 +897,14 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	flex: 1 1 auto;
 	min-width: 0;
 	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+	line-clamp: 4;
+	white-space: normal;
+	word-break: break-word;
 }
 #aiReasonHint[hidden] { display: none !important; }
-#aiReviewWrap {
-	display: inline-block;
-	margin-left: 8px;
-	vertical-align: middle;
-}
 #aiReviewWrap[hidden] { display: none !important; }
 .ai-filter-seg {
 	display: inline-flex;
@@ -889,18 +981,20 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 .ai-undo-frame-btn[hidden] { display: none !important; }
 #aiFrameBoxList {
 	box-sizing: border-box;
-	width: 900px;
+	width: 100%;
 	max-width: 100%;
-	margin: 0 0 6px 0;
-	padding: 4px 6px;
+	margin: 0;
+	padding: 4px;
 	display: flex;
 	flex-direction: column;
 	gap: 3px;
 	border-radius: 4px;
-	background: rgba(28, 38, 46, 0.72);
-	border: 1px solid rgba(160, 180, 195, 0.22);
+	background: rgba(28, 38, 46, 0.55);
+	border: 1px solid rgba(160, 180, 195, 0.18);
 	color: #e8f0f5;
-	max-height: 92px;
+	flex: 1 1 auto;
+	min-height: 80px;
+	max-height: none;
 	overflow: auto;
 }
 #aiFrameBoxList[hidden] { display: none !important; }
@@ -910,13 +1004,18 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	justify-content: space-between;
 	gap: 8px;
 	min-height: 22px;
-	padding: 2px 4px;
+	padding: 4px 4px;
 	border-radius: 3px;
-	cursor: default;
+	cursor: pointer;
+	border: 1px solid transparent;
 }
 .ai-frame-box-row.is-hover,
 .ai-frame-box-row:hover {
 	background: rgba(255, 255, 255, 0.07);
+}
+.ai-frame-box-row.is-selected {
+	background: rgba(61, 205, 193, 0.16);
+	border-color: rgba(61, 205, 193, 0.55);
 }
 .ai-frame-box-main {
 	flex: 1 1 auto;
@@ -1029,6 +1128,34 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
 	pointer-events: none;
 	z-index: 2;
+}
+#aiBoxUndoLayer .ai-box-selected-ring {
+	position: absolute;
+	box-sizing: border-box;
+	border: 3px solid rgba(61, 205, 193, 0.98);
+	box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+	pointer-events: none;
+	z-index: 2;
+}
+@media (max-width: 1180px) {
+	#aiReviewPanel {
+		flex-basis: 220px;
+		width: 220px;
+		max-width: 220px;
+	}
+}
+@media (max-width: 980px) {
+	#aiReviewPanel {
+		position: absolute;
+		right: 8px;
+		top: 72px;
+		z-index: 40;
+		max-height: calc(100vh - 96px);
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+	}
+	#aiReviewPanel.collapsed {
+		position: absolute;
+	}
 }
 #aiUndoModal {
 	position: fixed;

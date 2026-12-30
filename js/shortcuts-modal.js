@@ -34,7 +34,7 @@
 	var AI_BATCH_SECTION_HTML =
 		'<div class="annoScGroup annoScAiBatch" id="annoScAiBatch">' +
 			'<h4>AI Batch — έλεγχος καρέ</h4>' +
-			'<p class="annoScLead">Όταν το JSON έχει AI review (<code>aiStatus</code>), εμφανίζεται φίλτρο καρέ και λίστα αλλαγών πάνω από την εικόνα. Τα χρώματα των περιγραμμάτων δείχνουν τον τύπο αλλαγής:</p>' +
+			'<p class="annoScLead">Όταν το JSON έχει AI review (<code>aiStatus</code>), ανοίγει σταθερός πίνακας AI δεξιά της εικόνας (φίλτρα, αιτία, αναίρεση, λίστα αλλαγών). Η εικόνα δεν μετατοπίζεται. Τα χρώματα των περιγραμμάτων δείχνουν τον τύπο αλλαγής:</p>' +
 			'<ul class="annoScSwatches" aria-label="Χρώματα περιγραμμάτων AI">' +
 				'<li><span class="annoScSwatch annoScSwatch-added" aria-hidden="true"></span><span><strong>Διακεκομμένο τιρκουάζ</strong> — κουτί που πρόσθεσε το Gemini (<code>added</code>)</span></li>' +
 				'<li><span class="annoScSwatch annoScSwatch-relabel" aria-hidden="true"></span><span><strong>Πορτοκαλί (συνεχές)</strong> — relabel (αλλαγή brand/location από το AI)</span></li>' +
@@ -51,13 +51,17 @@
 			'</ul>' +
 			'<div class="annoScRow"><span>Αναίρεση AI αλλαγής του hovered κουτιού (όχι το απλό Z)</span><span class="annoScKeys"><kbd>Shift</kbd> <kbd>Z</kbd></span></div>' +
 			'<div class="annoScRow"><span>Διαγραφή επιλεγμένου κουτιού (όπως πριν)</span><span class="annoScKeys"><kbd>Z</kbd></span></div>' +
-			'<h5 class="annoScSub">Λίστα αλλαγών &amp; αποδοχή</h5>' +
+			'<h5 class="annoScSub">Πίνακας AI (δεξιά) &amp; αποδοχή</h5>' +
 			'<ul class="annoScBullets">' +
-				'<li>Hover σε γραμμή της λίστας τονίζει το αντίστοιχο κουτί στην εικόνα· hover στο κουτί τονίζει τη γραμμή</li>' +
+				'<li>Όλα τα AI controls (φίλτρα Όλα / Προς έλεγχο / AI OK, badge, αιτία, Αναίρεση, λίστα) μένουν στον δεξιό πίνακα· πάνω στην εικόνα μένουν μόνο περίγραμμα / hover / ↩</li>' +
+				'<li>Κλικ σε γραμμή επιλέγει το κουτί (ισχυρό περίγραμμα)· παραμένει επιλεγμένο μέχρι άλλη γραμμή ή καθαρισμό· hover κάνει preview</li>' +
+				'<li>Αν το επιλεγμένο κουτί είναι εκτός zoom, το view μετακινείται ώστε να φαίνεται</li>' +
+				'<li><kbd>Shift</kbd>+<kbd>Z</kbd> δρα στο hovered ή στο επιλεγμένο · η απλή <kbd>Z</kbd> διαγραφή συγχρονίζει λίστα / <code>auto_ok</code></li>' +
 				'<li>Η αιτία Gemini (<code>aiReason</code>) εμφανίζεται στη λίστα κάτω από την ετικέτα</li>' +
 				'<li><kbd>→</kbd> / Next δέχεται τις τρέχουσες AI προτάσεις του καρέ· το καρέ σημειώνεται ως αποδεκτό</li>' +
 				'<li><strong>Αναίρεση αλλαγών frame</strong> — όλες οι AI αλλαγές του ανοιχτού καρέ</li>' +
 				'<li><strong>Αναίρεση AI (N)</strong> — bulk: ζεύγη relabel, διαγραφές, Gemini added, ή όλα μαζί</li>' +
+				'<li>Το κουμπί AI στον πίνακα τον μαζεύει/ανοίγει χωρίς να καλύπτει brands / locations</li>' +
 			'</ul>' +
 			'<h5 class="annoScSub">Μόνο διαχωρισμός AI OK &amp; προέλεγχος</h5>' +
 			'<ul class="annoScBullets">' +

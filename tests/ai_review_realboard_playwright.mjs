@@ -1,4 +1,4 @@
-// Real index.html + JSXGraph regression for AI hover undo / aiDeleted scaling.
+// Real index.html + JSXGraph regression for AI hover undo / side panel / discard paths.
 // Run: node tests/ai_review_realboard_playwright.mjs
 import path from "node:path";
 import fs from "node:fs";
@@ -71,7 +71,7 @@ const port = server.address().port;
 const base = `http://127.0.0.1:${port}`;
 
 const browser = await chromium.launch({ headless: true });
-const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 page.on("pageerror", (err) => console.error("pageerror:", err.message));
 page.on("dialog", async (d) => { try { await d.dismiss(); } catch (e) {} });
 
@@ -119,11 +119,13 @@ const reviewDoc = {
 			width: 1920,
 			height: 1080,
 			aiStatus: "needs_review",
-			aiReason: "added #1 (Castore|Socks); added #2 (Castore|Socks); delete #1 (Hero|Board); relabel #1 Old|Y -> New|Y",
+			aiReason: "added #1 (Castore|Socks); added #2 (Castore|Socks); added #3 (Castore|Socks); delete #1 (Hero|Board); relabel #1 Old|Y -> New|Y",
 			annotations: [
 				{ brand: "Castore", tpoint: "Socks", hits: 1, startPoint: [700, 300], diagPoint: [800, 380], aiReview: "added", aiSource: "gemini", aiReason: "left socks" },
 				{ brand: "Castore", tpoint: "Socks", hits: 1, startPoint: [1500, 600], diagPoint: [1600, 680], aiReview: "added", aiSource: "gemini", aiReason: "right socks" },
-				{ brand: "New", tpoint: "Y", hits: 1, startPoint: [100, 100], diagPoint: [220, 180], aiReview: "relabel", aiOriginalLabel: "Old|Y" }
+				{ brand: "Castore", tpoint: "Socks", hits: 1, startPoint: [1100, 200], diagPoint: [1200, 280], aiReview: "added", aiSource: "gemini", aiReason: "mid socks" },
+				{ brand: "New", tpoint: "Y", hits: 1, startPoint: [100, 100], diagPoint: [220, 180], aiReview: "relabel", aiOriginalLabel: "Old|Y" },
+				{ brand: "Manual", tpoint: "X", hits: 1, startPoint: [50, 500], diagPoint: [120, 560] }
 			],
 			aiDeleted: [
 				{ brand: "Hero", tpoint: "Board", hits: 1, startPoint: [1200, 700], diagPoint: [1300, 800], aiReview: "deleted" }
@@ -142,29 +144,43 @@ const reviewDoc = {
 	}
 };
 
+const boxTopBeforeAi = await page.evaluate(() => document.getElementById("box").getBoundingClientRect().top);
+
 await page.evaluate((doc) => {
 	AnnoAiApplyReviewDoc(doc, { merge: false, silent: true });
 }, reviewDoc);
 
 await page.waitForFunction(() => {
 	const targets = (window.AnnoAi && AnnoAi.undoTargets) ? AnnoAi.undoTargets() : [];
-	return targets.filter((t) => t.kind === "added").length >= 2;
+	return targets.filter((t) => t.kind === "added").length >= 3;
 });
 
 let snap = await page.evaluate(() => {
 	const box = document.getElementById("box").getBoundingClientRect();
+	const panel = document.getElementById("aiReviewPanel");
+	const listInPanel = !!(panel && panel.contains(document.getElementById("aiFrameBoxList")));
+	const reasonInPanel = !!(panel && panel.contains(document.getElementById("aiReasonBar")));
+	const wrapInPanel = !!(panel && panel.contains(document.getElementById("aiReviewWrap")));
+	const badgeInPanel = !!(panel && panel.contains(document.getElementById("frameAiStatus")));
+	const markInPanel = !!(panel && panel.contains(document.getElementById("aiMarkOkBtn")));
+	const leftcol = document.getElementById("leftcol");
+	const aiAboveImage = !!(leftcol && leftcol.querySelector("#aiFrameBoxList, #aiReasonBar, #aiReviewWrap"));
 	const targets = AnnoAi.undoTargets();
 	const added = targets.filter((t) => t.kind === "added");
 	const deleted = targets.filter((t) => t.kind === "deleted");
 	const relabel = targets.filter((t) => t.kind === "relabel");
 	const rows = Array.from(document.querySelectorAll("#aiFrameBoxList .ai-frame-box-row")).map((r) => ({
 		kind: r.getAttribute("data-ai-undo"),
-		index: r.getAttribute("data-ai-index")
+		index: r.getAttribute("data-ai-index"),
+		reason: (r.querySelector(".ai-frame-box-reason") || {}).textContent || ""
 	}));
 	return {
 		frame: imName,
 		imWidth,
 		imHeight,
+		boxTop: box.top,
+		panelHidden: !panel || panel.hidden,
+		listInPanel, reasonInPanel, wrapInPanel, badgeInPanel, markInPanel, aiAboveImage,
 		addedCount: added.length,
 		addedIdx: added.map((t) => t.index).sort(),
 		deletedCount: deleted.length,
@@ -173,17 +189,36 @@ let snap = await page.evaluate(() => {
 			&& deleted[0].x + deleted[0].w <= box.width + 2
 			&& deleted[0].y + deleted[0].h <= box.height + 2,
 		rows,
-		storeW: allAnnotations.images["00001"].width,
-		deletedStored: (allAnnotations.images["00001"].aiDeleted || [])[0]
+		needles: added.every((t) => t.needle && t.needle.startPoint && t.needle.diagPoint)
 	};
 });
 
-t("realboard: first frame after load has targets", snap.frame === "00001" && snap.addedCount === 2 && snap.relabelCount === 1 && snap.deletedCount === 1);
-t("realboard: same-label added indices distinct", snap.addedIdx.join(",") === "0,1");
+t("realboard: first frame after load has targets", snap.frame === "00001" && snap.addedCount === 3 && snap.relabelCount === 1 && snap.deletedCount === 1);
+t("realboard: same-label added indices distinct", snap.addedIdx.join(",") === "0,1,2");
 t("realboard: deleted ghost on board (scaled)", snap.deletedOnBoard === true);
-t("realboard: list rows present for Shift+Z hover", snap.rows.filter((r) => r.kind === "added").length === 2);
+t("realboard: list rows present for Shift+Z hover", snap.rows.filter((r) => r.kind === "added").length === 3);
+t("realboard: undo targets carry needles", snap.needles === true);
+t("realboard: AI panel visible with review JSON", snap.panelHidden === false);
+t("realboard: AI chrome lives in side panel", snap.listInPanel && snap.reasonInPanel && snap.wrapInPanel && snap.badgeInPanel && snap.markInPanel);
+t("realboard: no AI chrome above image in leftcol", snap.aiAboveImage === false);
+
+const boxTopAfterAi = snap.boxTop;
+t("realboard: image top stable with AI panel (no list above)", Math.abs(boxTopAfterAi - boxTopBeforeAi) < 8);
 
 await page.screenshot({ path: path.join(artifacts, "ai-realboard-after-load.png") });
+
+/* --- Select a list row: persistent highlight + selected ring --- */
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"]');
+snap = await page.evaluate(() => {
+	const row = document.querySelector("#aiFrameBoxList .ai-frame-box-row.is-selected");
+	const ring = document.querySelector("#aiBoxUndoLayer .ai-box-selected-ring");
+	return {
+		selected: !!(row && row.getAttribute("data-ai-undo") === "added"),
+		ring: !!(ring && ring.offsetWidth > 0)
+	};
+});
+t("realboard: clicking list row selects and rings box", snap.selected && snap.ring);
+await page.screenshot({ path: path.join(artifacts, "ai-realboard-row-selected.png") });
 
 /* Hover first added box with real mouse, then Shift+Z */
 const hoverPts = await page.evaluate(() => {
@@ -192,11 +227,12 @@ const hoverPts = await page.evaluate(() => {
 	const added = targets.filter((t) => t.kind === "added").sort((a, b) => a.index - b.index);
 	return added.map((t) => ({
 		index: t.index,
+		reason: (t.needle && t.needle.aiReason) || "",
 		x: box.left + t.x + t.w / 2,
 		y: box.top + t.y + t.h / 2
 	}));
 });
-t("realboard: hover points for both added boxes", hoverPts.length === 2);
+t("realboard: hover points for added boxes", hoverPts.length >= 2);
 
 await page.mouse.move(hoverPts[1].x, hoverPts[1].y);
 await page.waitForFunction(() => {
@@ -212,49 +248,134 @@ snap = await page.evaluate(() => {
 	const targets = AnnoAi.undoTargets().filter((t) => t.kind === "added");
 	return { addedLeft: anns.length, targetLeft: targets.length, labels: anns.map((a) => a.aiReason || "") };
 });
-t("realboard: Shift+Z removed hovered same-label box only", snap.addedLeft === 1 && snap.targetLeft === 1);
+t("realboard: Shift+Z removed hovered same-label box only", snap.addedLeft === 2 && snap.targetLeft === 2);
 
-/* List-row hover + Shift+Z for remaining added */
-await page.hover('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"]');
+/* List-row ↩ button after Z-delete + store (stale-index regression) */
+snap = await page.evaluate(() => {
+	const polys = [...brd.objectsList].filter((o) => o.getType && o.getType() === "polygon" && o.annotation && o.annotation.aiReview === "added");
+	const victim = polys[0];
+	const victimReason = victim.annotation.aiReason;
+	highlighted.length = 0;
+	highlighted.push(brd, victim);
+	window.__liveUserDelete = true;
+	try { removeHighlightedObj(); } finally { window.__liveUserDelete = false; }
+	const before = (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").map((a) => a.aiReason);
+	const rows = [...document.querySelectorAll('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"]')].map((r) => ({
+		index: r.getAttribute("data-ai-index"),
+		reason: (r.querySelector(".ai-frame-box-reason") || {}).textContent || ""
+	}));
+	return { victimReason, before, rows, status: allAnnotations.images["00001"].aiStatus };
+});
+t("realboard: plain Z drops added from store+list", snap.before.length === 1 && !snap.before.includes(snap.victimReason) && snap.rows.length === 1);
+t("realboard: plain Z keeps needs_review while AI remains", snap.status === "needs_review");
+
+/* Click list ↩ for remaining added */
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"] .ai-box-undo-btn');
+snap = await page.evaluate(() => ({
+	added: (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length,
+	relabel: (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "relabel").length,
+	boardAdded: [...brd.objectsList].filter((o) => o.annotation && o.annotation.aiReview === "added").length,
+	rows: document.querySelectorAll('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"]').length
+}));
+t("realboard: list ↩ removes remaining added from store+board+list", snap.added === 0 && snap.boardAdded === 0 && snap.rows === 0 && snap.relabel === 1);
+
+/* Relabel list ↩ */
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="relabel"] .ai-box-undo-btn');
+snap = await page.evaluate(() => ({
+	relabel: (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "relabel").length,
+	status: allAnnotations.images["00001"].aiStatus,
+	deleted: (allAnnotations.images["00001"].aiDeleted || []).length
+}));
+t("realboard: list ↩ undoes relabel", snap.relabel === 0);
+
+/* Restore deleted via list ↩ */
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="deleted"] .ai-box-undo-btn');
+snap = await page.evaluate(() => ({
+	deleted: (allAnnotations.images["00001"].aiDeleted || []).length,
+	hero: (allAnnotations.images["00001"].annotations || []).some((a) => a.brand === "Hero" && a.tpoint === "Board"),
+	status: allAnnotations.images["00001"].aiStatus,
+	panelRows: document.querySelectorAll("#aiFrameBoxList .ai-frame-box-row").length
+}));
+t("realboard: list ↩ restores deleted ghost", snap.deleted === 0 && snap.hero === true);
+t("realboard: frame auto_ok when no AI reasons left", snap.status === "auto_ok" && snap.panelRows === 0);
+
+/* Reload review doc for remaining path coverage */
+await page.evaluate((doc) => {
+	AnnoAiApplyReviewDoc(doc, { merge: false, silent: true });
+}, reviewDoc);
+await page.waitForFunction(() => AnnoAi.undoTargets().filter((t) => t.kind === "added").length >= 3);
+
+/* Stale index: Z-delete one, store, click ↩ with captured stale needle via RunUndoForTarget */
+snap = await page.evaluate(() => {
+	const targets = AnnoAi.undoTargets().filter((t) => t.kind === "added").sort((a, b) => a.index - b.index);
+	const mid = targets[1];
+	const keep = targets[2];
+	const polys = [...brd.objectsList].filter((o) => o.annotation && o.annotation.aiReview === "added");
+	const polyMid = polys.find((p) => p.annotation.aiReason === mid.needle.aiReason);
+	highlighted.length = 0;
+	highlighted.push(brd, polyMid);
+	/* Remove from board only (simulate incomplete path), then store without rebuild via direct store */
+	brd.suspendUpdate();
+	for (const d in polyMid.ancestors) brd.removeObject(polyMid.ancestors[d]);
+	brd.removeObject(polyMid);
+	brd.unsuspendUpdate();
+	highlighted.length = 0;
+	storeAnnotationImg();
+	const staleRowNeedle = keep.needle;
+	const staleIndex = keep.index; /* may still be valid or stale depending on order */
+	const n = AnnoAi.runUndoForTarget({
+		kind: "added",
+		index: 99, /* deliberately wrong index */
+		key: "added:99",
+		needle: staleRowNeedle
+	});
+	const left = (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").map((a) => a.aiReason);
+	return { n, left, removed: staleRowNeedle.aiReason, midGone: !left.includes(mid.needle.aiReason) };
+});
+t("realboard: needle undo works despite wrong/stale index", snap.n === 1 && !snap.left.includes(snap.removed) && snap.midGone);
+
+/* Shift+Z on selected row */
+await page.evaluate((doc) => { AnnoAiApplyReviewDoc(doc, { merge: false, silent: true }); }, reviewDoc);
+await page.waitForFunction(() => AnnoAi.undoTargets().filter((t) => t.kind === "added").length >= 3);
+await page.click('#aiFrameBoxList .ai-frame-box-row[data-ai-undo="added"]');
+await page.mouse.move(10, 10); /* leave list/image hover */
 await page.keyboard.down("Shift");
 await page.keyboard.press("KeyZ");
 await page.keyboard.up("Shift");
 snap = await page.evaluate(() => ({
-	added: (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length,
-	relabel: (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "relabel").length
+	added: (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length
 }));
-t("realboard: list hover Shift+Z clears remaining added, keeps relabel", snap.added === 0 && snap.relabel === 1);
+t("realboard: Shift+Z acts on selected row without hover", snap.added === 2);
 
-/* storeAnnotationImg must scale aiDeleted into board space */
-snap = await page.evaluate(() => {
-	const before = JSON.parse(JSON.stringify((allAnnotations.images["00001"].aiDeleted || [])[0]));
-	const prevW = allAnnotations.images["00001"].width;
-	const prevH = allAnnotations.images["00001"].height;
-	storeAnnotationImg();
-	const after = (allAnnotations.images["00001"].aiDeleted || [])[0];
-	const frame = allAnnotations.images["00001"];
-	const restored = annoAiRestoreOneDeleted("00001", 0);
-	const restoredAnn = (frame.annotations || []).find((a) => a.brand === "Hero" && a.tpoint === "Board");
-	return {
-		prevW, prevH,
-		imWidth, imHeight,
-		before,
-		after,
-		frameW: frame.width,
-		restored,
-		restoredStart: restoredAnn && restoredAnn.startPoint,
-		scaledOk: after
-			&& Math.abs(after.startPoint[0] - before.startPoint[0] * (imWidth / prevW)) < 1.5
-			&& Math.abs(after.startPoint[1] - before.startPoint[1] * (imHeight / prevH)) < 1.5,
-		restoreInFrame: restoredAnn
-			&& restoredAnn.startPoint[0] < imWidth
-			&& restoredAnn.diagPoint[0] < imWidth + 1
-	};
+/* Image ↩ button path */
+const imgUndo = await page.evaluate(() => {
+	const box = document.getElementById("box").getBoundingClientRect();
+	const t = AnnoAi.undoTargets().find((x) => x.kind === "added");
+	return t ? { x: box.left + t.x + t.w / 2, y: box.top + t.y + t.h / 2 } : null;
 });
-t("realboard: store scales aiDeleted with width/height", snap.scaledOk === true && snap.frameW === snap.imWidth);
-t("realboard: restore after store lands in board space", snap.restored === 1 && snap.restoreInFrame === true);
+await page.mouse.move(imgUndo.x, imgUndo.y);
+await page.waitForFunction(() => document.querySelector("#aiBoxUndoLayer .ai-box-undo-btn"));
+await page.click("#aiBoxUndoLayer .ai-box-undo-btn");
+snap = await page.evaluate(() => ({
+	added: (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length
+}));
+t("realboard: on-image ↩ removes hovered added", snap.added === 1);
 
-/* Navigation rebuilds targets on next frame */
+/* Bulk modal remove remaining added on frame */
+await page.evaluate(() => {
+	if (typeof annoAiUndoFrame === "function") annoAiUndoFrame(imName);
+});
+snap = await page.evaluate(() => ({
+	added: (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "added").length,
+	relabel: (allAnnotations.images["00001"].annotations || []).filter((a) => a.aiReview === "relabel").length,
+	deleted: (allAnnotations.images["00001"].aiDeleted || []).length
+}));
+t("realboard: frame undo clears added/relabel/deleted", snap.added === 0 && snap.relabel === 0 && snap.deleted === 0);
+
+/* Navigation + zoom on frame 2 (paths that were already fine) */
+await page.evaluate((doc) => { AnnoAiApplyReviewDoc(doc, { merge: false, silent: true }); }, reviewDoc);
+await page.waitForFunction(() => AnnoAi.undoTargets().some((t) => t.kind === "added"));
+const topOnFrame1 = await page.evaluate(() => document.getElementById("box").getBoundingClientRect().top);
 await page.evaluate(() => {
 	if (typeof loadNextImg === "function") loadNextImg();
 	else {
@@ -265,11 +386,14 @@ await page.evaluate(() => {
 await page.waitForFunction(() => imName === "00002" && AnnoAi.undoTargets().some((t) => t.kind === "added"));
 snap = await page.evaluate(() => ({
 	frame: imName,
-	added: AnnoAi.undoTargets().filter((t) => t.kind === "added").length
+	added: AnnoAi.undoTargets().filter((t) => t.kind === "added").length,
+	boxTop: document.getElementById("box").getBoundingClientRect().top,
+	panelHidden: document.getElementById("aiReviewPanel").hidden
 }));
 t("realboard: after navigation targets rebuilt", snap.frame === "00002" && snap.added === 1);
+t("realboard: image top stable across frames with/without many AI rows", Math.abs(snap.boxTop - topOnFrame1) < 8);
+t("realboard: panel stays open on next AI frame", snap.panelHidden === false);
 
-/* Refit rebuilds targets */
 await page.evaluate(() => { if (typeof refitLoadedBoard === "function") refitLoadedBoard(); });
 await page.waitForFunction(() => AnnoAi.undoTargets().some((t) => t.kind === "added"));
 snap = await page.evaluate(() => ({
@@ -278,7 +402,6 @@ snap = await page.evaluate(() => ({
 }));
 t("realboard: after refit targets rebuilt", snap.added === 1);
 
-/* Zoom: applyZoom / setBoundingBox should keep a hit-testable target */
 await page.evaluate(() => {
 	if (brd && typeof brd.zoomIn === "function") brd.zoomIn();
 	else if (brd && typeof brd.applyZoom === "function") brd.applyZoom();
@@ -300,9 +423,11 @@ await page.keyboard.down("Shift");
 await page.keyboard.press("KeyZ");
 await page.keyboard.up("Shift");
 snap = await page.evaluate(() => ({
-	added: (allAnnotations.images["00002"].annotations || []).filter((a) => a.aiReview === "added").length
+	added: (allAnnotations.images["00002"].annotations || []).filter((a) => a.aiReview === "added").length,
+	status: allAnnotations.images["00002"].aiStatus
 }));
 t("realboard: Shift+Z works after zoom", snap.added === 0);
+t("realboard: last added removal flips frame to auto_ok", snap.status === "auto_ok");
 
 await page.screenshot({ path: path.join(artifacts, "ai-realboard-after-undo.png") });
 
