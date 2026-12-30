@@ -760,6 +760,16 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	font-weight: 800;
 	letter-spacing: 0.04em;
 	cursor: pointer;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+}
+.ai-review-panel-toggle .ai-panel-chevron {
+	font-size: 12px;
+	font-weight: 700;
+	opacity: 0.9;
+	line-height: 1;
 }
 #aiReviewPanel.collapsed .ai-review-panel-toggle {
 	writing-mode: vertical-rl;
@@ -767,6 +777,10 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	border-bottom: 0;
 	height: 100%;
 	padding: 10px 0;
+	flex-direction: column;
+}
+#aiReviewPanel.collapsed .ai-review-panel-toggle .ai-panel-chevron {
+	transform: none;
 }
 .ai-review-panel-toggle:hover { background: rgba(50, 66, 76, 0.98); color: #fff; }
 .ai-review-panel-body {
@@ -809,11 +823,16 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 #aiReviewWrap .ai-filter-seg {
 	width: 100%;
 	display: flex;
+	flex-wrap: wrap;
+	gap: 0;
 }
 #aiReviewWrap .ai-filter-btn {
-	flex: 1 1 0;
-	padding: 4px 4px;
+	flex: 1 1 auto;
+	min-width: 0;
+	padding: 4px 5px;
 	font-size: 10px;
+	overflow: visible;
+	text-overflow: clip;
 }
 #aiReasonBar {
 	box-sizing: border-box;
@@ -917,7 +936,7 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 }
 .ai-filter-btn {
 	margin: 0;
-	padding: 2px 8px;
+	padding: 2px 6px;
 	border: 0;
 	border-right: 1px solid rgba(180, 200, 210, 0.22);
 	background: transparent;
@@ -927,6 +946,7 @@ html.theme-dark ::-webkit-scrollbar-thumb:hover {
 	line-height: 18px;
 	cursor: pointer;
 	white-space: nowrap;
+	overflow: visible;
 }
 .ai-filter-btn:last-child { border-right: 0; }
 .ai-filter-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
@@ -1014,8 +1034,8 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 	background: rgba(255, 255, 255, 0.07);
 }
 .ai-frame-box-row.is-selected {
-	background: rgba(61, 205, 193, 0.16);
-	border-color: rgba(61, 205, 193, 0.55);
+	background: rgba(255, 120, 40, 0.18);
+	border-color: rgba(255, 150, 60, 0.85);
 }
 .ai-frame-box-main {
 	flex: 1 1 auto;
@@ -1132,10 +1152,18 @@ body.anno-no-training #aiMarkOkBtn { opacity: 0.45; }
 #aiBoxUndoLayer .ai-box-selected-ring {
 	position: absolute;
 	box-sizing: border-box;
-	border: 3px solid rgba(61, 205, 193, 0.98);
-	box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+	border: 4px solid rgba(255, 140, 40, 0.98);
+	box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 140, 40, 0.55);
 	pointer-events: none;
 	z-index: 2;
+}
+#aiBoxUndoLayer .ai-box-selected-ring.ai-box-selected-pulse {
+	animation: ai-box-selected-pulse 0.55s ease-out 1;
+}
+@keyframes ai-box-selected-pulse {
+	0% { box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 0 0 rgba(255, 140, 40, 0.7); }
+	60% { box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 0 8px rgba(255, 140, 40, 0.25); }
+	100% { box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 140, 40, 0.55); }
 }
 @media (max-width: 1180px) {
 	#aiReviewPanel {

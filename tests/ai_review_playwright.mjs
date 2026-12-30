@@ -52,7 +52,7 @@ t("ai: counts partition 3-way", st.counts && st.counts.ok === 3 && st.counts.nee
 t("ai: changeCount relabels+deletes", st.changeCount === 5);
 t("ai: three filter buttons only", st.filterBtns.length === 3 && st.filterBtns.every((b) => ["all", "needs", "ok"].includes(b.mode)));
 t("ai: no Relabel filter button", !st.filterBtns.some((b) => b.mode === "relabel"));
-t("ai: filter buttons show counts", st.filterBtns.some((b) => b.mode === "needs" && /Προς έλεγχο \(3\)/.test(b.text) && b.active));
+t("ai: filter buttons show counts", st.filterBtns.some((b) => b.mode === "needs" && /Προς έλεγχο\s+3/.test(b.text) && b.active));
 t("ai: jumped to first needs", st.frame === "00002");
 t("ai: badge Έλεγχος", st.badgeText === "Έλεγχος" && st.badgeClass === "ai-review");
 t("ai: badge reason tooltip", /Mirra/.test(st.badgeTitle));

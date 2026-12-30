@@ -69,6 +69,12 @@
 	width: 280px;
 	max-width: 280px;
 }
+/* Collapsed must win over cols-folded 280px — only 28px is reserved. */
+#mainPart.cols-folded #aiReviewPanel.collapsed {
+	flex-basis: 28px;
+	width: 28px;
+	max-width: 28px;
+}
 #imagestools #btn_foldcols {
 	float: none;
 	border-radius: 4px;
