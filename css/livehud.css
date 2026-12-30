@@ -56,17 +56,24 @@
 #mainPart #box {
 	float: none;
 }
-#mainPart #aiReasonBar {
+#mainPart #aiReviewPanel {
 	float: none;
-	width: 900px;
 }
+#mainPart #aiReasonBar,
 #mainPart #aiFrameBoxList {
 	float: none;
-	width: 900px;
+	width: 100%;
 }
-#mainPart.cols-folded #aiReasonBar,
-#mainPart.cols-folded #aiFrameBoxList {
-	width: 1290px;
+#mainPart.cols-folded #aiReviewPanel {
+	flex-basis: 280px;
+	width: 280px;
+	max-width: 280px;
+}
+/* Collapsed must win over cols-folded 280px — only 28px is reserved. */
+#mainPart.cols-folded #aiReviewPanel.collapsed {
+	flex-basis: 28px;
+	width: 28px;
+	max-width: 28px;
 }
 #imagestools #btn_foldcols {
 	float: none;

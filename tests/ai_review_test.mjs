@@ -36,21 +36,26 @@ t("ai review filter in index.html", /id="aiReviewFilter"/.test(html) && /Προ�
 t("ai review filter has no Relabel button", !/data-ai-filter="relabel"/.test(html));
 t("Online AI Batch entry is separate from liveSync", /id="onlineAiBatchBtn"/.test(html) && /id="liveSync"/.test(html));
 t("AnnoAiApplyReviewDoc helper present", /function AnnoAiApplyReviewDoc|window\.AnnoAiApplyReviewDoc/.test(src));
-t("ai reason bar above box in index.html", /id="aiReasonBar"[\s\S]*id="box"/.test(html));
+t("ai review panel hosts chrome beside box", /id="aiReviewPanel"/.test(html) && /id="aiReviewPanelBody"/.test(html) && /id="aiReasonBar"/.test(html) && /id="aiFrameBoxList"/.test(html) && /id="box"/.test(html));
+t("ai chrome not above box in leftcol", !/<div id="leftcol"[\s\S]*id="aiReasonBar"[\s\S]*id="box"/.test(html.replace(/\s+/g, " ")));
 t("ai mark-ok button in index.html", /id="aiMarkOkBtn"/.test(html) && /Όλα AI OK → reviewed/.test(html));
 t("ai undo buttons in index.html", /id="aiUndoBtn"/.test(html) && /Αναίρεση AI/.test(html) && /id="aiUndoFrameBtn"/.test(html) && /Αναίρεση αλλαγών frame/.test(html));
-t("webannotool cache bust v64", /webannotool\.js\?v=64/.test(html));
+t("webannotool cache bust v68", /webannotool\.js\?v=68/.test(html));
 t("livesync cache bust v40", /livesync\.js\?v=40/.test(html));
 t("exports cache bust v15", /exports\.js\?v=15/.test(html));
-t("modern.css cache bust v58", /modern\.css\?v=58/.test(html));
-t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
+t("modern.css cache bust v62", /modern\.css\?v=62/.test(html));
+t("livehud.css cache bust v26", /livehud\.css\?v=26/.test(html));
 t("keyboard cache bust v16", /keyboard\.js\?v=16/.test(html));
-t("shortcuts-modal cache bust v8", /shortcuts-modal\.js\?v=8/.test(html));
-t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")) && /και στα καρέ που έχω ήδη δει/.test(read("js/shortcuts-modal.js")) && /Μόνο διαχωρισμός AI OK/.test(read("js/shortcuts-modal.js")) && /Προέλεγχος με δείγμα/.test(read("js/shortcuts-modal.js")) && /Ίσως λείπει/.test(read("js/shortcuts-modal.js")));
+t("shortcuts-modal cache bust v10", /shortcuts-modal\.js\?v=10/.test(html));
+t("livehud.js cache bust v37", /livehud\.js\?v=37/.test(html));
+t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")) && /και στα καρέ που έχω ήδη δει/.test(read("js/shortcuts-modal.js")) && /Μόνο διαχωρισμός AI OK/.test(read("js/shortcuts-modal.js")) && /Προέλεγχος με δείγμα/.test(read("js/shortcuts-modal.js")) && /Ίσως λείπει/.test(read("js/shortcuts-modal.js")) && /πίνακας AI δεξιά/.test(read("js/shortcuts-modal.js")));
 t("ai-batch assets cache bust", /ai-batch-api\.js\?v=9/.test(html) && /ai-batch\.js\?v=7/.test(html) && /ai-batch\.css\?v=7/.test(html));
 t("triage-only helpers present", /annoAiIsTriageOnly/.test(src) && /annoAiFormatTriageReasonHint/.test(src) && /aiPipeline\.triageOnly/.test(src));
 t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /AI_RELABEL_STROKE/.test(src) && /AI_DELETED_STROKE/.test(src) && /aiReview:\s*"added"|added:\s*1/.test(src));
-t("AI+ badge removed from overlay CSS", !/\.ai-box-added-badge/.test(css) && /\.ai-box-ghost/.test(css) && /\.ai-box-hover-ring/.test(css));
+t("AI+ badge removed from overlay CSS", !/\.ai-box-added-badge/.test(css) && /\.ai-box-ghost/.test(css) && /\.ai-box-hover-ring/.test(css) && /\.ai-box-selected-ring/.test(css));
+t("ai review panel styles", /#aiReviewPanel/.test(css) && /\.ai-review-panel-body/.test(css) && /\.ai-frame-box-row\.is-selected/.test(css));
+t("undo uses paint-time needle", /needle:\s*annoAiCloneNeedle/.test(src) && /function annoAiBoardNeedleFromStoredAnn/.test(src) && /__aiUndoStoreRefreshLock/.test(src));
+t("plain Z rebuilds AI meta", /removedAddedLabels/.test(src) && /function removeHighlightedObj\(/.test(src) && /annoAiRebuildFrameMeta\(imName/.test(src));
 t("added undo helpers present", /function annoAiRemoveOneAdded\(/.test(src) && /function annoAiFindAddedIndex\(/.test(src) && /function annoAiRemoveAddedOnFrame\(/.test(src));
 t("bulk added size/accept helpers present", /function annoAiBoxSizePx\(/.test(src) && /function annoAiIsFrameAccepted\(/.test(src) && /function annoAiCountAddedPending\(/.test(src) && /function annoAiUndoLastBulkRemoval\(/.test(src));
 t("includeAccepted helpers present", /includeAccepted/.test(src) && /aiUndoIncludeAccepted/.test(src) && /aiUndoGlobalFilterBtn/.test(src) && /annoAiVisibleAddedLabels/.test(src));
@@ -60,9 +65,10 @@ t("aiUserAccepted marker persisted", /aiUserAccepted/.test(src) && /__aiAcceptLe
 t("hover undo helpers present", /function annoAiHoverUndoTarget\(/.test(src) && /function annoAiUndoHoveredBox\(/.test(src) && /function annoAiPlaceUndoBtnOutside\(/.test(src));
 t("ai frame box list in index.html", /id="aiFrameBoxList"/.test(html));
 t("frameAiStatus styles", /#frameAiStatus/.test(css) && /\.ai-ok/.test(css) && /\.ai-review/.test(css) && !/\.ai-relabel/.test(css));
-t("aiReasonHint styles above canvas", /#aiReasonBar/.test(css) && /#aiReasonHint/.test(css) && /#aiReasonHintToggle/.test(css) && /text-overflow:\s*ellipsis/.test(css));
-t("hint strip is single-line", /#aiReasonHint[\s\S]*white-space:\s*nowrap/.test(css));
+t("aiReasonHint styles in panel", /#aiReasonBar/.test(css) && /#aiReasonHint/.test(css) && /#aiReasonHintToggle/.test(css));
+t("hint text can wrap in panel", /#aiReasonHint[\s\S]*white-space:\s*normal/.test(css));
 t("hint bar is not absolute overlay", !/#aiReasonHint\s*\{[^}]*position:\s*absolute/.test(css));
+t("frameAiStatus not absolute on image", !/#frameAiStatus\s*\{[^}]*position:\s*absolute/.test(css));
 t("filter segment styles", /\.ai-filter-seg/.test(css) && /\.ai-filter-btn/.test(css));
 t("undo modal styles", /#aiUndoModal/.test(css) && /\.ai-undo-panel/.test(css) && /\.ai-undo-btn/.test(css));
 t("per-box undo styles", /#aiFrameBoxList/.test(css) && /\.ai-box-undo-btn/.test(css) && /\.ai-frame-box-deleted/.test(css) && /#aiBoxUndoLayer/.test(css) && /\.ai-frame-box-reason/.test(css));
@@ -116,6 +122,15 @@ t("pan/zoom repaint hooks moveOrigin", /wrap\("moveOrigin"\)/.test(src));
 			if (id === "aiBoxUndoLayer") return this._undoLayer;
 			if (id === "box") return this._boxEl;
 			if (id === "leftcol") return this._leftcol;
+			if (id === "aiReviewPanel") return this._panel;
+			if (id === "aiReviewPanelBody") return this._panelBody;
+			if (id === "aiReviewPanelToggle") return this._panelToggle;
+			if (id === "col1") return this._col1;
+			return null;
+		},
+		querySelector(sel) {
+			if (sel === "#aiReviewPanelBody .ai-review-panel-head") return this._panelHead;
+			if (sel === "#aiReviewPanelBody .ai-review-panel-actions") return this._panelActions;
 			return null;
 		},
 		createElement(tag) {
@@ -232,6 +247,38 @@ t("pan/zoom repaint hooks moveOrigin", /wrap\("moveOrigin"\)/.test(src));
 		addEventListener() {}
 	};
 	documentStub._boxEl.parentNode = documentStub._leftcol;
+	documentStub._col1 = documentStub.createElement("div");
+	documentStub._col1.id = "col1";
+	documentStub._panel = documentStub.createElement("aside");
+	documentStub._panel.id = "aiReviewPanel";
+	documentStub._panel.hidden = true;
+	documentStub._panel.classList = {
+		_owner: documentStub._panel,
+		contains(name) { return String(documentStub._panel.className || "").split(/\s+/).indexOf(name) >= 0; },
+		toggle(name, on) {
+			const parts = String(documentStub._panel.className || "").split(/\s+/).filter(Boolean);
+			const has = parts.indexOf(name) >= 0;
+			if (on && !has) parts.push(name);
+			if (!on && has) parts.splice(parts.indexOf(name), 1);
+			documentStub._panel.className = parts.join(" ");
+		},
+		add(name) { this.toggle(name, true); },
+		remove(name) { this.toggle(name, false); }
+	};
+	documentStub._panelBody = documentStub.createElement("div");
+	documentStub._panelBody.id = "aiReviewPanelBody";
+	documentStub._panelBody.className = "ai-review-panel-body";
+	documentStub._panelHead = documentStub.createElement("div");
+	documentStub._panelHead.className = "ai-review-panel-head";
+	documentStub._panelActions = documentStub.createElement("div");
+	documentStub._panelActions.className = "ai-review-panel-actions";
+	documentStub._panelToggle = documentStub.createElement("button");
+	documentStub._panelToggle.id = "aiReviewPanelToggle";
+	documentStub._panelToggle._aiBound = true;
+	documentStub._panel.appendChild(documentStub._panelToggle);
+	documentStub._panel.appendChild(documentStub._panelBody);
+	documentStub._panelBody.appendChild(documentStub._panelHead);
+	documentStub._panelBody.appendChild(documentStub._panelActions);
 	documentStub._bar = documentStub.createElement("div");
 	documentStub._bar.id = "aiReasonBar";
 	documentStub._bar.hidden = true;
@@ -246,6 +293,8 @@ t("pan/zoom repaint hooks moveOrigin", /wrap\("moveOrigin"\)/.test(src));
 	documentStub._hint.appendChild(Object.assign(documentStub.createElement("span"), { className: "ai-reason-text", textContent: "" }));
 	documentStub._bar.appendChild(documentStub._toggle);
 	documentStub._bar.appendChild(documentStub._hint);
+	documentStub._panelBody.appendChild(documentStub._bar);
+	documentStub._panelHead.appendChild(documentStub._badge);
 	documentStub._filter = documentStub.createElement("span");
 	documentStub._filter.id = "aiReviewFilter";
 	documentStub._filter._btns = ["all", "needs", "ok"].map((mode) => {
@@ -467,7 +516,7 @@ t("pan/zoom repaint hooks moveOrigin", /wrap\("moveOrigin"\)/.test(src));
 	annoAiSetFilter("needs");
 	paintFrameAiBadge();
 	t("hint strip shown on needs_review", documentStub._hint && documentStub._hint.hidden === false);
-	t("hint bar reserved", documentStub._bar && documentStub._bar.hidden === false);
+	t("hint bar shown when reason", documentStub._bar && documentStub._bar.hidden === false);
 	t("hint toggle shown", documentStub._toggle && documentStub._toggle.hidden === false);
 	const hintText = documentStub._hint && documentStub._hint.querySelector(".ai-reason-text");
 	t("hint text has reason", hintText && /Mirra/.test(hintText.textContent));
@@ -477,7 +526,7 @@ t("pan/zoom repaint hooks moveOrigin", /wrap\("moveOrigin"\)/.test(src));
 	paintFrameAiReasonHint();
 	t("hint hide persisted", annoAiHintVisiblePref() === false && documentStub._hint.hidden === true);
 	t("hint toggle remains for re-show", documentStub._toggle.hidden === false);
-	t("bar still reserved when hint hidden", documentStub._bar.hidden === false);
+	t("bar stays when reason but hint hidden", documentStub._bar.hidden === false);
 	annoAiSetHintVisiblePref(true);
 	paintFrameAiReasonHint();
 	t("hint show again", documentStub._hint.hidden === false);
@@ -489,7 +538,7 @@ t("pan/zoom repaint hooks moveOrigin", /wrap\("moveOrigin"\)/.test(src));
 	sandbox.imName = "00001";
 	paintFrameAiBadge();
 	t("auto_ok hides hint text", documentStub._hint.hidden === true && documentStub._toggle.hidden === true);
-	t("auto_ok keeps reserved bar", documentStub._bar.hidden === false);
+	t("auto_ok hides reason bar in panel", documentStub._bar.hidden === true);
 	t("badge AI OK", documentStub._badge.textContent === "AI OK");
 
 	sandbox.imName = "00005";

@@ -52,15 +52,16 @@ t("ai: counts partition 3-way", st.counts && st.counts.ok === 3 && st.counts.nee
 t("ai: changeCount relabels+deletes", st.changeCount === 5);
 t("ai: three filter buttons only", st.filterBtns.length === 3 && st.filterBtns.every((b) => ["all", "needs", "ok"].includes(b.mode)));
 t("ai: no Relabel filter button", !st.filterBtns.some((b) => b.mode === "relabel"));
-t("ai: filter buttons show counts", st.filterBtns.some((b) => b.mode === "needs" && /Προς έλεγχο \(3\)/.test(b.text) && b.active));
+t("ai: filter buttons show counts", st.filterBtns.some((b) => b.mode === "needs" && /Προς έλεγχο\s+3/.test(b.text) && b.active));
 t("ai: jumped to first needs", st.frame === "00002");
 t("ai: badge Έλεγχος", st.badgeText === "Έλεγχος" && st.badgeClass === "ai-review");
 t("ai: badge reason tooltip", /Mirra/.test(st.badgeTitle));
-t("ai: bar reserved above image", st.barHidden === false);
+t("ai: panel visible with review JSON", st.panelHidden === false && st.chromeInPanel === true);
+t("ai: reason bar in panel when needs_review", st.barHidden === false);
 t("ai: hint strip visible", st.hintHidden === false);
-t("ai: hint single-line reason", /Mirra/.test(st.hintText) && st.hintText.indexOf("\n") < 0);
+t("ai: hint shows reason", /Mirra/.test(st.hintText));
 t("ai: hint title full reason", /Mirra/.test(st.hintTitle));
-t("ai: hint does not overlap box", st.hintOverlapsBox === false && st.barBottom != null && st.boxTop != null && st.barBottom <= st.boxTop + 1);
+t("ai: panel does not overlap box", st.hintOverlapsBox === false);
 t("ai: toggle visible", st.toggleHidden === false && st.toggleText === "×");
 t("ai: mixed mock flags", st.mocks.length === 3 && st.mocks.filter((m) => m.flagged).length === 2);
 t("ai: dashed uncertain style", st.styles.filter((s) => s.aiReview === "uncertain" && s.dash === 2 && s.strokeColor === "#e6a100").length === 1);
@@ -73,7 +74,7 @@ await page.click("#aiReasonHintToggle");
 st = await page.evaluate(() => window.__harnessState());
 t("ai: toggle hides hint", st.hintHidden === true && st.hintPref === false);
 t("ai: toggle still visible when hidden", st.toggleHidden === false && st.toggleText === "◉");
-t("ai: bar still reserved after hide", st.barHidden === false);
+t("ai: bar stays in panel after hint hide", st.barHidden === false);
 t("ai: badge still Έλεγχος after hide", st.badgeText === "Έλεγχος");
 await page.screenshot({ path: path.join(artifacts, "ai-review-hint-hidden.png") });
 
@@ -103,7 +104,7 @@ t("ai: ok filter lands on auto_ok", ["00001", "00003", "00005"].includes(st.fram
 t("ai: badge AI OK", st.badgeText === "AI OK" && st.badgeClass === "ai-ok");
 t("ai: auto_ok hint text hidden", st.hintHidden === true);
 t("ai: auto_ok toggle hidden", st.toggleHidden === true);
-t("ai: auto_ok bar still reserved", st.barHidden === false);
+t("ai: auto_ok hides reason bar in panel", st.barHidden === true);
 t("ai: auto_ok solid boxes", st.mocks.every((m) => !m.flagged) && st.styles.every((s) => s.dash === 0));
 await page.screenshot({ path: path.join(artifacts, "ai-review-auto-ok.png") });
 
@@ -362,7 +363,10 @@ snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 st = await page.evaluate(() => window.__harnessState());
 t("overlap: undid only first overlapping", snap.frames.ov1.annotations.filter((a) => a.aiOriginalLabel === "Old|Y").length === 1);
 t("overlap: one list + one canvas target remain", st.boxListRows.filter((r) => r.kind === "relabel").length === 1 && st.canvasUndoTargets.filter((b) => b.kind === "relabel").length === 1);
-await page.evaluate(() => window.__harnessHoverAiUndo("relabel", 0));
+await page.evaluate(() => {
+	const t = AnnoAi.undoTargets().find((x) => x.kind === "relabel");
+	if (t) window.__harnessHoverAiUndo("relabel", t.index);
+});
 await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="relabel"]');
 snap = await page.evaluate(() => window.__harnessUndoSnapshot());
 t("overlap: second undone without phantom clear", snap.frames.ov1.annotations.every((a) => a.brand === "Old" && a.aiReview === "ok" && !a.aiOriginalLabel));
@@ -420,7 +424,7 @@ t("added: reloaded for accept/bulk path", st.changeCount === 2);
 await page.evaluate(() => window.__harnessHoverAiUndo("added", 2));
 await page.click('#aiBoxUndoLayer .ai-box-undo-btn[data-ai-undo="added"][data-ai-index="2"]');
 
-// Right Arrow / Next accepts remaining Gemini-added box (leaves it in annotations + marks frame accepted)
+// S / Next accepts remaining Gemini-added box (leaves it in annotations + marks frame accepted)
 await page.evaluate(() => {
 	annoAiSetFilter("all");
 	syncAiReviewUi();

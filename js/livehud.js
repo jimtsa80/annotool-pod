@@ -1009,25 +1009,36 @@
 
 	function placePanel() {
 		var panel = document.getElementById("comboPanel");
+		var saved, maxLeft, maxTop, ai, aiRect, gap, panelW, left;
 		if (!panel) return;
-		var saved = loadJson(POS_KEY);
+		saved = loadJson(POS_KEY);
+		/* Never overwrite a user-dragged position. */
 		if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
-			var maxLeft = Math.max(8, window.innerWidth - 80);
-			var maxTop = Math.max(8, window.innerHeight - 80);
+			maxLeft = Math.max(8, window.innerWidth - 80);
+			maxTop = Math.max(8, window.innerHeight - 80);
 			panel.style.left = Math.max(8, Math.min(saved.left, maxLeft)) + "px";
 			panel.style.top = Math.max(8, Math.min(saved.top, maxTop)) + "px";
 			panel.style.right = "auto";
 			return;
 		}
-		var gutter = (window.innerWidth - 1360) / 2;
 		panel.style.top = "132px";
-		if (gutter >= 300) {
-			panel.style.right = "12px";
-			panel.style.left = "auto";
-		} else {
-			panel.style.right = "12px";
-			panel.style.left = "auto";
+		ai = document.getElementById("aiReviewPanel");
+		/* When AI review chrome is visible and no saved pos, sit just left of it
+		   so the default-open combo panel does not cover the AI panel (esp. cols-folded). */
+		if (ai && !ai.hidden && ai.getBoundingClientRect) {
+			aiRect = ai.getBoundingClientRect();
+			if (aiRect.width > 0 && aiRect.left > 40) {
+				gap = 12;
+				panelW = panel.offsetWidth || 400;
+				left = Math.round(aiRect.left - gap - panelW);
+				if (left < 8) left = 8;
+				panel.style.left = left + "px";
+				panel.style.right = "auto";
+				return;
+			}
 		}
+		panel.style.right = "12px";
+		panel.style.left = "auto";
 	}
 
 	function setPanel(open) {
@@ -2323,6 +2334,10 @@
 		refresh();
 		setInterval(function () { refresh(); BoxLink.schedule(); }, 400);
 		paintHitsPad();
+		window.addEventListener("resize", function () {
+			var panel = document.getElementById("comboPanel");
+			if (panel && panel.classList.contains("open")) placePanel();
+		});
 	}
 
 	window.AnnoLive = {
@@ -2337,6 +2352,7 @@
 		hasTrainLockEntry: hasTrainLockEntry,
 		clearExposurePlan: clearExposurePlan,
 		openPanel: function () { setPanel(true); },
+		placeComboPanel: placePanel,
 		setCaptions: setCaptions,
 		toggleCaptions: toggleCaptions,
 		navCombo: function () { return null; },
