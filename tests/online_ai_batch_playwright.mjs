@@ -120,6 +120,13 @@ await page.route("**/pod.test/**", async (route) => {
 		}
 		return json({ ok: true, job_id: id, status: "running" });
 	}
+	if (method === "GET" && p === "/ai-batch/brief") {
+		const family = url.searchParams.get("family") || "";
+		if (family === "RLWC") {
+			return json({ ok: true, family, exists: true, content: "line1\nline2", chars: 11, lines: 2 });
+		}
+		return json({ ok: true, family, exists: false, content: "", chars: 0, lines: 0 });
+	}
 	if (method === "GET" && p === "/ai-batch/jobs") {
 		/* advance running jobs after first list (skip frozen test fixtures) */
 		jobs.forEach((j) => {
@@ -131,6 +138,7 @@ await page.route("**/pod.test/**", async (route) => {
 					j.stage = "done";
 					j.auto_ok = 3;
 					j.needs_review = 1;
+					if (j.brief_chars == null) j.brief_chars = 11;
 				} else {
 					j.stage = "polling";
 				}

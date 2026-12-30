@@ -92,6 +92,7 @@ await page.route("**/pod.test/**", async (route) => {
 					progress: 100,
 					auto_ok: 5,
 					needs_review: 2,
+					brief_chars: RLWC_CONTENT.length,
 					updated_at: "2026-12-26T14:00:00Z"
 				},
 				{
@@ -100,13 +101,59 @@ await page.route("**/pod.test/**", async (route) => {
 					family: "SerieA",
 					cluster_name: "c2",
 					status: "running",
-					stage: "polling",
+					stage: "gemini",
 					progress: 55,
 					auto_ok: 0,
 					needs_review: 0,
+					brief_chars: 0,
 					updated_at: "2026-12-26T15:00:00Z"
+				},
+				{
+					job_id: "admin-job-up",
+					owner: "cara",
+					family: "RLWC",
+					cluster_name: "c3",
+					status: "running",
+					stage: "uploading",
+					progress: 10,
+					brief_chars: 0,
+					updated_at: "2026-12-26T15:30:00Z"
+				},
+				{
+					job_id: "admin-job-q",
+					owner: "dan",
+					family: "RLWC",
+					cluster_name: "c4",
+					status: "running",
+					stage: "queued",
+					progress: 0,
+					brief_chars: 0,
+					updated_at: "2026-12-26T15:40:00Z"
+				},
+				{
+					job_id: "admin-job-x",
+					owner: "eve",
+					family: "SerieA",
+					cluster_name: "c5",
+					status: "canceled",
+					stage: "canceled",
+					progress: 20,
+					brief_chars: 0,
+					updated_at: "2026-12-26T15:50:00Z"
 				}
 			]
+		});
+	}
+	if (method === "GET" && p === "/ai-batch/briefs") {
+		return json({
+			ok: true,
+			briefs: Object.keys(briefs).map((family) => ({
+				family,
+				exists: !!briefs[family].exists,
+				chars: briefs[family].chars || 0,
+				lines: briefs[family].lines || 0,
+				updated_at: briefs[family].updated_at || null
+			}))
 		});
 	}
 	if (method === "GET" && p === "/ai-batch/brief") {
@@ -225,31 +272,101 @@ await page.route("**/pod.test/**", async (route) => {
 
 await page.goto(pathToFileURL(harness).href);
 await page.waitForFunction(() => window.__harnessReady && window.__harnessReady());
+await page.evaluate(() => {
+	try {
+		localStorage.removeItem("annotool.admin.aiBatch.runPanelOpen");
+		localStorage.removeItem("annotool.admin.aiBatch.briefPanelOpen");
+	} catch (_) {}
+});
 await page.evaluate(() => window.AnnoAiBatch.onShow());
 
 await page.waitForFunction(() => {
-	const pill = document.getElementById("aiBriefStatusPill");
 	const health = document.getElementById("aiBatchHealthPill");
+	const hint = document.getElementById("aiBatchRunBriefHint");
+	return health && /Ενεργό/.test(health.textContent || "")
+		&& hint && /Θα εφαρμοστεί Auto-Brief/.test(hint.textContent || "");
+});
+t("health pill online", /Online AI Batch: Ενεργό/.test(await page.locator("#aiBatchHealthPill").textContent()));
+t("run form brief hint for RLWC", /Θα εφαρμοστεί Auto-Brief \(2 γραμμές\)/.test(
+	await page.locator("#aiBatchRunBriefHint").textContent()
+));
+t("no local runner URL field", (await page.locator("#aiBatchRunnerUrl").count()) === 0);
+
+/* Collapsible panels: defaults */
+t("run panel open by default",
+	(await page.locator("#aiBatchRunPanelBody").isVisible())
+	&& (await page.locator("#aiBatchRunPanelToggle").getAttribute("aria-expanded")) === "true");
+t("brief panel collapsed by default",
+	!(await page.locator("#aiBriefPanelBody").isVisible())
+	&& (await page.locator("#aiBriefPanelToggle").getAttribute("aria-expanded")) === "false");
+t("brief status pill visible while collapsed", await page.locator("#aiBriefStatusPill").isVisible());
+
+await page.click("#aiBriefPanelToggle");
+await page.waitForFunction(() => {
+	const body = document.getElementById("aiBriefPanelBody");
+	const toggle = document.getElementById("aiBriefPanelToggle");
+	return body && !body.hidden && toggle && toggle.getAttribute("aria-expanded") === "true";
+});
+t("brief panel expands on header click", await page.locator("#aiBriefPanelBody").isVisible());
+t("brief update disabled until family chosen", await page.locator("#aiBriefUpdate").isDisabled());
+t("brief save disabled until family chosen", await page.locator("#aiBriefSave").isDisabled());
+
+const sampleNote = await page.evaluate(() => {
+	const files = [];
+	for (let i = 1; i <= 250; i++) files.push({ name: "f" + String(i).padStart(4, "0") + ".jpg" });
+	const s = window.AnnoAiBatchApi.selectBriefSampleFrames(files, null);
+	return s && s.note;
+});
+t("brief sample helper greek note for >200 frames",
+	/Θα σταλούν 200 από 250 καρέ \(αυτόματη επιλογή\)/.test(sampleNote || ""));
+
+await page.selectOption("#aiBriefFamily", "RLWC");
+await page.waitForFunction(() => {
+	const pill = document.getElementById("aiBriefStatusPill");
+	const ed = document.getElementById("aiBriefEditor");
+	const save = document.getElementById("aiBriefSave");
 	return pill && /Brief ενεργό/.test(pill.textContent || "")
-		&& health && /Ενεργό/.test(health.textContent || "");
+		&& ed && /Prefer LED boards/.test(ed.value || "")
+		&& save && !save.disabled;
 });
 let pill = await page.locator("#aiBriefStatusPill").textContent();
 t("status pill: RLWC exists", new RegExp("Brief ενεργό \\(" + RLWC_CONTENT.length + " χαρακτήρες").test(pill));
 let editor = await page.locator("#aiBriefEditor").inputValue();
 t("editor filled with RLWC content", /Prefer LED boards/.test(editor));
-t("health pill online", /Online AI Batch: Ενεργό/.test(await page.locator("#aiBatchHealthPill").textContent()));
-t("no local runner URL field", (await page.locator("#aiBatchRunnerUrl").count()) === 0);
 await page.screenshot({ path: path.join(artifacts, "admin-auto-brief-rlwc.png") });
 
-await page.selectOption("#aiBatchFamily", "SerieA");
+/* Dirty confirm when switching brief family */
+page.once("dialog", async (d) => { await d.dismiss(); });
+await page.fill("#aiBriefEditor", "dirty draft that must not discard");
+await page.selectOption("#aiBriefFamily", "SerieA");
+await page.waitForTimeout(100);
+t("dirty switch canceled keeps family", (await page.locator("#aiBriefFamily").inputValue()) === "RLWC");
+t("dirty switch canceled keeps editor",
+	(await page.locator("#aiBriefEditor").inputValue()) === "dirty draft that must not discard");
+
+page.once("dialog", async (d) => { await d.accept(); });
+await page.selectOption("#aiBriefFamily", "SerieA");
 await page.waitForFunction(() => {
 	const pill = document.getElementById("aiBriefStatusPill");
-	return pill && /Χωρίς brief ακόμα/.test(pill.textContent || "");
+	const ed = document.getElementById("aiBriefEditor");
+	return pill && /Χωρίς brief ακόμα/.test(pill.textContent || "")
+		&& ed && ed.value === "";
 });
 pill = await page.locator("#aiBriefStatusPill").textContent();
 t("status pill: SerieA missing", /Χωρίς brief ακόμα/.test(pill));
 editor = await page.locator("#aiBriefEditor").inputValue();
 t("editor cleared for missing brief", editor === "");
+
+/* Run family independent of brief family */
+await page.selectOption("#aiBatchFamily", "SerieA");
+await page.waitForFunction(() => {
+	const hint = document.getElementById("aiBatchRunBriefHint");
+	return hint && /Χωρίς Auto-Brief/.test(hint.textContent || "");
+});
+t("run brief hint follows #aiBatchFamily only",
+	/Χωρίς Auto-Brief/.test(await page.locator("#aiBatchRunBriefHint").textContent()));
+t("brief family unchanged by run family",
+	(await page.locator("#aiBriefFamily").inputValue()) === "SerieA");
 
 await page.setInputFiles("#aiBriefJsonFile", {
 	name: "seriea_corrected.json",
@@ -275,6 +392,12 @@ const stage = await page.locator("#aiBriefStage").textContent();
 t("progress stage done", /Ολοκληρώθηκε/.test(stage || ""));
 const pct = await page.locator("#aiBriefPct").textContent();
 t("progress 100%", pct === "100%");
+await page.waitForFunction(() => {
+	const hint = document.getElementById("aiBatchRunBriefHint");
+	return hint && /Θα εφαρμοστεί Auto-Brief/.test(hint.textContent || "");
+});
+t("run brief hint refreshes after SerieA update",
+	/Θα εφαρμοστεί Auto-Brief/.test(await page.locator("#aiBatchRunBriefHint").textContent()));
 await page.screenshot({ path: path.join(artifacts, "admin-auto-brief-updated.png") });
 
 const manual = "Manual edit for SerieA brief.\nKeep stadium LEDs.";
@@ -294,9 +417,46 @@ await page.screenshot({ path: path.join(artifacts, "admin-auto-brief-saved.png")
 const jobsTxt = await page.locator("#aiBatchJobsTbl").textContent();
 t("admin jobs table lists all users", /admin-job-1/.test(jobsTxt) && /anna/.test(jobsTxt) && /bob/.test(jobsTxt));
 t("admin jobs show auto_ok / needs_review", /5 \/ 2/.test(jobsTxt));
+t("admin jobs brief column applied", /Brief/.test(jobsTxt) && /Χωρίς brief/.test(jobsTxt));
+t("admin uploading/queued/canceled brief shows em dash",
+	await page.evaluate(() => {
+		const rows = [...document.querySelectorAll("#aiBatchJobsTbl tr")];
+		const check = (id) => {
+			const row = rows.find((r) => (r.textContent || "").includes(id));
+			const badge = row && row.querySelector(".aiBatchBriefBadge");
+			return !!(badge && badge.textContent === "—" && badge.classList.contains("aiBatchBriefBadge-unknown"));
+		};
+		return check("admin-job-up") && check("admin-job-q") && check("admin-job-x");
+	}));
+t("admin running-past-queue job shows χωρίς brief",
+	await page.evaluate(() => {
+		const rows = [...document.querySelectorAll("#aiBatchJobsTbl tr")];
+		const row = rows.find((r) => /admin-job-2/.test(r.textContent || ""));
+		const badge = row && row.querySelector(".aiBatchBriefBadge-none");
+		return !!(badge && badge.textContent === "Χωρίς brief");
+	}));
+t("admin done job brief applied badge",
+	await page.evaluate(() => {
+		const rows = [...document.querySelectorAll("#aiBatchJobsTbl tr")];
+		const done = rows.find((r) => /admin-job-1/.test(r.textContent || ""));
+		const badge = done && done.querySelector(".aiBatchBriefBadge-applied");
+		return !!(badge && badge.textContent === "Brief" && /χαρακτήρες/.test(badge.title || ""));
+	}));
 t("admin jobs have download + cancel actions",
 	(await page.locator('[data-ai-act="download"][data-ai-job-id="admin-job-1"]').count()) === 1
 	&& (await page.locator('[data-ai-act="cancel"][data-ai-job-id="admin-job-2"]').count()) === 1);
+
+/* Collapse remembers state and keeps form values */
+await page.fill("#aiBatchClusterName", "keep-me");
+await page.click("#aiBatchRunPanelToggle");
+await page.waitForFunction(() => document.getElementById("aiBatchRunPanelBody")?.hidden === true);
+t("run panel collapses", !(await page.locator("#aiBatchRunPanelBody").isVisible()));
+await page.click("#aiBatchRunPanelToggle");
+await page.waitForFunction(() => document.getElementById("aiBatchRunPanelBody")?.hidden === false);
+t("collapsed panel keeps form values",
+	(await page.locator("#aiBatchClusterName").inputValue()) === "keep-me");
+t("collapse state stored in localStorage",
+	await page.evaluate(() => localStorage.getItem("annotool.admin.aiBatch.briefPanelOpen") === "1"));
 const adminJobCodeContrast = await page.evaluate(() => {
 	const el = document.querySelector("#aiBatchJobsTbl code");
 	if (!el) return null;

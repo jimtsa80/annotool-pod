@@ -9,10 +9,14 @@
 	var briefPollTimer = null;
 	var activeJobId = null;
 	var activeBriefJobId = null;
+	var activeBriefJobFamily = null;
 	var briefFetchGen = 0;
+	var runBriefFetchGen = 0;
 	var statusCache = null;
 	var lastFrames = [];
 	var jobsCache = [];
+	var briefsIndex = {};
+	var familiesCache = [];
 	var bound = false;
 	var panelVisible = false;
 	var presetsTxtRaw = null;
@@ -21,6 +25,11 @@
 	var clusterAutoBase = "";
 	var clusterManual = false;
 	var jobBusy = false;
+	var briefLoadedFamily = null;
+	var briefBaseline = "";
+	var briefContentReady = false;
+	var LS_RUN_PANEL = "annotool.admin.aiBatch.runPanelOpen";
+	var LS_BRIEF_PANEL = "annotool.admin.aiBatch.briefPanelOpen";
 
 	function $(id) { return document.getElementById(id); }
 	function esc(s) {
@@ -332,6 +341,29 @@
 		if (uploadEl && job && job.status === "uploading") {
 			uploadEl.textContent = (job.uploaded_frames || 0) + " / " + (job.frames_total || "?") + " καρέ";
 		}
+		renderProgressBrief(job);
+	}
+	function renderProgressBrief(job) {
+		var el = $("aiBatchProgressBrief");
+		var badge;
+		if (!el) return;
+		if (!job) {
+			el.textContent = "Brief: —";
+			el.removeAttribute("title");
+			return;
+		}
+		badge = window.AnnoAiBatchApi && window.AnnoAiBatchApi.formatJobBriefBadge
+			? window.AnnoAiBatchApi.formatJobBriefBadge(job)
+			: { text: "—", title: "", kind: "unknown" };
+		if (badge.kind === "applied") {
+			el.textContent = "Brief: εφαρμόστηκε (" + badge.chars + " χαρακτήρες)";
+		} else if (badge.kind === "none") {
+			el.textContent = "Brief: χωρίς Auto-Brief";
+		} else {
+			el.textContent = "Brief: —";
+		}
+		if (badge.title) el.title = badge.title;
+		else el.removeAttribute("title");
 	}
 	function watchJob(jobId) {
 		activeJobId = jobId;
@@ -413,29 +445,81 @@
 		}
 		return bits.join(" · ");
 	}
+	function fillFamilySelect(sel, fams, opts) {
+		opts = opts || {};
+		var prev = sel.value;
+		var emptyLabel = opts.emptyLabel || "";
+		var html = emptyLabel ? '<option value="">' + esc(emptyLabel) + "</option>" : "";
+		if (!fams.length && !emptyLabel) {
+			sel.innerHTML = '<option value="">— κανένα family —</option>';
+			return;
+		}
+		html += fams.map(function (f) {
+			var name = f.name || "";
+			var label = familyLabel(f);
+			if (opts.markBriefs && briefsIndex[name]
+				&& (briefsIndex[name].exists === true
+					|| (briefsIndex[name].exists == null && Number(briefsIndex[name].chars) > 0))) {
+				label += " · brief";
+			}
+			return '<option value="' + esc(name) + '">' + esc(label) + "</option>";
+		}).join("");
+		sel.innerHTML = html;
+		if (prev && fams.some(function (f) { return f.name === prev; })) sel.value = prev;
+		else if (emptyLabel) sel.value = "";
+	}
+	function refreshBriefsIndex() {
+		return ensureApi().briefs().then(function (payload) {
+			var h = window.AnnoAiBatchApi;
+			briefsIndex = h && h.normalizeBriefsIndex ? h.normalizeBriefsIndex(payload) : {};
+			return briefsIndex;
+		}, function () {
+			briefsIndex = {};
+			return briefsIndex;
+		});
+	}
 	function loadFamilies() {
 		var sel = $("aiBatchFamily");
-		if (!sel || !bridge || !bridge.api) return Promise.resolve();
-		var prev = sel.value;
-		sel.disabled = true;
+		var briefSel = $("aiBriefFamily");
+		if ((!sel && !briefSel) || !bridge || !bridge.api) return Promise.resolve();
+		if (sel) sel.disabled = true;
+		if (briefSel) briefSel.disabled = true;
 		return bridge.api("GET", "/admin/families").then(function (list) {
 			var fams = Array.isArray(list) ? list : (list && list.families) || [];
-			if (!fams.length) {
-				sel.innerHTML = '<option value="">— κανένα family —</option>';
-				return;
-			}
-			sel.innerHTML = fams.map(function (f) {
-				var name = f.name || "";
-				return '<option value="' + esc(name) + '">' + esc(familyLabel(f)) + "</option>";
-			}).join("");
-			if (prev && fams.some(function (f) { return f.name === prev; })) sel.value = prev;
+			familiesCache = fams;
+			return refreshBriefsIndex().then(function () {
+				if (sel) fillFamilySelect(sel, fams, {});
+				if (briefSel) {
+					fillFamilySelect(briefSel, fams, {
+						emptyLabel: "— επίλεξε family —",
+						markBriefs: true
+					});
+				}
+				return fams;
+			});
 		}, function (e) {
-			sel.innerHTML = '<option value="">— σφάλμα φόρτωσης —</option>';
+			if (sel) sel.innerHTML = '<option value="">— σφάλμα φόρτωσης —</option>';
+			if (briefSel) briefSel.innerHTML = '<option value="">— σφάλμα φόρτωσης —</option>';
 			if (bridge.fail) bridge.fail(e);
 		}).then(function () {
-			sel.disabled = false;
-			return loadBriefStatus({ fillEditor: true });
+			if (sel) sel.disabled = false;
+			if (briefSel) briefSel.disabled = false;
+			syncBriefActionButtons();
+			return Promise.all([
+				refreshRunBriefHint(),
+				loadBriefStatus({ fillEditor: true })
+			]);
 		});
+	}
+	function refreshBriefFamilyMarks() {
+		var briefSel = $("aiBriefFamily");
+		var prev = selectedBriefFamily();
+		if (!briefSel || !familiesCache.length) return;
+		fillFamilySelect(briefSel, familiesCache, {
+			emptyLabel: "— επίλεξε family —",
+			markBriefs: true
+		});
+		if (prev) briefSel.value = prev;
 	}
 	function statusClass(st) {
 		st = String(st || "").toLowerCase();
@@ -456,7 +540,7 @@
 				tbl.innerHTML = '<tr><td class="hint">Καμία εκτέλεση ακόμα.</td></tr>';
 				return jobs;
 			}
-			var html = "<tr><th>Job</th><th>Ιδιοκτήτης</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>Family</th><th>OK / Έλεγχος</th><th>Προέλεγχος</th><th></th></tr>";
+			var html = "<tr><th>Job</th><th>Ιδιοκτήτης</th><th>Κατάσταση</th><th>Stage</th><th>%</th><th>Family</th><th>Brief</th><th>OK / Έλεγχος</th><th>Προέλεγχος</th><th></th></tr>";
 			jobs.slice(0, 40).forEach(function (j) {
 				var id = j.job_id || j.id || "";
 				var st = j.status || "—";
@@ -464,6 +548,9 @@
 				var fam = j.family || "—";
 				var ok = j.auto_ok != null ? j.auto_ok : "—";
 				var needs = j.needs_review != null ? j.needs_review : "—";
+				var briefHtml = (window.AnnoAiBatchApi && window.AnnoAiBatchApi.jobBriefBadgeHtml)
+					? window.AnnoAiBatchApi.jobBriefBadgeHtml(j, esc)
+					: "—";
 				var acts = [];
 				acts.push('<button type="button" data-ai-job="' + esc(id) + '">Παρακολούθηση</button>');
 				if (isActiveStatus(st)) {
@@ -486,6 +573,7 @@
 					"<td>" + esc(stageLabel(j)) + "</td>" +
 					"<td>" + esc(pct) + "</td>" +
 					"<td>" + esc(fam) + "</td>" +
+					"<td>" + briefHtml + "</td>" +
 					"<td>" + esc(ok) + " / " + esc(needs) + "</td>" +
 					"<td>" + precheckCell(j) + "</td>" +
 					'<td class="aiBatchJobActs">' + acts.join(" ") + "</td>" +
@@ -782,8 +870,38 @@
 	}
 
 	/* ---- Auto-Brief (pod-stored) ---- */
-	function selectedFamily() {
+	function selectedBriefFamily() {
+		return ($("aiBriefFamily") && $("aiBriefFamily").value) || "";
+	}
+	function selectedRunFamily() {
 		return ($("aiBatchFamily") && $("aiBatchFamily").value) || "";
+	}
+	function editorValue() {
+		return $("aiBriefEditor") ? $("aiBriefEditor").value : "";
+	}
+	function briefIsDirty() {
+		return !!briefContentReady && briefLoadedFamily != null && editorValue() !== briefBaseline;
+	}
+	function clearBriefEditorState() {
+		briefLoadedFamily = null;
+		briefBaseline = "";
+		briefContentReady = false;
+		if ($("aiBriefEditor")) $("aiBriefEditor").value = "";
+	}
+	function markBriefLoaded(family, content) {
+		briefLoadedFamily = family || null;
+		briefBaseline = content != null ? String(content) : "";
+		briefContentReady = !!family;
+		if ($("aiBriefEditor") && content != null) $("aiBriefEditor").value = String(content);
+		syncBriefActionButtons();
+	}
+	function syncBriefActionButtons() {
+		var family = selectedBriefFamily();
+		var updating = !!activeBriefJobId;
+		var canEdit = !!family && briefContentReady && briefLoadedFamily === family && !updating;
+		if ($("aiBriefUpdate")) $("aiBriefUpdate").disabled = !family || updating;
+		if ($("aiBriefSave")) $("aiBriefSave").disabled = !canEdit;
+		if ($("aiBriefReload")) $("aiBriefReload").disabled = !family || updating;
 	}
 	function setBriefMsg(text, isErr) {
 		var el = $("aiBriefMsg");
@@ -812,8 +930,13 @@
 		}
 	}
 	function setBriefBusy(running) {
-		var btn = $("aiBriefUpdate");
-		if (btn) btn.disabled = !!running;
+		if (running) {
+			if ($("aiBriefUpdate")) $("aiBriefUpdate").disabled = true;
+			if ($("aiBriefSave")) $("aiBriefSave").disabled = true;
+			if ($("aiBriefReload")) $("aiBriefReload").disabled = true;
+		} else {
+			syncBriefActionButtons();
+		}
 	}
 	function renderBriefProgress(st) {
 		var pct = Math.max(0, Math.min(100, Number(st && st.progress) || 0));
@@ -849,6 +972,7 @@
 	}
 	function applyBriefPayload(d, opts) {
 		opts = opts || {};
+		var family = opts.family || (d && d.family) || selectedBriefFamily();
 		if (!d) {
 			setBriefPill("badge-idle", "Brief: —");
 			return;
@@ -864,9 +988,13 @@
 		} else {
 			setBriefPill("badge-idle", "Brief: —");
 		}
-		var ed = $("aiBriefEditor");
-		if (ed && !opts.skipEditor && opts.fillEditor !== false && d.content != null) {
-			ed.value = String(d.content);
+		if (!opts.skipEditor && opts.fillEditor !== false) {
+			markBriefLoaded(family, d.content != null ? String(d.content) : "");
+		} else if (opts.skipEditor && family) {
+			briefLoadedFamily = family;
+			briefBaseline = editorValue();
+			briefContentReady = true;
+			syncBriefActionButtons();
 		}
 		if (opts.summary != null) {
 			var sumEl = $("aiBriefSummary");
@@ -878,29 +1006,78 @@
 	}
 	function loadBriefStatus(opts) {
 		opts = opts || {};
-		var family = selectedFamily();
+		var family = selectedBriefFamily();
 		if (!family) {
 			setBriefPill("badge-idle", "Brief: επίλεξε family");
-			if ($("aiBriefEditor") && opts.fillEditor !== false) $("aiBriefEditor").value = "";
+			clearBriefEditorState();
+			syncBriefActionButtons();
 			return Promise.resolve(null);
 		}
 		var gen = ++briefFetchGen;
+		briefContentReady = false;
+		syncBriefActionButtons();
 		setBriefPill("badge-idle", "Brief: φόρτωση…");
+		if (opts.fillEditor !== false && $("aiBriefEditor")) $("aiBriefEditor").value = "";
 		return ensureApi().brief(family).then(function (d) {
-			if (gen !== briefFetchGen) return null;
-			applyBriefPayload(d, { fillEditor: opts.fillEditor !== false });
+			if (gen !== briefFetchGen || selectedBriefFamily() !== family) return null;
+			applyBriefPayload(d, { fillEditor: opts.fillEditor !== false, family: family });
 			return d;
 		}, function (e) {
-			if (gen !== briefFetchGen) return null;
+			if (gen !== briefFetchGen || selectedBriefFamily() !== family) return null;
 			setBriefPill("badge-bad", "Brief: αδυναμία φόρτωσης");
+			clearBriefEditorState();
+			syncBriefActionButtons();
 			if (opts.showErr) setBriefMsg(e.message || String(e), true);
 			return null;
 		});
 	}
+	function refreshRunBriefHint() {
+		var el = $("aiBatchRunBriefHint");
+		var family = selectedRunFamily();
+		var gen;
+		if (!el) return Promise.resolve(null);
+		el.classList.remove("is-ok", "is-warn");
+		if (!family) {
+			el.textContent = "—";
+			return Promise.resolve(null);
+		}
+		gen = ++runBriefFetchGen;
+		el.textContent = "Έλεγχος Auto-Brief…";
+		return ensureApi().brief(family).then(function (d) {
+			var hint;
+			if (gen !== runBriefFetchGen || selectedRunFamily() !== family) return null;
+			hint = window.AnnoAiBatchApi && window.AnnoAiBatchApi.formatRunBriefHint
+				? window.AnnoAiBatchApi.formatRunBriefHint(d)
+				: { text: "—", kind: "idle" };
+			el.textContent = hint.text;
+			if (hint.kind === "ok") el.classList.add("is-ok");
+			if (hint.kind === "warn") el.classList.add("is-warn");
+			return d;
+		}, function () {
+			if (gen !== runBriefFetchGen || selectedRunFamily() !== family) return null;
+			el.textContent = "—";
+			return null;
+		});
+	}
+	function confirmDiscardBriefEdits() {
+		if (!briefIsDirty()) return true;
+		return window.confirm("Υπάρχουν μη αποθηκευμένες αλλαγές στο brief. Να απορριφθούν;");
+	}
+	function onBriefFamilyChange() {
+		if (!confirmDiscardBriefEdits()) {
+			if ($("aiBriefFamily") && briefLoadedFamily) $("aiBriefFamily").value = briefLoadedFamily;
+			return;
+		}
+		setBriefSaveMsg("");
+		setBriefMsg("");
+		clearBriefEditorState();
+		refreshBriefJobOptions();
+		loadBriefStatus({ fillEditor: true }).catch(function () {});
+	}
 	function refreshBriefJobOptions() {
 		var sel = $("aiBriefJobId");
 		if (!sel) return Promise.resolve();
-		var family = selectedFamily();
+		var family = selectedBriefFamily();
 		var prev = sel.value;
 		var jobs = (jobsCache || []).filter(function (j) {
 			return (!family || j.family === family) && (j.status === "done");
@@ -913,31 +1090,44 @@
 		if (prev) sel.value = prev;
 		return Promise.resolve();
 	}
-	function watchBriefJob(jobId) {
+	function watchBriefJob(jobId, family) {
 		activeBriefJobId = jobId;
+		activeBriefJobFamily = family || selectedBriefFamily();
 		setBriefBusy(true);
 		setBriefMsg("Job " + jobId + "…");
 		stopBriefPoll();
 		function tick() {
 			return ensureApi().briefStatus(jobId).then(function (st) {
+				var stFamily = st.family || activeBriefJobFamily;
 				renderBriefProgress(st);
 				if (st.status === "done" || st.status === "error") {
 					stopBriefPoll();
 					activeBriefJobId = null;
+					activeBriefJobFamily = null;
 					setBriefBusy(false);
 					if (st.status === "done") {
 						setBriefMsg("Το brief ενημερώθηκε.", false);
-						applyBriefPayload({
-							exists: true,
-							family: st.family,
-							content: st.content,
-							chars: st.chars != null ? st.chars : (st.content != null ? String(st.content).length : 0),
-							lines: st.lines,
-							updated_at: st.updated_at
-						}, {
-							fillEditor: true,
-							summary: st.summary != null ? st.summary : "Το brief ενημερώθηκε."
-						});
+						/* Never fill editor for a different family than currently selected. */
+						if (stFamily && selectedBriefFamily() === stFamily) {
+							applyBriefPayload({
+								exists: true,
+								family: stFamily,
+								content: st.content,
+								chars: st.chars != null ? st.chars : (st.content != null ? String(st.content).length : 0),
+								lines: st.lines,
+								updated_at: st.updated_at
+							}, {
+								fillEditor: true,
+								family: stFamily,
+								summary: st.summary != null ? st.summary : "Το brief ενημερώθηκε."
+							});
+						} else {
+							setBriefPill("badge-ok", "Brief ενημερώθηκε για " + (stFamily || "family"));
+						}
+						refreshBriefsIndex().then(function () {
+							refreshBriefFamilyMarks();
+							if (stFamily && selectedRunFamily() === stFamily) refreshRunBriefHint();
+						}).catch(function () {});
 					} else {
 						setBriefMsg(st.error || "Σφάλμα ενημέρωσης brief.", true);
 						var errEl = $("aiBriefSummary");
@@ -961,12 +1151,61 @@
 			}
 		});
 	}
+	function readFileAsText(file) {
+		return new Promise(function (resolve, reject) {
+			var r = new FileReader();
+			r.onload = function () { resolve(String(r.result || "")); };
+			r.onerror = function () { reject(r.error || new Error("Αδυναμία ανάγνωσης αρχείου")); };
+			r.readAsText(file);
+		});
+	}
+	function setBriefFramesHint(text, isSample) {
+		var el = $("aiBriefFramesHint");
+		if (!el) return;
+		el.textContent = text || "";
+		el.classList.toggle("is-sample", !!isSample && !!text);
+	}
+	function refreshBriefFramesHint() {
+		var jsonInput = $("aiBriefJsonFile");
+		var framesInput = $("aiBriefFrames");
+		var jsonFile = jsonInput && jsonInput.files && jsonInput.files[0];
+		var frameFiles = framesInput && framesInput.files ? Array.prototype.slice.call(framesInput.files) : [];
+		var api = ensureApi();
+		var images = api.filterImageFiles ? api.filterImageFiles(frameFiles) : frameFiles.filter(function (f) {
+			return api.isImageFile(f);
+		});
+		if (!images.length) {
+			setBriefFramesHint("");
+			return Promise.resolve(null);
+		}
+		function apply(sample) {
+			if (!sample) {
+				setBriefFramesHint("");
+				return null;
+			}
+			setBriefFramesHint(sample.note || "", !!sample.truncated);
+			return sample;
+		}
+		if (!window.AnnoAiBatchApi || !window.AnnoAiBatchApi.selectBriefSampleFrames) {
+			setBriefFramesHint("");
+			return Promise.resolve(null);
+		}
+		if (!jsonFile) {
+			return Promise.resolve(apply(window.AnnoAiBatchApi.selectBriefSampleFrames(images, null)));
+		}
+		return readFileAsText(jsonFile).then(function (txt) {
+			return apply(window.AnnoAiBatchApi.selectBriefSampleFrames(images, txt));
+		}, function () {
+			return apply(window.AnnoAiBatchApi.selectBriefSampleFrames(images, null));
+		});
+	}
 	function startBriefUpdate() {
-		var family = selectedFamily();
+		var family = selectedBriefFamily();
 		var jsonInput = $("aiBriefJsonFile");
 		var framesInput = $("aiBriefFrames");
 		var jobSel = $("aiBriefJobId");
 		var jsonFile = jsonInput && jsonInput.files && jsonInput.files[0];
+		var frameFiles = framesInput && framesInput.files ? Array.prototype.slice.call(framesInput.files) : [];
 		if (!family) { setBriefMsg("Επίλεξε family.", true); return Promise.resolve(); }
 		if (!jsonFile) { setBriefMsg("Δώσε διορθωμένο .json.", true); return Promise.resolve(); }
 
@@ -975,40 +1214,64 @@
 		setBriefBusy(true);
 		setBriefMsg("Εκκίνηση ενημέρωσης…");
 
-		var fd = new FormData();
-		fd.append("family", family);
-		fd.append("json_file", jsonFile, jsonFile.name || "corrected.json");
-		if (jobSel && jobSel.value) fd.append("job_id", jobSel.value);
-		if (framesInput && framesInput.files && framesInput.files.length) {
-			Array.prototype.forEach.call(framesInput.files, function (f) {
-				if (ensureApi().isImageFile(f)) fd.append("frames", f, f.name);
+		return readFileAsText(jsonFile).then(function (jsonText) {
+			var api = ensureApi();
+			var images = api.filterImageFiles ? api.filterImageFiles(frameFiles) : frameFiles.filter(function (f) {
+				return api.isImageFile(f);
 			});
-		}
-
-		return ensureApi().updateBrief(fd).then(function (r) {
-			var id = r.job_id || r.id;
-			if (!id) throw new Error("Το pod δεν επέστρεψε job_id");
-			return watchBriefJob(id);
-		}, function (e) {
+			var sample = window.AnnoAiBatchApi.selectBriefSampleFrames
+				? window.AnnoAiBatchApi.selectBriefSampleFrames(images, jsonText)
+				: { files: images, note: "", truncated: false };
+			var picked = sample.files || [];
+			var fd = new FormData();
+			var i;
+			setBriefFramesHint(sample.note || "", !!sample.truncated);
+			fd.append("family", family);
+			fd.append("json_file", jsonFile, jsonFile.name || "corrected.json");
+			if (jobSel && jobSel.value) fd.append("job_id", jobSel.value);
+			for (i = 0; i < picked.length; i++) {
+				fd.append("frames", picked[i], picked[i].name);
+			}
+			if (sample.truncated) {
+				setBriefMsg(sample.note + "…", false);
+			}
+			return api.updateBrief(fd).then(function (r) {
+				var id = r.job_id || r.id;
+				if (!id) throw new Error("Το pod δεν επέστρεψε job_id");
+				return watchBriefJob(id, family);
+			});
+		}).then(null, function (e) {
 			activeBriefJobId = null;
+			activeBriefJobFamily = null;
 			setBriefBusy(false);
 			setBriefMsg(e.message || String(e), true);
 		});
 	}
 	function saveBrief() {
-		var family = selectedFamily();
-		var content = $("aiBriefEditor") ? $("aiBriefEditor").value : "";
+		var family = selectedBriefFamily();
+		var content = editorValue();
 		if (!family) { setBriefSaveMsg("Επίλεξε family.", true); return Promise.resolve(); }
+		if (!briefContentReady || briefLoadedFamily !== family) {
+			setBriefSaveMsg("Περίμενε να φορτωθεί το brief του family.", true);
+			return Promise.resolve();
+		}
 		setBriefSaveMsg("Αποθήκευση…");
 		return ensureApi().putBrief(family, content).then(function (d) {
+			if (selectedBriefFamily() !== family) return;
 			setBriefSaveMsg("Αποθηκεύτηκε.");
-			applyBriefPayload(d && d.exists != null ? d : {
+			briefBaseline = content;
+			briefLoadedFamily = family;
+			briefContentReady = true;
+			applyBriefPayload(d && d.exists != null ? Object.assign({}, d, { family: family }) : {
 				exists: true,
+				family: family,
 				chars: content.length,
 				content: content,
 				lines: String(content).split(/\n/).length,
 				updated_at: d && d.updated_at
-			}, { skipEditor: true });
+			}, { skipEditor: true, family: family });
+			if (selectedRunFamily() === family) refreshRunBriefHint();
+			refreshBriefsIndex().then(function () { refreshBriefFamilyMarks(); }).catch(function () {});
 			setTimeout(function () {
 				var el = $("aiBriefSaveMsg");
 				if (el && el.textContent === "Αποθηκεύτηκε.") setBriefSaveMsg("");
@@ -1017,9 +1280,48 @@
 			setBriefSaveMsg(e.message || String(e), true);
 		});
 	}
+	function readLsBool(key, fallback) {
+		try {
+			var v = localStorage.getItem(key);
+			if (v == null) return fallback;
+			return v === "1" || v === "true";
+		} catch (e) { return fallback; }
+	}
+	function writeLsBool(key, val) {
+		try { localStorage.setItem(key, val ? "1" : "0"); } catch (e) {}
+	}
+	function setPanelCollapsed(panel, collapsed) {
+		var key = panel && panel.getAttribute("data-collapse-key");
+		var toggle = panel && panel.querySelector(".aiPanelCollapseToggle");
+		var body = panel && panel.querySelector(".aiPanelCollapseBody");
+		if (!panel || !toggle || !body) return;
+		panel.classList.toggle("is-collapsed", !!collapsed);
+		body.hidden = !!collapsed;
+		toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+		if (key === "run") writeLsBool(LS_RUN_PANEL, !collapsed);
+		if (key === "brief") writeLsBool(LS_BRIEF_PANEL, !collapsed);
+	}
+	function initCollapsiblePanels() {
+		var runOpen = readLsBool(LS_RUN_PANEL, true);
+		var briefOpen = readLsBool(LS_BRIEF_PANEL, false);
+		var runPanel = $("aiBatchRunPanel");
+		var briefPanel = $("aiBriefPanel");
+		if (runPanel) setPanelCollapsed(runPanel, !runOpen);
+		if (briefPanel) setPanelCollapsed(briefPanel, !briefOpen);
+		[runPanel, briefPanel].forEach(function (panel) {
+			if (!panel) return;
+			var toggle = panel.querySelector(".aiPanelCollapseToggle");
+			if (!toggle || toggle.getAttribute("data-bound") === "1") return;
+			toggle.setAttribute("data-bound", "1");
+			toggle.addEventListener("click", function () {
+				setPanelCollapsed(panel, !panel.classList.contains("is-collapsed") ? true : false);
+			});
+		});
+	}
 	function bind() {
 		if (bound) return;
 		bound = true;
+		initCollapsiblePanels();
 
 		if ($("aiBatchHealthBtn")) $("aiBatchHealthBtn").addEventListener("click", function () {
 			checkHealth().then(function (h) {
@@ -1089,19 +1391,30 @@
 		var famSel = $("aiBatchFamily");
 		if (famSel) {
 			famSel.addEventListener("change", function () {
-				loadBriefStatus({ fillEditor: true }).catch(function () {});
-				refreshBriefJobOptions().catch(function () {});
+				refreshRunBriefHint().catch(function () {});
 			});
+		}
+		var briefFamSel = $("aiBriefFamily");
+		if (briefFamSel) {
+			briefFamSel.addEventListener("change", function () { onBriefFamilyChange(); });
 		}
 		applyOptionPrefs();
 		syncFeatureOptions();
 		renderPresetsUi();
 		renderExclusionUi();
+		syncBriefActionButtons();
 		if ($("aiBriefUpdate")) $("aiBriefUpdate").addEventListener("click", function () { startBriefUpdate(); });
 		if ($("aiBriefSave")) $("aiBriefSave").addEventListener("click", function () { saveBrief(); });
 		if ($("aiBriefReload")) $("aiBriefReload").addEventListener("click", function () {
+			if (!confirmDiscardBriefEdits()) return;
 			setBriefSaveMsg("");
 			loadBriefStatus({ fillEditor: true, showErr: true }).catch(function () {});
+		});
+		if ($("aiBriefFrames")) $("aiBriefFrames").addEventListener("change", function () {
+			refreshBriefFramesHint().catch(function () {});
+		});
+		if ($("aiBriefJsonFile")) $("aiBriefJsonFile").addEventListener("change", function () {
+			refreshBriefFramesHint().catch(function () {});
 		});
 		var tbl = $("aiBatchJobsTbl");
 		if (tbl) {

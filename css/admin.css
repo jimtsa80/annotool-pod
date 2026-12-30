@@ -1322,7 +1322,7 @@ td .hint { font-size: 11px; }
 #aiBatchJobsTbl .jobStatus.done { color: var(--ok); }
 #aiBatchJobsTbl .jobStatus.error { color: var(--bad); }
 #aiBatchJobsTbl .jobStatus.canceled { color: var(--warn); }
-#aiBatchJobsTbl .jobStatus.precheck_failed { color: #c9852c; }
+#aiBatchJobsTbl .jobStatus.precheck_failed { color: var(--warn); }
 
 .aiBatchOptions {
 	display: flex;
@@ -1330,9 +1330,10 @@ td .hint { font-size: 11px; }
 	gap: 10px;
 	margin: 0 0 12px;
 	padding: 10px 12px;
-	border: 1px solid var(--line, #d8dee6);
+	border: 1px solid var(--border-soft);
 	border-radius: 8px;
-	background: var(--panel-soft, #f6f8fa);
+	background: var(--bg-elev);
+	color: var(--text);
 }
 .aiBatchOptions[hidden] { display: none !important; }
 .aiBatchOptionCheck {
@@ -1342,13 +1343,14 @@ td .hint { font-size: 11px; }
 	margin: 0;
 	font-size: 13px;
 	cursor: pointer;
+	color: var(--text);
 }
 .aiBatchOptionCheck > span {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
 }
-.aiBatchOptionCheck .hint { font-weight: 500; }
+.aiBatchOptionCheck .hint { font-weight: 500; color: var(--text-muted); }
 .aiBatchOptionBlock {
 	display: flex;
 	flex-direction: column;
@@ -1357,13 +1359,21 @@ td .hint { font-size: 11px; }
 .aiBatchPrecheckThresh {
 	max-width: 180px;
 	margin-left: 24px !important;
+	color: var(--text-muted);
 }
-.aiBatchPrecheckThresh.is-disabled { opacity: 0.45; }
+.aiBatchPrecheckThresh.is-disabled {
+	opacity: 0.78;
+	color: var(--text-muted);
+}
+.aiBatchPrecheckThresh.is-disabled input {
+	color: var(--text-muted);
+	opacity: 1;
+}
 .aiBatchPreEst {
 	display: inline-block;
 	font-size: 12px;
 	font-weight: 650;
-	color: #8a5a16;
+	color: #f5d48a;
 }
 .aiBatchFlag {
 	display: inline-block;
@@ -1372,15 +1382,112 @@ td .hint { font-size: 11px; }
 	border-radius: 999px;
 	font-size: 10px;
 	font-weight: 700;
-	background: #eef2f6;
-	border: 1px solid #d0d7de;
+	color: var(--text);
+	background: var(--bg-row);
+	border: 1px solid var(--border-soft);
 }
 .aiBatchPreFail {
 	margin-top: 4px;
 	font-size: 12px;
 	line-height: 1.35;
-	color: #a35b12;
+	color: #f2b978;
 	font-weight: 650;
+}
+
+/* ---- Collapsible AI Batch panels ---- */
+.aiPanelCollapse { padding-top: 8px; }
+.aiPanelCollapseToggle {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	margin: 0;
+	padding: 2px 0 8px;
+	border: 0;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	font-size: 14px;
+	font-weight: 650;
+	text-align: left;
+	cursor: pointer;
+}
+.aiPanelCollapseToggle:hover { color: #f4f8fa; }
+.aiPanelCollapseToggle:focus-visible {
+	outline: 2px solid rgba(126, 184, 220, 0.7);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+.aiPanelCollapseArrow {
+	display: inline-block;
+	width: 0.85em;
+	flex: 0 0 auto;
+	color: var(--text-dim);
+	transform: rotate(90deg);
+	transition: transform 0.12s ease;
+}
+.aiPanelCollapseArrow::before { content: "▸"; }
+.aiPanelCollapse.is-collapsed .aiPanelCollapseArrow { transform: rotate(0deg); }
+.aiPanelCollapseTitle { flex: 1 1 auto; min-width: 0; }
+.aiPanelCollapseBody { min-width: 0; }
+.aiPanelCollapseHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	margin-bottom: 0;
+}
+.aiPanelCollapseHead .aiPanelCollapseToggle {
+	width: auto;
+	flex: 1 1 220px;
+	padding-bottom: 4px;
+}
+.aiBriefBlock.is-collapsed .aiPanelCollapseHead { margin-bottom: 0; }
+.aiBriefBlock:not(.is-collapsed) .aiPanelCollapseHead { margin-bottom: 10px; }
+
+.aiBatchRunBriefHint {
+	display: block;
+	margin-top: 6px;
+	font-size: 12px;
+	font-weight: 600;
+}
+.aiBatchRunBriefHint.is-ok { color: var(--ok); }
+.aiBatchRunBriefHint.is-warn { color: var(--warn); }
+.aiBatchProgressBrief {
+	margin: 8px 0 0;
+	font-size: 12px;
+	font-weight: 600;
+}
+.aiBatchBriefBadge {
+	display: inline-block;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 1.35;
+	border: 1px solid var(--border-soft);
+	color: var(--text-muted);
+	background: var(--idle-bg);
+	white-space: nowrap;
+}
+.aiBatchBriefBadge-applied {
+	color: var(--ok);
+	background: var(--ok-bg);
+	border-color: rgba(61, 186, 139, 0.35);
+}
+.aiBatchBriefBadge-none {
+	color: var(--warn);
+	background: var(--warn-bg);
+	border-color: rgba(240, 180, 41, 0.35);
+}
+.aiBatchBriefBadge-unknown {
+	color: var(--text-dim);
+	background: transparent;
+	border-color: transparent;
+	padding-left: 0;
+	padding-right: 0;
+	font-weight: 600;
 }
 
 /* ---- Auto-Brief (AI Batch) ---- */
@@ -1394,8 +1501,16 @@ td .hint { font-size: 11px; }
 	margin-bottom: 12px;
 }
 .aiBriefHead h3 { margin: 0 0 4px; }
-.aiBriefSub { margin: 0; max-width: 42rem; }
+.aiBriefSub { margin: 0 0 10px; max-width: 42rem; color: var(--text-muted); }
 .aiBriefFields { margin-bottom: 10px; }
+.aiBriefFramesHint {
+	display: block;
+	margin-top: 6px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--text-muted);
+}
+.aiBriefFramesHint.is-sample { color: var(--warn); }
 .aiBriefActions { margin: 0 0 10px; }
 .aiBriefProgress { margin: 0 0 10px; }
 .aiBriefBar { margin-bottom: 0; }

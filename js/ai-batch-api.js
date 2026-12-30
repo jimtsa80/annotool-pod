@@ -7,6 +7,8 @@
 	"use strict";
 
 	var DEFAULT_MAX_FILES = 200;
+	var BRIEF_SAMPLE_MAX = 200;
+	var BRIEF_SAMPLE_PER_LABEL = 5;
 	var IMAGE_RE = /\.(jpe?g|png|webp|bmp|gif)$/i;
 	var RANGE_SUFFIX_RE = /_\d+-\d+$/;
 	var FEATURE_TRIAGE_ONLY = "triage_only";
@@ -393,6 +395,422 @@
 		return base;
 	}
 
+	/**
+	 * Normalize GET /ai-batch/briefs into { [family]: meta }.
+	 * Accepts { briefs: [...] }, { briefs: { Fam: meta } }, bare array, or family-keyed object.
+	 */
+	function normalizeBriefsIndex(payload) {
+		var map = {};
+		var list = [];
+		var k, v;
+		if (!payload) return map;
+		if (Array.isArray(payload)) {
+			list = payload;
+		} else if (Array.isArray(payload.briefs)) {
+			list = payload.briefs;
+		} else if (payload.briefs && typeof payload.briefs === "object") {
+			for (k in payload.briefs) {
+				if (!Object.prototype.hasOwnProperty.call(payload.briefs, k)) continue;
+				v = payload.briefs[k];
+				if (v && typeof v === "object") list.push(Object.assign({ family: v.family || k }, v));
+				else list.push({ family: k, exists: !!v });
+			}
+		} else if (typeof payload === "object") {
+			for (k in payload) {
+				if (!Object.prototype.hasOwnProperty.call(payload, k) || k === "ok") continue;
+				v = payload[k];
+				if (v && typeof v === "object" && (v.family || v.exists != null || v.chars != null || v.lines != null || v.content != null)) {
+					list.push(Object.assign({ family: v.family || k }, v));
+				}
+			}
+		}
+		list.forEach(function (b) {
+			var fam = b && (b.family || b.name);
+			if (!fam) return;
+			map[String(fam)] = b;
+		});
+		return map;
+	}
+
+	/** Run-form hint from GET /ai-batch/brief for a family. */
+	function formatRunBriefHint(briefPayload) {
+		var exists, lines, n;
+		if (!briefPayload) return { text: "—", kind: "idle" };
+		exists = briefPayload.exists === true
+			|| (briefPayload.exists == null && briefPayload.content != null && String(briefPayload.content).length > 0);
+		if (exists) {
+			lines = briefPayload.lines;
+			if (lines == null && briefPayload.content != null) {
+				lines = String(briefPayload.content).split(/\n/).length;
+			}
+			n = lines != null ? Number(lines) : NaN;
+			if (isFinite(n)) {
+				return { text: "Θα εφαρμοστεί Auto-Brief (" + n + " γραμμές)", kind: "ok" };
+			}
+			return { text: "Θα εφαρμοστεί Auto-Brief", kind: "ok" };
+		}
+		if (briefPayload.exists === false) {
+			return { text: "Χωρίς Auto-Brief", kind: "warn" };
+		}
+		return { text: "—", kind: "idle" };
+	}
+
+	/**
+	 * Compact job brief badge from job.brief_chars.
+	 * Server sets brief_chars=0 at creation and fills it when preparation starts.
+	 * Real pod values: queued jobs are status=running + stage=queued; canceled/error
+	 * jobs use status (and usually stage) canceled/error. When brief_chars is 0/missing:
+	 * show «—» for stage queued/uploading (any status) and for any canceled/error job;
+	 * show «Χωρίς brief» only once past the queue (running), precheck_failed, or done.
+	 * Do not use aiPipeline.brief (always null).
+	 */
+	function formatJobBriefBadge(job) {
+		var chars = finiteOrNull(job && job.brief_chars);
+		var st = String(job && job.status || "").toLowerCase();
+		var stage = String(job && job.stage || "").toLowerCase();
+		var unknown;
+		if (chars != null && chars > 0) {
+			return {
+				kind: "applied",
+				text: "Brief",
+				title: Math.round(chars) + " χαρακτήρες",
+				chars: Math.round(chars)
+			};
+		}
+		unknown = stage === "queued" || stage === "uploading"
+			|| st === "canceled" || st === "error"
+			|| st === "uploading" || st === "queued" || st === "";
+		if (unknown) {
+			return { kind: "unknown", text: "—", title: "", chars: 0 };
+		}
+		/* running (past queue), precheck_failed, done — brief known empty */
+		return { kind: "none", text: "Χωρίς brief", title: "", chars: 0 };
+	}
+
+	function jobBriefBadgeHtml(job, escFn) {
+		var b = formatJobBriefBadge(job);
+		var esc = typeof escFn === "function" ? escFn : function (s) {
+			return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+				return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+			});
+		};
+		var title = b.title ? ' title="' + esc(b.title) + '"' : "";
+		return '<span class="aiBatchBriefBadge aiBatchBriefBadge-' + esc(b.kind) + '"' + title + ">" + esc(b.text) + "</span>";
+	}
+
+	function fileStem(name) {
+		var base = String(name || "").replace(/^.*[\\/]/, "");
+		var i = base.lastIndexOf(".");
+		if (i <= 0) return base;
+		return base.slice(0, i);
+	}
+
+	function annHasBox(ann) {
+		if (!ann || typeof ann !== "object") return false;
+		if (Array.isArray(ann.startPoint) && Array.isArray(ann.diagPoint)
+			&& ann.startPoint.length >= 2 && ann.diagPoint.length >= 2) {
+			return true;
+		}
+		return ann.x != null && ann.y != null && ann.width != null && ann.height != null;
+	}
+
+	function annLabelKey(ann) {
+		var b, t, label;
+		if (!ann || typeof ann !== "object") return "";
+		if (ann.label != null && String(ann.label).trim()) {
+			label = String(ann.label).trim();
+			if (label.indexOf("|") >= 0) return label;
+			return label;
+		}
+		b = String(ann.brand || "").trim();
+		t = String(ann.tpoint || "").trim();
+		if (b || t) return b + "|" + t;
+		return "";
+	}
+
+	function annIsCorrection(ann) {
+		var r;
+		if (!ann || typeof ann !== "object") return false;
+		r = String(ann.aiReview || "").trim().toLowerCase();
+		if (r && r !== "ok") return true;
+		if (String(ann.aiOriginalLabel || "").trim()) return true;
+		return false;
+	}
+
+	function parseAnnotoolImages(jsonDocOrText) {
+		var doc = jsonDocOrText;
+		if (doc == null) return null;
+		if (typeof doc === "string") {
+			try { doc = JSON.parse(doc); } catch (e) { return null; }
+		}
+		if (!doc || typeof doc !== "object") return null;
+		if (doc.images && typeof doc.images === "object") return doc.images;
+		return null;
+	}
+
+	/** Evenly spaced unique picks from a list (preserves relative order). */
+	function evenSpreadPick(items, count) {
+		var list = Array.prototype.slice.call(items || []);
+		var n = list.length;
+		var k = Math.min(Math.max(0, Number(count) || 0), n);
+		var out = [];
+		var used = {};
+		var i, idx, j;
+		if (k <= 0) return out;
+		if (k >= n) return list;
+		for (i = 0; i < k; i++) {
+			idx = k === 1 ? 0 : Math.round(i * (n - 1) / (k - 1));
+			j = idx;
+			while (used[j] && j < n - 1) j++;
+			if (used[j]) {
+				j = idx;
+				while (used[j] && j > 0) j--;
+			}
+			if (used[j]) continue;
+			used[j] = true;
+			out.push(list[j]);
+		}
+		return out;
+	}
+
+	function formatBriefSampleNote(selected, total, truncated) {
+		if (!(total > 0)) return "";
+		if (truncated) {
+			return "Θα σταλούν " + formatElCount(selected) + " από " + formatElCount(total)
+				+ " καρέ (αυτόματη επιλογή)";
+		}
+		return "Θα σταλούν " + formatElCount(selected) + " καρέ";
+	}
+
+	/**
+	 * Pick at most `max` frames for Auto-Brief update uploads (server limit 200).
+	 * Prefer frames that cover Brand|Touchpoint labels in the corrected JSON,
+	 * prioritizing correction markers, rarer labels, then even-spread fill.
+	 *
+	 * @returns {{ files, total, selected, truncated, mode, note, usable }}
+	 */
+	function selectBriefSampleFrames(files, jsonDocOrText, opts) {
+		opts = opts || {};
+		var max = opts.max != null ? Number(opts.max) : BRIEF_SAMPLE_MAX;
+		var perLabel = opts.perLabel != null ? Number(opts.perLabel) : BRIEF_SAMPLE_PER_LABEL;
+		var allFiles, total, imagesMap, stemToFile, usable, selected, selectedSet;
+		var labelMap, labels, i, j, img, stem, file, anns, deleted;
+		var entry, label, meta, candidates, pick, need, room, fill, note, mode;
+		var hasCorr, frameHasCorr, already;
+
+		if (!isFinite(max) || max < 1) max = BRIEF_SAMPLE_MAX;
+		if (!isFinite(perLabel) || perLabel < 1) perLabel = BRIEF_SAMPLE_PER_LABEL;
+
+		allFiles = sortImageFiles(Array.prototype.filter.call(files || [], function (f) {
+			return f && IMAGE_RE.test(f.name || fileSortKey(f) || "");
+		}));
+		total = allFiles.length;
+		if (total <= max) {
+			note = formatBriefSampleNote(total, total, false);
+			return {
+				files: allFiles,
+				total: total,
+				selected: total,
+				truncated: false,
+				mode: "all",
+				usable: total,
+				note: note
+			};
+		}
+
+		imagesMap = parseAnnotoolImages(jsonDocOrText);
+		if (!imagesMap) {
+			selected = evenSpreadPick(allFiles, max);
+			note = formatBriefSampleNote(selected.length, total, true);
+			return {
+				files: selected,
+				total: total,
+				selected: selected.length,
+				truncated: true,
+				mode: "fallback",
+				usable: 0,
+				note: note
+			};
+		}
+
+		stemToFile = {};
+		for (i = 0; i < allFiles.length; i++) {
+			stem = fileStem(fileSortKey(allFiles[i]) || allFiles[i].name);
+			if (stem && !stemToFile[stem]) stemToFile[stem] = allFiles[i];
+		}
+
+		usable = [];
+		labelMap = {};
+		Object.keys(imagesMap).forEach(function (rawKey) {
+			img = imagesMap[rawKey];
+			if (!img || typeof img !== "object") return;
+			stem = fileStem(img.imageName || rawKey);
+			file = stemToFile[stem];
+			if (!file) return;
+			anns = Array.isArray(img.annotations) ? img.annotations : [];
+			deleted = Array.isArray(img.aiDeleted) ? img.aiDeleted : [];
+			entry = {
+				file: file,
+				stem: stem,
+				labels: [],
+				corrLabels: {},
+				hasCorrection: false,
+				hasBox: false
+			};
+			for (j = 0; j < anns.length; j++) {
+				if (!annHasBox(anns[j])) continue;
+				entry.hasBox = true;
+				label = annLabelKey(anns[j]);
+				if (!label) continue;
+				if (entry.labels.indexOf(label) < 0) entry.labels.push(label);
+				if (annIsCorrection(anns[j])) {
+					entry.hasCorrection = true;
+					entry.corrLabels[label] = true;
+				}
+			}
+			for (j = 0; j < deleted.length; j++) {
+				if (!annHasBox(deleted[j])) continue;
+				entry.hasBox = true;
+				entry.hasCorrection = true;
+				label = annLabelKey(deleted[j]);
+				if (!label) continue;
+				if (entry.labels.indexOf(label) < 0) entry.labels.push(label);
+				entry.corrLabels[label] = true;
+			}
+			if (!entry.hasBox || !entry.labels.length) return;
+			usable.push(entry);
+			for (j = 0; j < entry.labels.length; j++) {
+				label = entry.labels[j];
+				meta = labelMap[label];
+				if (!meta) {
+					meta = labelMap[label] = { label: label, frames: [], correction: false };
+				}
+				meta.frames.push(entry);
+				if (entry.corrLabels[label]) meta.correction = true;
+			}
+		});
+
+		if (!usable.length) {
+			selected = evenSpreadPick(allFiles, max);
+			note = formatBriefSampleNote(selected.length, total, true);
+			return {
+				files: selected,
+				total: total,
+				selected: selected.length,
+				truncated: true,
+				mode: "fallback",
+				usable: 0,
+				note: note
+			};
+		}
+
+		if (usable.length <= max) {
+			selected = usable.map(function (u) { return u.file; });
+			/* Keep folder order */
+			selectedSet = {};
+			for (i = 0; i < selected.length; i++) selectedSet[fileStem(fileSortKey(selected[i]) || selected[i].name)] = true;
+			selected = allFiles.filter(function (f) {
+				return selectedSet[fileStem(fileSortKey(f) || f.name)];
+			});
+			note = formatBriefSampleNote(selected.length, total, selected.length < total);
+			return {
+				files: selected,
+				total: total,
+				selected: selected.length,
+				truncated: selected.length < total,
+				mode: "usable_all",
+				usable: usable.length,
+				note: note
+			};
+		}
+
+		/* Greedy cover: correction labels first, rarer first; aim ~perLabel frames each. */
+		labels = Object.keys(labelMap).map(function (k) { return labelMap[k]; });
+		labels.sort(function (a, b) {
+			if (!!a.correction !== !!b.correction) return a.correction ? -1 : 1;
+			if (a.frames.length !== b.frames.length) return a.frames.length - b.frames.length;
+			return String(a.label).localeCompare(String(b.label));
+		});
+
+		selected = [];
+		selectedSet = {};
+		function tryAdd(frameEntry) {
+			var id;
+			if (!frameEntry || selected.length >= max) return false;
+			id = frameEntry.stem;
+			if (selectedSet[id]) return false;
+			selectedSet[id] = true;
+			selected.push(frameEntry.file);
+			return true;
+		}
+
+		/* Pass 1: at least one frame per label (prefer correction frames). */
+		for (i = 0; i < labels.length && selected.length < max; i++) {
+			meta = labels[i];
+			candidates = meta.frames.slice();
+			candidates.sort(function (a, b) {
+				hasCorr = !!a.corrLabels[meta.label];
+				frameHasCorr = !!b.corrLabels[meta.label];
+				if (hasCorr !== frameHasCorr) return hasCorr ? -1 : 1;
+				return 0;
+			});
+			for (j = 0; j < candidates.length; j++) {
+				if (tryAdd(candidates[j])) break;
+			}
+		}
+
+		/* Pass 2: grow toward perLabel, rarer/correction labels first. */
+		for (i = 0; i < labels.length && selected.length < max; i++) {
+			meta = labels[i];
+			need = Math.min(perLabel, meta.frames.length);
+			already = 0;
+			for (j = 0; j < meta.frames.length; j++) {
+				if (selectedSet[meta.frames[j].stem]) already++;
+			}
+			room = need - already;
+			if (room <= 0) continue;
+			candidates = meta.frames.filter(function (fr) { return !selectedSet[fr.stem]; });
+			candidates.sort(function (a, b) {
+				hasCorr = !!a.corrLabels[meta.label];
+				frameHasCorr = !!b.corrLabels[meta.label];
+				if (hasCorr !== frameHasCorr) return hasCorr ? -1 : 1;
+				return 0;
+			});
+			pick = evenSpreadPick(candidates, room);
+			for (j = 0; j < pick.length && selected.length < max; j++) tryAdd(pick[j]);
+		}
+
+		/* Pass 3: fill remainder evenly across the whole folder. */
+		if (selected.length < max) {
+			fill = allFiles.filter(function (f) {
+				return !selectedSet[fileStem(fileSortKey(f) || f.name)];
+			});
+			pick = evenSpreadPick(fill, max - selected.length);
+			for (i = 0; i < pick.length; i++) {
+				stem = fileStem(fileSortKey(pick[i]) || pick[i].name);
+				if (selectedSet[stem]) continue;
+				selectedSet[stem] = true;
+				selected.push(pick[i]);
+			}
+		}
+
+		/* Stable folder order for upload. */
+		selected = allFiles.filter(function (f) {
+			return selectedSet[fileStem(fileSortKey(f) || f.name)];
+		});
+		mode = "sampled";
+		note = formatBriefSampleNote(selected.length, total, true);
+		return {
+			files: selected,
+			total: total,
+			selected: selected.length,
+			truncated: true,
+			mode: mode,
+			usable: usable.length,
+			note: note
+		};
+	}
+
 	function greekUnavailable(err) {
 		var st = err && err.status;
 		if (st === 404) {
@@ -637,10 +1055,20 @@
 		formatPrecheckEstimate: formatPrecheckEstimate,
 		precheckFailedMessage: precheckFailedMessage,
 		stageLabelGreek: stageLabelGreek,
+		normalizeBriefsIndex: normalizeBriefsIndex,
+		formatRunBriefHint: formatRunBriefHint,
+		formatJobBriefBadge: formatJobBriefBadge,
+		jobBriefBadgeHtml: jobBriefBadgeHtml,
+		fileStem: fileStem,
+		evenSpreadPick: evenSpreadPick,
+		formatBriefSampleNote: formatBriefSampleNote,
+		selectBriefSampleFrames: selectBriefSampleFrames,
 		FEATURE_TRIAGE_ONLY: FEATURE_TRIAGE_ONLY,
 		FEATURE_PRECHECK: FEATURE_PRECHECK,
 		DEFAULT_PRECHECK_MIN_OK: DEFAULT_PRECHECK_MIN_OK,
 		DEFAULT_MAX_FILES: DEFAULT_MAX_FILES,
+		BRIEF_SAMPLE_MAX: BRIEF_SAMPLE_MAX,
+		BRIEF_SAMPLE_PER_LABEL: BRIEF_SAMPLE_PER_LABEL,
 		IMAGE_RE: IMAGE_RE
 	};
 })(typeof window !== "undefined" ? window : globalThis);
