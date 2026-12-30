@@ -372,7 +372,7 @@ function extract(src, startRe, endRe) {
 	const html = read("admin.html");
 	t("admin.html has Υγεία Χρηστών tab", /data-tab="health"/.test(html) && /Υγεία Χρηστών/.test(html));
 	t("admin.html has best-practices tips", /Οδηγίες για annotators/.test(html) && /Hardware Acceleration/.test(html));
-	t("admin cache bust bumped", /admin\.js\?v=17/.test(html) && /admin\.css\?v=16/.test(html));
+	t("admin cache bust bumped", /admin\.js\?v=18/.test(html) && /admin\.css\?v=16/.test(html));
 
 	const localStore = {
 		"annotool.server.url": "https://example-pod.proxy.runpod.net",
@@ -585,8 +585,84 @@ function extract(src, startRe, endRe) {
 	t("livesync cache bust bumped", /livesync\.js\?v=40/.test(html));
 	t("suggest cache bust bumped", /suggest\.js\?v=24/.test(html));
 	const admin = read("admin.html");
-	t("admin.js cache bust bumped", /js\/admin\.js\?v=17/.test(admin));
+	t("admin.js cache bust bumped", /js\/admin\.js\?v=18/.test(admin));
 	t("admin.css cache bust bumped", /css\/admin\.css\?v=16/.test(admin));
+}
+
+/* ---- admin CSI/Audit family select refresh (b379121 regression) ---- */
+{
+	const src = read("js/admin.js");
+	t("ensureFamilyAndUserLists accepts force", /function ensureFamilyAndUserLists\(force\)/.test(src));
+	t("ensureFamilyAndUserLists skips only when !force", /!force && families\.length/.test(src) && /!force && users\.length/.test(src));
+	t("syncSelectOptions helper present", /function syncSelectOptions\(sel, items, prev, fallback\)/.test(src));
+	t("loadCsi accepts refreshLists", /function loadCsi\(forceRefresh, refreshLists\)/.test(src));
+	t("loadAudit accepts refreshLists", /function loadAudit\(forceRefresh, refreshLists\)/.test(src));
+	t("loaders refresh lists on CSI/Audit tab", /csi:\s*function\s*\(\)\s*\{\s*return loadCsi\(false,\s*true\)/.test(src)
+		&& /audit:\s*function\s*\(\)\s*\{\s*return loadAudit\(false,\s*true\)/.test(src));
+	t("filter handlers stay loadX(false) without refreshLists",
+		/\$\("#csiFamily"\)\.addEventListener\("change",\s*function\s*\(\)\s*\{\s*\$\("#csiProject"\)\.value\s*=\s*"";\s*loadCsi\(false\)/.test(src)
+		&& /loadAudit\(false\)\.catch\(fail\)/.test(src));
+
+	function makeSelect(values) {
+		const el = {
+			_opts: (values || []).map((v) => ({ value: String(v) })),
+			_value: values && values.length ? String(values[0]) : "",
+			_html: "",
+			get options() { return this._opts; },
+			get value() { return this._value; },
+			set value(v) { this._value = String(v); },
+			get innerHTML() { return this._html; },
+			set innerHTML(html) {
+				this._html = String(html);
+				const opts = [];
+				const re = /<option value="([^"]*)"[^>]*>/g;
+				let m;
+				while ((m = re.exec(this._html))) {
+					opts.push({ value: m[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&") });
+				}
+				this._opts = opts;
+			}
+		};
+		return el;
+	}
+
+	const fnSrc = extract(src, /function syncSelectOptions\(/, /\n\tfunction fmtPct/);
+	const sandbox = { console };
+	vm.createContext(sandbox);
+	vm.runInContext(
+		'function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;"}[c];});}\n'
+		+ fnSrc, sandbox);
+
+	const sel = makeSelect(["Alpha", "Beta"]);
+	sel.value = "Alpha";
+	sandbox.syncSelectOptions(sel, [
+		{ value: "Alpha", label: "Alpha" },
+		{ value: "Beta", label: "Beta" },
+		{ value: "Gamma", label: "Gamma" }
+	], "Alpha", "Alpha");
+	t("syncSelectOptions adds new family", sel.options.length === 3 && sel.options[2].value === "Gamma");
+	t("syncSelectOptions keeps prev when still present", sel.value === "Alpha");
+
+	sandbox.syncSelectOptions(sel, [
+		{ value: "all", label: "Όλα τα families" },
+		{ value: "Gamma", label: "Gamma" },
+		{ value: "Delta", label: "Delta" }
+	], "Beta", "all");
+	t("syncSelectOptions falls back when prev deleted", sel.value === "all");
+	t("syncSelectOptions rebuilds renamed set", sel.options.length === 3
+		&& sel.options[1].value === "Gamma" && sel.options[2].value === "Delta");
+
+	const sameLen = makeSelect(["OldName"]);
+	sameLen.value = "OldName";
+	sandbox.syncSelectOptions(sameLen, [{ value: "NewName", label: "NewName" }], "OldName", "NewName");
+	t("syncSelectOptions detects rename at same length", sameLen.options[0].value === "NewName" && sameLen.value === "NewName");
+
+	const noRebuild = makeSelect(["A", "B"]);
+	noRebuild.value = "B";
+	noRebuild.innerHTML = '<option value="A">A</option><option value="B">B</option>';
+	const htmlBefore = noRebuild.innerHTML;
+	sandbox.syncSelectOptions(noRebuild, [{ value: "A", label: "A" }, { value: "B", label: "B" }], "B", "A");
+	t("syncSelectOptions skips rebuild when values match", noRebuild.innerHTML === htmlBefore && noRebuild.value === "B");
 }
 
 console.log("\n" + ok + " assertions passed");
