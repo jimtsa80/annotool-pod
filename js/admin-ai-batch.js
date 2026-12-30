@@ -157,12 +157,19 @@
 		}
 	}
 	function stageLabel(job) {
+		var h, greek;
 		if (!job) return "—";
+		h = helpers();
+		if (job.status === "precheck_failed") return "Προέλεγχος — σταμάτησε";
+		if (h.stageLabelGreek) {
+			greek = h.stageLabelGreek(job.stage);
+			if (greek) return greek;
+		}
+		if (String(job.stage || "").toLowerCase() === "precheck") return "Προέλεγχος…";
 		if (job.stage) return String(job.stage);
 		if (job.status === "done") return "Ολοκληρώθηκε";
 		if (job.status === "error") return "Σφάλμα";
 		if (job.status === "canceled") return "Ακυρώθηκε";
-		if (job.status === "precheck_failed") return "Προέλεγχος — σταμάτησε";
 		if (job.status === "uploading") return "Ανέβασμα…";
 		if (job.status === "running") return "Εκτέλεση…";
 		return String(job.status || "—");
@@ -241,7 +248,13 @@
 		var pre = $("aiBatchPrecheck");
 		var minEl = $("aiBatchPrecheckMinOk");
 		var pct = minEl ? Number(minEl.value) : 40;
-		var minOk = h.percentToMinOk ? h.percentToMinOk(pct) : (isFinite(pct) ? Math.max(0, Math.min(1, pct / 100)) : 0.4);
+		var minOk = h.percentToMinOk ? h.percentToMinOk(pct) : (function () {
+			pct = Number(pct);
+			if (!isFinite(pct)) return 0.4;
+			if (pct < 1) pct = 1;
+			if (pct > 99) pct = 99;
+			return pct / 100;
+		})();
 		return {
 			triage_only: !!(hasTriage && triage && triage.checked),
 			precheck: !!(hasPre && pre && pre.checked),

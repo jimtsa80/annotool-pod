@@ -272,12 +272,34 @@
 		return false;
 	}
 
+	/** Inclusive float clamp to [0, 1] (general). */
 	function clamp01(n, fallback) {
 		n = Number(n);
 		if (!isFinite(n)) return fallback;
 		if (n < 0) return 0;
 		if (n > 1) return 1;
 		return n;
+	}
+
+	/**
+	 * Server requires 0 < precheck_min_ok < 1 (422 for 0 or 1).
+	 * Clamp to [0.01, 0.99] corresponding to UI 1–99%.
+	 */
+	function clampPrecheckMinOk(n, fallback) {
+		n = Number(n);
+		if (!isFinite(n)) return fallback != null ? clampPrecheckMinOk(fallback, DEFAULT_PRECHECK_MIN_OK) : DEFAULT_PRECHECK_MIN_OK;
+		if (n <= 0) return 0.01;
+		if (n >= 1) return 0.99;
+		return n;
+	}
+
+	function clampPrecheckPercent(pct, fallback) {
+		pct = Number(pct);
+		if (!isFinite(pct)) pct = Number(fallback);
+		if (!isFinite(pct)) pct = Math.round(DEFAULT_PRECHECK_MIN_OK * 100);
+		if (pct < 1) return 1;
+		if (pct > 99) return 99;
+		return Math.round(pct);
 	}
 
 	function readLsBool(key, fallback) {
@@ -294,25 +316,25 @@
 		try { localStorage.setItem(key, on ? "1" : "0"); } catch (e) {}
 	}
 
-	function readLsFloat01(key, fallback) {
+	function readLsPrecheckMinOk(key, fallback) {
 		try {
 			var raw = localStorage.getItem(key);
-			if (raw == null || raw === "") return clamp01(fallback, DEFAULT_PRECHECK_MIN_OK);
-			return clamp01(raw, DEFAULT_PRECHECK_MIN_OK);
+			if (raw == null || raw === "") return clampPrecheckMinOk(fallback, DEFAULT_PRECHECK_MIN_OK);
+			return clampPrecheckMinOk(raw, DEFAULT_PRECHECK_MIN_OK);
 		} catch (e) {
-			return clamp01(fallback, DEFAULT_PRECHECK_MIN_OK);
+			return clampPrecheckMinOk(fallback, DEFAULT_PRECHECK_MIN_OK);
 		}
 	}
 
-	function writeLsFloat01(key, value) {
-		try { localStorage.setItem(key, String(clamp01(value, DEFAULT_PRECHECK_MIN_OK))); } catch (e) {}
+	function writeLsPrecheckMinOk(key, value) {
+		try { localStorage.setItem(key, String(clampPrecheckMinOk(value, DEFAULT_PRECHECK_MIN_OK))); } catch (e) {}
 	}
 
 	function loadOptionPrefs() {
 		return {
 			triageOnly: readLsBool(LS_TRIAGE_ONLY, false),
 			precheck: readLsBool(LS_PRECHECK, false),
-			precheckMinOk: readLsFloat01(LS_PRECHECK_MIN_OK, DEFAULT_PRECHECK_MIN_OK)
+			precheckMinOk: readLsPrecheckMinOk(LS_PRECHECK_MIN_OK, DEFAULT_PRECHECK_MIN_OK)
 		};
 	}
 
@@ -320,42 +342,48 @@
 		prefs = prefs || {};
 		if (prefs.triageOnly != null) writeLsBool(LS_TRIAGE_ONLY, !!prefs.triageOnly);
 		if (prefs.precheck != null) writeLsBool(LS_PRECHECK, !!prefs.precheck);
-		if (prefs.precheckMinOk != null) writeLsFloat01(LS_PRECHECK_MIN_OK, prefs.precheckMinOk);
+		if (prefs.precheckMinOk != null) writeLsPrecheckMinOk(LS_PRECHECK_MIN_OK, prefs.precheckMinOk);
 	}
 
-	/** Percent input (0–100) ↔ float 0–1 for precheck_min_ok. */
+	/** Percent input (1–99) ↔ float (0.01–0.99) for precheck_min_ok. */
 	function percentToMinOk(pct) {
-		var n = Number(pct);
-		if (!isFinite(n)) return DEFAULT_PRECHECK_MIN_OK;
-		return clamp01(n / 100, DEFAULT_PRECHECK_MIN_OK);
+		return clampPrecheckPercent(pct, 40) / 100;
 	}
 
 	function minOkToPercent(minOk) {
-		return Math.round(clamp01(minOk, DEFAULT_PRECHECK_MIN_OK) * 100);
+		return clampPrecheckPercent(clampPrecheckMinOk(minOk, DEFAULT_PRECHECK_MIN_OK) * 100, 40);
+	}
+
+	function finiteOrNull(v) {
+		if (v == null || v === "") return null;
+		var n = Number(v);
+		return isFinite(n) ? n : null;
 	}
 
 	/**
 	 * Compact Greek summary of a job.precheck object, e.g. «AI OK ~22% σε 93 καρέ».
-	 * Returns "" when there is nothing useful to show.
+	 * Returns "" until the sample is scored (rate null) or nothing has been sampled.
+	 * Do not use Number(null) — that is 0 and would show «AI OK ~0%».
 	 */
 	function formatPrecheckEstimate(precheck) {
 		var pc = precheck;
-		var rate, pct, sampled, bits;
+		var rate, pct, sampled;
 		if (!pc || typeof pc !== "object") return "";
-		sampled = Number(pc.sampled);
-		rate = Number(pc.rate);
-		bits = [];
-		if (isFinite(rate)) {
-			pct = Math.round(rate * 100);
-			bits.push("AI OK ~" + pct + "%");
-		} else if (pc.auto_ok != null && isFinite(sampled) && sampled > 0) {
-			pct = Math.round((Number(pc.auto_ok) / sampled) * 100);
-			bits.push("AI OK ~" + pct + "%");
-		}
-		if (isFinite(sampled) && sampled > 0) {
-			bits.push("σε " + formatElCount(sampled) + " καρέ");
-		}
-		return bits.join(" ");
+		/* rate / ci_low / ci_high / decision are null until the sample is scored.
+		   Number(null) === 0 would wrongly show «AI OK ~0%». */
+		rate = finiteOrNull(pc.rate);
+		sampled = finiteOrNull(pc.sampled);
+		if (rate == null) return "";
+		if (sampled == null || sampled <= 0) return "";
+		pct = Math.round(rate * 100);
+		return "AI OK ~" + pct + "% σε " + formatElCount(sampled) + " καρέ";
+	}
+
+	function stageLabelGreek(stageOrStatus) {
+		var s = String(stageOrStatus || "").toLowerCase();
+		if (s === "precheck") return "Προέλεγχος…";
+		if (s === "precheck_failed") return "Προέλεγχος — σταμάτησε";
+		return "";
 	}
 
 	function precheckFailedMessage(job) {
@@ -557,9 +585,11 @@
 				if (opts.triage_only) body.triage_only = true;
 				if (opts.precheck) {
 					body.precheck = true;
-					minOk = clamp01(opts.precheck_min_ok, DEFAULT_PRECHECK_MIN_OK);
-					if (opts.precheck_min_ok != null) body.precheck_min_ok = minOk;
-					else body.precheck_min_ok = DEFAULT_PRECHECK_MIN_OK;
+					minOk = clampPrecheckMinOk(
+						opts.precheck_min_ok != null ? opts.precheck_min_ok : DEFAULT_PRECHECK_MIN_OK,
+						DEFAULT_PRECHECK_MIN_OK
+					);
+					body.precheck_min_ok = minOk;
 				}
 				if (opts.onStage) opts.onStage("create");
 				return self.createJob(body).then(function (created) {
@@ -602,8 +632,11 @@
 		saveOptionPrefs: saveOptionPrefs,
 		percentToMinOk: percentToMinOk,
 		minOkToPercent: minOkToPercent,
+		clampPrecheckMinOk: clampPrecheckMinOk,
+		clampPrecheckPercent: clampPrecheckPercent,
 		formatPrecheckEstimate: formatPrecheckEstimate,
 		precheckFailedMessage: precheckFailedMessage,
+		stageLabelGreek: stageLabelGreek,
 		FEATURE_TRIAGE_ONLY: FEATURE_TRIAGE_ONLY,
 		FEATURE_PRECHECK: FEATURE_PRECHECK,
 		DEFAULT_PRECHECK_MIN_OK: DEFAULT_PRECHECK_MIN_OK,

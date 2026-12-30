@@ -60,7 +60,17 @@
 		pill.textContent = text || "—";
 	}
 	function stageLabel(job) {
+		var h, greek, st;
 		if (!job) return "—";
+		h = helpers();
+		st = String(job.status || "").toLowerCase();
+		/* Prefer terminal status wording over stage=precheck left on the job. */
+		if (st === "precheck_failed") return "Προέλεγχος — σταμάτησε";
+		if (h.stageLabelGreek) {
+			greek = h.stageLabelGreek(job.stage);
+			if (greek) return greek;
+		}
+		if (String(job.stage || "").toLowerCase() === "precheck") return "Προέλεγχος…";
 		if (job.stage) return String(job.stage);
 		return String(job.status || "—");
 	}
@@ -432,10 +442,12 @@
 		};
 	}
 	function clampPct(pct) {
+		var h = helpers();
+		if (h.percentToMinOk) return h.percentToMinOk(pct);
 		pct = Number(pct);
 		if (!isFinite(pct)) return 0.4;
-		if (pct < 0) pct = 0;
-		if (pct > 100) pct = 100;
+		if (pct < 1) pct = 1;
+		if (pct > 99) pct = 99;
 		return pct / 100;
 	}
 	function precheckCell(job) {

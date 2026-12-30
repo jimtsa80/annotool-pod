@@ -288,11 +288,30 @@ t("formatPrecheckEstimate greek summary",
 	&& /δεν αξίζει/.test(w.AnnoAiBatchApi.precheckFailedMessage({
 		precheck: { rate: 0.22, sampled: 93 }
 	})));
-t("percentToMinOk / minOkToPercent round-trip",
+t("formatPrecheckEstimate skips null rate (not ~0%)",
+	w.AnnoAiBatchApi.formatPrecheckEstimate({
+		enabled: true, min_ok: 0.4, sampled: 12, auto_ok: null,
+		rate: null, ci_low: null, ci_high: null, decision: null
+	}) === ""
+	&& w.AnnoAiBatchApi.formatPrecheckEstimate({ rate: null, sampled: 0 }) === ""
+	&& w.AnnoAiBatchApi.formatPrecheckEstimate({ rate: 0, sampled: 10 }) === "AI OK ~0% σε 10 καρέ"
+	&& w.AnnoAiBatchApi.formatPrecheckEstimate({ rate: 0.5, sampled: null }) === ""
+	&& w.AnnoAiBatchApi.formatPrecheckEstimate({ rate: 0.5, sampled: 0 }) === "");
+t("percentToMinOk / minOkToPercent clamp to 1–99%",
 	w.AnnoAiBatchApi.percentToMinOk(40) === 0.4
 	&& w.AnnoAiBatchApi.minOkToPercent(0.35) === 35
-	&& w.AnnoAiBatchApi.percentToMinOk(150) === 1
-	&& w.AnnoAiBatchApi.percentToMinOk(-5) === 0);
+	&& w.AnnoAiBatchApi.percentToMinOk(150) === 0.99
+	&& w.AnnoAiBatchApi.percentToMinOk(100) === 0.99
+	&& w.AnnoAiBatchApi.percentToMinOk(0) === 0.01
+	&& w.AnnoAiBatchApi.percentToMinOk(-5) === 0.01
+	&& w.AnnoAiBatchApi.minOkToPercent(0) === 1
+	&& w.AnnoAiBatchApi.minOkToPercent(1) === 99
+	&& w.AnnoAiBatchApi.clampPrecheckMinOk(0) === 0.01
+	&& w.AnnoAiBatchApi.clampPrecheckMinOk(1) === 0.99);
+t("stageLabelGreek for precheck",
+	w.AnnoAiBatchApi.stageLabelGreek("precheck") === "Προέλεγχος…"
+	&& w.AnnoAiBatchApi.stageLabelGreek("precheck_failed") === "Προέλεγχος — σταμάτησε"
+	&& w.AnnoAiBatchApi.stageLabelGreek("running") === "");
 
 w.fetch = async (url, init = {}) => {
 	const u = new URL(url);
@@ -337,6 +356,29 @@ t("create body includes triage_only + precheck fields",
 	featBody.triage_only === true
 	&& featBody.precheck === true
 	&& featBody.precheck_min_ok === 0.35);
+
+calls.length = 0;
+await apiFeat.runJobPipeline({
+	family: "RLWC",
+	cluster_name: "edge",
+	precheck: true,
+	precheck_min_ok: 0,
+	files: [new w.File([new Uint8Array([1])], "a.jpg", { type: "image/jpeg" })],
+	maxPerRequest: 10
+});
+const edge0 = JSON.parse(calls.find((c) => c.method === "POST" && c.path === "/ai-batch/jobs").body);
+t("create clamps precheck_min_ok 0 → 0.01", edge0.precheck_min_ok === 0.01);
+calls.length = 0;
+await apiFeat.runJobPipeline({
+	family: "RLWC",
+	cluster_name: "edge1",
+	precheck: true,
+	precheck_min_ok: 1,
+	files: [new w.File([new Uint8Array([1])], "a.jpg", { type: "image/jpeg" })],
+	maxPerRequest: 10
+});
+const edge1 = JSON.parse(calls.find((c) => c.method === "POST" && c.path === "/ai-batch/jobs").body);
+t("create clamps precheck_min_ok 1 → 0.99", edge1.precheck_min_ok === 0.99);
 const cont = await apiFeat.continueJob("j2");
 t("continueJob posts /continue",
 	cont.job_id === "j2"
@@ -357,9 +399,12 @@ t("batch JS wires continue + feature gates",
 	&& /continueJob|data-ai-act="continue"|precheck_failed/.test(adminJs)
 	&& /hasFeature|FEATURE_TRIAGE_ONLY|FEATURE_PRECHECK/.test(batchJs)
 	&& /hasFeature|FEATURE_TRIAGE_ONLY|FEATURE_PRECHECK/.test(adminJs));
-t("ai-batch assets cache bust v5",
-	/ai-batch-api\.js\?v=5/.test(indexHtml)
-	&& /ai-batch\.js\?v=5/.test(indexHtml)
-	&& /admin-ai-batch\.js\?v=7/.test(adminHtml));
+t("ai-batch assets cache bust v6",
+	/ai-batch-api\.js\?v=6/.test(indexHtml)
+	&& /ai-batch\.js\?v=6/.test(indexHtml)
+	&& /admin-ai-batch\.js\?v=8/.test(adminHtml));
+t("threshold inputs are 1–99",
+	/id="onlineAiBatchPrecheckMinOk"[^>]*min="1"[^>]*max="99"/.test(indexHtml)
+	&& /id="aiBatchPrecheckMinOk"[^>]*min="1"[^>]*max="99"/.test(adminHtml));
 
 console.log("\n" + ok + " assertions passed");

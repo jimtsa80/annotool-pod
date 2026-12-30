@@ -547,6 +547,9 @@ t("option defaults off",
 	&& !(await page.locator("#onlineAiBatchPrecheck").isChecked()));
 t("precheck threshold default 40%",
 	(await page.locator("#onlineAiBatchPrecheckMinOk").inputValue()) === "40");
+t("precheck threshold input min/max 1–99",
+	(await page.locator("#onlineAiBatchPrecheckMinOk").getAttribute("min")) === "1"
+	&& (await page.locator("#onlineAiBatchPrecheckMinOk").getAttribute("max")) === "99");
 
 await page.check("#onlineAiBatchTriageOnly");
 await page.check("#onlineAiBatchPrecheck");
@@ -580,6 +583,43 @@ t("create includes triage_only + precheck + min_ok",
 	&& createBodies[0].triage_only === true
 	&& createBodies[0].precheck === true
 	&& createBodies[0].precheck_min_ok === 0.35);
+
+// Mid-sample: rate/ci/decision null → no «AI OK ~0%»; Greek stage label
+jobs.unshift({
+	ok: true,
+	job_id: "job-sampling",
+	family: "RLWC",
+	cluster_name: "pre_demo",
+	status: "running",
+	stage: "precheck",
+	progress: 8,
+	owner: "annotator",
+	auto_ok: 0,
+	needs_review: 0,
+	triage_only: true,
+	precheck: {
+		enabled: true,
+		min_ok: 0.4,
+		sampled: 12,
+		auto_ok: null,
+		rate: null,
+		ci_low: null,
+		ci_high: null,
+		decision: null,
+		stage_note: "sampling"
+	},
+	_freeze: true
+});
+await page.click("#onlineAiBatchJobsRefresh");
+await page.waitForFunction(() => {
+	const tbl = document.getElementById("onlineAiBatchJobsTbl");
+	return tbl && /job-sampling/.test(tbl.textContent || "")
+		&& /Προέλεγχος…/.test(tbl.textContent || "");
+});
+const samplingTxt = await page.locator("#onlineAiBatchJobsTbl").textContent();
+t("precheck stage shows Greek label", /Προέλεγχος…/.test(samplingTxt));
+t("null rate shows no estimate (not ~0%)",
+	!/AI OK ~0%/.test(samplingTxt) && !/AI OK ~\d+%/.test(samplingTxt));
 
 // precheck_failed job: estimate + continue/cancel, not treated as active poll target
 jobs.unshift({

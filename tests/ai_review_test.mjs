@@ -47,7 +47,7 @@ t("livehud.css cache bust v24", /livehud\.css\?v=24/.test(html));
 t("keyboard cache bust v16", /keyboard\.js\?v=16/.test(html));
 t("shortcuts-modal cache bust v8", /shortcuts-modal\.js\?v=8/.test(html));
 t("AI Batch help section in shortcuts modal", /annoScAiBatch/.test(read("js/shortcuts-modal.js")) && /annoScSwatch-added/.test(read("css/modern.css")) && /Shift.*Z/.test(read("js/shortcuts-modal.js")) && /Αναίρεση αλλαγών frame/.test(read("js/shortcuts-modal.js")) && /μικρότερα από/.test(read("js/shortcuts-modal.js")) && /και στα καρέ που έχω ήδη δει/.test(read("js/shortcuts-modal.js")) && /Μόνο διαχωρισμός AI OK/.test(read("js/shortcuts-modal.js")) && /Προέλεγχος με δείγμα/.test(read("js/shortcuts-modal.js")) && /Ίσως λείπει/.test(read("js/shortcuts-modal.js")));
-t("ai-batch assets cache bust", /ai-batch-api\.js\?v=5/.test(html) && /ai-batch\.js\?v=5/.test(html) && /ai-batch\.css\?v=5/.test(html));
+t("ai-batch assets cache bust", /ai-batch-api\.js\?v=6/.test(html) && /ai-batch\.js\?v=6/.test(html) && /ai-batch\.css\?v=6/.test(html));
 t("triage-only helpers present", /annoAiIsTriageOnly/.test(src) && /annoAiFormatTriageReasonHint/.test(src) && /aiPipeline\.triageOnly/.test(src));
 t("Gemini added styles present", /AI_ADDED_STROKE/.test(src) && /AI_RELABEL_STROKE/.test(src) && /AI_DELETED_STROKE/.test(src) && /aiReview:\s*"added"|added:\s*1/.test(src));
 t("AI+ badge removed from overlay CSS", !/\.ai-box-added-badge/.test(css) && /\.ai-box-ghost/.test(css) && /\.ai-box-hover-ring/.test(css));
